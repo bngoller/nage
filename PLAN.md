@@ -1,21 +1,22 @@
 # Nage v1 Plan
 
-Status: draft 2, 2026-10-26, amended through milestone 2 (its slices ticked; SPEC decisions 38 to 209). Companion to SPEC.md (draft 3). The spec says what v1 is; this plan says in what order it gets built, what each step proves, and when the household starts using it. Draft 2 folds in two independent reviews: a consistency review of both documents and a skeptical-implementer review of milestones 1 to 3.
+Status: draft 2, 2026-10-26, amended through milestone 2 (its slices ticked; SPEC decisions 38 to 209) and re-ordered for the widened version 1 at the scope session after it (SPEC decisions 210 to 243). Companion to SPEC.md (draft 3). The spec says what v1 is; this plan says in what order it gets built, what each step proves, and when the household starts using it. Draft 2 folds in two independent reviews: a consistency review of both documents and a skeptical-implementer review of milestones 1 to 3.
 
 ## 1. How the plan works
 
 ### 1.1 Milestones and slices
 
-- Eight milestones. Each is a coherent feature the household can use after it merges, except milestone 1, which is the skeleton and the pipeline.
+- Thirty-five milestones in four stages (SPEC decision 210): the books (3 to 15), the plans (16 to 25), what you own (26 to 30), the household and the door (31 to 35). `v1.0.0` follows milestone 25. Each milestone is a coherent feature the household can use after it merges, except milestone 1, which is the skeleton and the pipeline. The first plan had eight; SPEC decision 217 holds the key from its numbers to these.
+- Milestones 1 to 4 are written out in slices. Milestones 5 to 35 are described in section 3 by what they hold; where the first plan had already cut their slices those are carried over, word for word but for what SPEC decision 217 moved between milestones 5 and 6 and for what is marked as added. A milestone's slices are cut, and its questions asked, at its own planning. A milestone whose planning finds it larger than L is split there by a decision row, which also says what becomes of the numbers after it.
 - Each milestone is split into vertical slices. A slice goes through every layer it touches: migration, core operation, `nage check` query, route and template, tests, phone layout. A slice is done when its tests pass, the local checks in the README's Commands table are green and it is independently reviewed; once CI (milestone 1 slice 5) and the e2e projects (slice 7) exist, done also means its tests run in CI and its screen passes the phone check that applies to it (1.3, item 3), those gates discharged for the earlier slices when the two slices land (SPEC decision 49), except the busy page's rule 1 check, which waited for milestone 2 slice 6 with the checks of slice 5's sign-in and change-password pages and the home page's own (SPEC decisions 74, 115 and 121).
 - Slices within a milestone are ordered so the branch is always runnable: a schema slice precedes the code that queries it, because queries are checked at compile time. A later slice may be cut from a milestone if it runs long; the milestone's usable outcome may not.
 
 ### 1.2 Process
 
 - Branch `m<N>-<slug>` from `main`; one PR per milestone; CI green; the maintainer reviews and merges. Nothing merges red. Only the two commits before milestone 1 (SPEC.md and PLAN.md, then a PLAN.md change that requires the fixture guard's deny-list secret only once a fixture exists) landed on `main` without a pull request; since milestone 1, `main` changes only by a fast-forward to a pull request's reviewed head, which marks the pull request merged (SPEC decision 79).
-- A regression found after a deploy may land through a `fix/<slug>` PR, tagged `v0.N.x` (SPEC decision 30).
+- A regression found after a deploy may land through a `fix/<slug>` PR, tagged `v0.N.x` (SPEC decision 30), or `v1.N.x` after 1.0 (SPEC decision 210).
 - The PR description has five sections: what landed; how to try it (numbered steps, phone included); SPEC coverage (W, R and INV ids); what was deferred and why; spec amendments, each with its row in SPEC.md section 2.
-- Versioning: the PR bumps the workspace version to `0.N.0` (milestone 1's `0.1.0` was set in slice 1, and milestone 2's `0.2.0` came with its slice 9, SPEC decision 190); after the merge the maintainer pushes `v0.N.0`, which runs the release workflow from milestone 2 on (milestone 1's `v0.1.0` runs nothing, SPEC decision 81; a tag pushed by a workflow would not trigger it). The workflow builds the amd64 image `ghcr.io/bngoller/nage:0.N.0` (exact tags only, no `latest`), refuses a tag that is not `v` plus the Cargo version, not annotated or not on `main`, and publishes the image and then the Release page with the packed program, its licence and `SHA256SUMS` (SPEC decisions 166 and 171). From milestone 2 the maintainer no longer redeploys the household server after each tag: 0.2.0 is tried on the laptop, and when the server first gets Nage is the scope session's question (SPEC decision 172).
+- Versioning: the PR bumps the workspace version to `0.N.0` (milestone 1's `0.1.0` was set in slice 1, and milestone 2's `0.2.0` came with its slice 9, SPEC decision 190); after the merge the maintainer pushes `v0.N.0`, which runs the release workflow from milestone 2 on (milestone 1's `v0.1.0` runs nothing, SPEC decision 81; a tag pushed by a workflow would not trigger it). The workflow builds the amd64 image `ghcr.io/bngoller/nage:0.N.0` (exact tags only, no `latest`), refuses a tag that is not `v` plus the Cargo version, not annotated or not on `main`, and publishes the image and then the Release page with the packed program, its licence and `SHA256SUMS` (SPEC decisions 166 and 171). 0.2.0 was tried on the maintainer's laptop (SPEC decision 172); the household server gets Nage with 0.3.0 and is updated at each tag from then on (SPEC decision 212). The numbers run to `0.25.0`; `1.0.0` follows milestone 25, and milestones 26 to 35 are `1.1.0` to `1.10.0` (SPEC decision 210).
 - Spec changes happen in the same PR as the code that needs them, never silently. A non-goal from SPEC.md section 4 is not built, even when it is easy; the PR template asks.
 - Fixed from milestone 1: Rust stable pinned in `rust-toolchain.toml`; sqlx compile-time-checked queries with `.sqlx` committed and `cargo sqlx prepare --check` in CI (the closest thing to a typecheck for SQL); `#![forbid(clippy::float_arithmetic)]` in `nage-core` (INV-3, SPEC decision 39); `cargo deny` with the license check blocking and the advisory check on a schedule (SPEC decision 36); `insta` for goldens; `proptest` for invariants and for parser robustness (no nightly-only fuzzer); Playwright in `e2e/` with two projects (SPEC decision 31), Node a test-time dependency only, pinned with a committed lockfile.
 
@@ -23,24 +24,51 @@ Status: draft 2, 2026-10-26, amended through milestone 2 (its slices ticked; SPE
 
 1. CI green: fmt, clippy, check, sqlx prepare check, deny licenses, unit, property and golden tests, HTTP tests, `nage check` over every scenario database, migration tests, the fixture guard, the Docker build with container smoke, and the e2e suite.
 2. Every SPEC invariant the milestone introduces has the test its SPEC row names; those marked Check also have a `nage check` query and a test that corrupts a database and sees the id reported.
-3. Phone checks: the pages SPEC 10.3 names (home, login, setup, categorize queue, register, quick entry, reconcile) pass the full check in the `webkit-phone` project (no page-level horizontal scroll, interactive elements outside running text at least 44×44 CSS px); every other new screen only has no page-level horizontal scroll.
-4. After the merge and the deploy, the maintainer follows the PR's "how to try it" steps on the household server (from milestone 2; milestone 2's steps are followed on the maintainer's laptop before the tag, on the final build behind an HTTPS proxy (Caddy with a certificate of its own), from one phone, on a made-up book, and the scripted part again on the published image after the release, SPEC decisions 172, 203 and 204, and later milestones as the scope session decides). A failure there goes through the fix lane.
-5. The PR includes a seeded scenario database `fixtures/books/v0.<N>.0.sqlite`, generated by the `xtask seed` command through core operations, for the migration tests of later milestones. Milestone 1's, produced in slice 3, is a freshly migrated database with no book row.
+3. Phone checks: the pages SPEC 10.3 names (home, login, setup, categorize queue, register, quick entry, reconcile) pass the full check in the `webkit-phone` project (no page-level horizontal scroll, interactive elements outside running text at least 44×44 CSS px); every other new screen only has no page-level horizontal scroll. From milestone 4 a Chromium phone chain runs the same checks (SPEC decision 216).
+4. After the merge and the deploy, the maintainer follows the PR's "how to try it" steps on the household server (from milestone 2; milestone 2's steps are followed on the maintainer's laptop before the tag, on the final build behind an HTTPS proxy (Caddy with a certificate of its own), from one phone, on a made-up book, and the scripted part again on the published image after the release, SPEC decisions 172, 203 and 204; from milestone 3 the steps are followed on the household server, SPEC decision 212). A failure there goes through the fix lane.
+5. The PR includes a seeded scenario database `fixtures/books/v0.<N>.0.sqlite` (named for its version, so `v1.<N>.0.sqlite` from milestone 26), generated by the `xtask seed` command through core operations, for the migration tests of later milestones. Milestone 1's, produced in slice 3, is a freshly migrated database with no book row.
 
 ## 2. Milestone overview
 
 | M | Name | Usable outcome after merge | SPEC coverage | Size |
 |---|------|----------------------------|---------------|------|
 | 1 | Skeleton and pipeline | `docker compose up` serves a page and `/health`; CI, lint, typecheck, tests, Docker and browser smoke all green | 5.2 in part, 5.3 in part, 5.4 in part, 5.5 in part, 7 in part, 11 | S |
-| 2 | Setup, login, chart of accounts, first deploy | The maintainer signs in from a phone (the second household member's first sign-in waits for the scope session, SPEC decision 173), builds the chart, sets provisional opening balances, sees balances | W1, W2 (without the balance-only field and without the later-balance helper of SPEC decision 103), 5.1, 5.3, 5.4, 5.5, 6.2, 6.3, 6.6 but the later-balance helper (SPEC decision 103) and the import preview's warning (milestone 3 slice 5), 6.10 but its averages bullet (SPEC decision 89), INV-1 to 6, 7 for the opening balance (SPEC decision 100), 8 to 13, 25 for the home page's balances (SPEC decision 119), 26 to 28; self-service password change from W14 | L |
-| 3 | Import, rules, register, income vs expense | The must-nail workflow: import a month per account, categorize by rule and inline pick into income and expense accounts, see where money went | W3, W4 (steps 5a, 5e, undo), rules half of W6, R1, R2, INV-7, 15 to 19 | L |
-| 4 | Manual entry, editing, categorize queue, tags | Cash expenses from a phone, splits, fixing mistakes, fast categorization, tags | queue half of W6, W7, W8, W13, INV-25 | M |
-| 5 | Transfers and the review queue | Transfers between accounts and members net out in any import order; duplicates and hand-entered rows caught on import | W4 (steps 5b to 5d, the sweep), W5, W9, INV-16, 20, 21 | M |
-| 6 | Reconciliation | Each account ticked to its statement; reconciled postings locked | W10, INV-22 to 24 | M |
-| 7 | Balance sheet, trends, balance-only accounts | Net worth at any date, twelve-month trends, retirement and house balances | W11, R3, R4, full period pickers, INV-14 | M |
-| 8 | Admin, settings, backup and export, hardening, v1 | User admin in the UI, backup button, exports, check in Settings, performance budget met, v1.0.0 | rest of W14, W15, 10.4, 10.5 | M |
+| 2 | Setup, login, chart of accounts, first deploy | The maintainer signs in from a phone (the second household member's first sign-in comes with milestone 6, SPEC decision 214), builds the chart, sets provisional opening balances, sees balances | W1, W2 (without the balance-only field and without the later-balance helper of SPEC decision 103), 5.1, 5.3, 5.4, 5.5, 6.2, 6.3, 6.6 but the later-balance helper (SPEC decision 103) and the import preview's warning (milestone 3 slice 5), 6.10 but its averages bullet (SPEC decision 89), INV-1 to 6, 7 for the opening balance (SPEC decision 100), 8 to 13, 25 for the home page's balances (SPEC decision 119), 26 to 28; self-service password change from W14 | L |
+| 3 | Import, rules, register, income vs expense | The must-nail workflow, on the household server: import a month per account, categorize by rule and inline pick into income and expense accounts, see where money went; every change written down from the first entry | W3, W4 (steps 5a, 5e, undo), rules half of W6, R1, R2, INV-7, 15 to 19; decisions 212, 218 and 243 | L |
+| 4 | Helpers | A statement loaded through `nage import`, by a person or by their assistant; the About page with Report a problem; every page checked on an Android-size phone; an opening balance worked out from a later balance | decisions 103, 215, 216 and 219 | M |
+| 5 | Transfers and the review queue | Transfers between imported accounts and members net out in any import order; near-duplicates caught on import | W4 (steps 5b, 5d, the sweep), W5 but its manual-match kind, W9 but its hand-typed parts, INV-16, 20, 21 | L |
+| 6 | Manual entry, editing, categorize queue, tags | Cash expenses from a phone, splits, fixing mistakes, fast categorization, tags; hand-entered rows recognised on import; the second household member's first sign-in | queue half of W6, W7, W8, W13, W4 step 5c, the rest of W5 and W9, INV-25; decision 214 | L |
+| 7 | Shops and the comforts | One name per shop, with its page; mixed shops wait; a month sorted with the keyboard; many entries changed at once; Undo | decisions 220 and 221 | L |
+| 8 | More ways in | OFX, QFX and QIF files; a month's files in one upload | decision 222 | M |
+| 9 | Reconciliation | Each account ticked to its statement; reconciled postings locked; the month as a checklist on Home | W10, INV-22 to 24; decision 223 | M |
+| 10 | Balance sheet, trends, balance-only accounts | Net worth at any date and as a chart over the years, twelve-month trends, retirement and house balances | W11, R3, R4, full period pickers, INV-14; decision 223 | M |
+| 11 | Looking back | The year on one page, what changed, kept and earned, who spent what, essentials and extras, more charts | decision 223 | L |
+| 12 | Finding and marking | One search over everything; the tax-year page; a project's page; a note on a month | decision 223 | M |
+| 13 | An account in another currency | Such an account's entries imported, sorted, listed and checked against its statement in its own currency | decision 224 | L |
+| 14 | Converting between the two | Conversions both ways shown once; revaluing; every report in the book's currency | decision 224 | L |
+| 15 | Keeping it safe | User admin in the UI, Settings with the check, a backup button and a backup each night, exports; the first pass over look and feel | rest of W14, W15; decisions 225 and 240 | L |
+| 16 | Repeating entries | A bill or a pay that comes back is expected, recognised when the bank brings it, and can be skipped, changed or stopped | decision 226 | L |
+| 17 | What's coming | What repeats is found; bills and pay coming up on Home; renewals and other dates | decision 226 | M |
+| 18 | Limits and bars | A limit per category, bars, what is left to spend | decision 227 | M |
+| 19 | The balance ahead | An account's coming weeks with its lowest point; the calendar of a month's money | decisions 223 and 228 | M |
+| 20 | Goals | Goals that own their share of an account: a saving, a big purchase, an education, a cushion | decision 229 | L |
+| 21 | Loans | Loans that know their rate and term; which debt first; mortgage choices | decision 230 | L |
+| 22 | Money owed back | One list of what is owed back, by anyone | decision 231 | M |
+| 23 | The long view | Three lines to the age the money lasts; a net worth target | decision 232 | M |
+| 24 | The plan | What if; the plan page; the yearly check-up; the insurance check; the second pass | decisions 233 and 240 | L |
+| 25 | Hardening, performance, 1.0 | The performance budget met at 100k postings, the migration suite, the guide, the checklist; v1.0.0 | 10.4, 10.5; decision 225 | L |
+| 26 | Funds and shares | What each investment account holds, its worth, what was put in against what it grew | decision 234 | L |
+| 27 | More on holdings | The split by kind; what the holdings paid | decision 234 | M |
+| 28 | Sheltered accounts | TFSA, RRSP and RESP with what was put in, the room left and the grant, under Canada's rules | decision 235 | L |
+| 29 | Income tax, federal | Federal tax on pay and withdrawals estimated | decision 236 | L |
+| 30 | Income tax, the provinces | Every province and territory; which sheltered account first; the long view with room and tax; the third pass | decisions 232, 236 and 240 | L |
+| 31 | One sign-in | The sign-in lives in the install, not in a book | decision 237 | L |
+| 32 | More books | Several books switched in the menu; who opens which; the practice book | decisions 221 and 237 | L |
+| 33 | People | Look-only users; a second step at sign-in; a colour, a look and an order of one's own | decision 238 | L |
+| 34 | Home and history | Who changed what; since you last looked; Home arranged by each user | decisions 218 and 221 | L |
+| 35 | The door | A household's own assistant reads and adds through a keyed door; the fourth pass | decisions 219 and 240 | L |
 
-Size is relative, not a date: S is under a week of focused work, M one to two weeks, L two to three.
+Size is relative, not a date: S is under a week of focused work, M one to two weeks, L two to three. Milestones 3 to 35 are twenty-two L and eleven M. The sizes of 4 to 35 are estimates. An independent estimator read an earlier cut of this list against the code and put the whole at about twenty-seven L, sixteen to twenty-two months at the pace of milestones 1 and 2 (SPEC decision 210); this table was cut to that estimate and comes to a little more, a year and a half to two years, with `v1.0.0` after milestone 25.
 
 ## 3. Milestones
 
@@ -85,9 +113,9 @@ Slices:
 8. [x] **Migrations and seeds.** Built as SPEC decisions 150 to 163 read, with rows 44, 47, 54, 57, 58, 94, 97, 110 and 113 amended: the pre-migration backup of SPEC 5.5, written only when a change waits and the bookkeeping table holds a row, named date first with the last applied migration and the app version, checked before anything is updated, one copy per update step, the older-binary message naming the newest backup that Nage can open (decisions 151 and 152); one operation of nage-core for `serve` and `nage migrate`, taking the data folder's in-use mark and updating all or nothing through `Storage::migrate` (decisions 153 and 155), everything Nage creates there private (decision 154), an empty database file finished by the next `init`, start or `nage migrate`; `nage migrate` with its `--dry-run` (decision 156); `serve` running `check` after the update and before it listens, logging the result, broken rules at ERROR, with a whole-second UTC log line (decisions 97 and 160); the layout of every command's terminal output, chosen by the maintainer from mock-ups of every message: three labelled lines for a refusal or a failure, a sentence with its facts and the next step for a result, colour on the labels only, everyday words, every failure in three parts, and each core refusal's parts kept apart so that the pages' sentences stay byte for byte (decisions 150 and 157 to 159); the migration test over every committed book with the `check` pass and the backup; `xtask seed` writing the household of `fixtures/books/v0.2.0.sqlite` through core operations (decision 161); the Origin check covering QUERY and every extension method (decision 110); the 31 inherited test gaps of the slice's list closed (decisions 162 and 163).
 9. [x] **Release and deploy.** Built as SPEC decisions 164 to 199 read: `release.yml` on `v*` tags (the tag's checks in `scripts/release-check.sh`, the image and then the Release page in two jobs, the packed program from `scripts/release-pack.sh`, and a rehearsal of everything but the publishing on a pull request that changes the recipe); `deploy/compose.example.yaml` on the household server's service pattern (section 5); `docs/deploy.md`, the deployment guide for any Docker host, whose shown answers a test keeps equal to the binary's snapshots; CI's docker job also runs the browser's set-up against the image (`scripts/container-e2e.sh`); the report form under `.github/ISSUE_TEMPLATE/`; the starting line's `trust_proxy` field and the help's last lines naming the guide and the form; version 0.2.0. Version 0.2.0 is tried on the maintainer's laptop at the milestone's close, in a session of its own, before the tag, on the final build behind an HTTPS proxy (Caddy with a certificate of its own), from one phone, on a made-up book, where Sign out and then Back is also tried in Safari on the phone, which no test measures, and the scripted part again on the published image after the release (SPEC decisions 119, 121, 172 to 177, 203 and 204); the household server's first deployment is the scope session's question.
 
-Provisional lines added at slice 7 (the design session by SPEC decision 130; the scope session and the UX pass by the maintainer's choice at slice 7's interview, which no decision row records): after milestone 2, a scope session considers moving every "earliest v2" item of SPEC section 4, and goal setting, into version 1, each with its cost, and also a "Report a problem" entry in Nage's menu (SPEC decision 184), how the household server gets its HTTPS (SPEC decision 204) and how an Android phone shows the pages (SPEC decisions 127 and 203); with it a design session (the map of every place, the main journeys from end to end, Nage's design principles, on pictures, and a pass over every page's words that cuts to the least that still says it (the maintainer at the try, SPEC decision 203)) before milestone 3 builds pages; and one UX pass as the first slice of version 1's last milestone, which may hold whatever fits one slice.
+After milestone 2 a scope session widened version 1 (SPEC decisions 210 to 243). It moved ten rows of SPEC section 4 and goal setting into version 1, each with its cost, re-ordered this plan, and answered what milestone 2 had left to it: when the household server gets Nage (212), how it gets its HTTPS (213), the second household member's first sign-in (214), a "Report a problem" entry (215) and an Android phone's look (216). A design session follows it and comes before milestone 3 builds pages (SPEC decisions 130 and 240): the map of every place of the widened Nage, drawn coarsely; the main journeys from end to end; Nage's design principles; the pages of milestones 3 to 6 in detail, on pictures, for a phone and for a computer; and a pass over every built page's words that cuts to the least that still says it (the maintainer at the try, SPEC decision 203). A pass over look and feel ends each stage, in milestones 15, 24, 30 and 35, one slice each, which may hold whatever fits one slice (SPEC decision 240).
 
-A test gap an earlier review proved and left open is closed when a slice next rewrites the file that holds its datum; whatever is left then is closed in milestone 8 slice 3 (SPEC decision 163).
+A test gap an earlier review proved and left open is closed when a slice next rewrites the file that holds its datum; whatever is left then is closed in milestone 25's hardening slice, the first plan's milestone 8 slice 3 (SPEC decisions 163 and 217).
 
 Out of scope: the register, any import, user admin screens, tags, reports beyond the home balances, the balance-only form field.
 
@@ -95,7 +123,7 @@ Verification: property tests for money and trees; HTTP tests for every auth and 
 
 ### Milestone 3: import, rules, register, income vs expense
 
-Goal: the must-nail workflow, end to end, on the household's real bank formats.
+Goal: the must-nail workflow, end to end, on the household's real bank formats. Nothing is added to the first plan's milestone 3 but the change log's recording and what its schema settles for later milestones (SPEC decisions 217, 218 and 243).
 
 Usable outcome: for every household account, build a profile once, import the month's export, watch the rows land categorized by rules or in Uncategorized, fix the rest inline in the register, read the income vs expense report for the month. Transfers stay in Uncategorized until milestone 5 (SPEC decision 34), where both legs net to zero.
 
@@ -104,74 +132,123 @@ Prerequisite: anonymized exports from each household bank handed over privately 
 Slices:
 
 0. **Archiving a used category (core, first item).** Before any category can take an entry, the zero rule of INV-12 and SPEC 6.2 is narrowed to the accounts under Assets and Liabilities, in the core, in `nage check` and in SPEC 6.2 and 9, so that a used category can be archived with its history kept in every report (SPEC decision 133, the maintainer's ruling at slice 7's pause).
-1. **Schema 0003.** `import_profiles` (with `config_fingerprint_hash`), `imports` (with `selector_value`, `header`, `config_fingerprint_hash`, the date range and `row_count`, no stored outcome counts), `import_rows` (raw as an array, memo, the outcome CHECK with all seven values), `rules` (priority ascending); `postings` gains `import_row_id`, `fingerprint`, `bank_date`, `expects_mirror`, the two partial unique indexes and an index on `transaction_id` (SPEC decision 99). All foreign keys `ON DELETE RESTRICT`.
+1. **Schema 0003.** `import_profiles` (with `config_fingerprint_hash`), `imports` (with `selector_value`, `header`, `config_fingerprint_hash`, the date range and `row_count`, no stored outcome counts), `import_rows` (raw as an array, memo, the outcome CHECK with all seven values), `rules` (priority ascending); `postings` gains `import_row_id`, `fingerprint`, `bank_date`, `expects_mirror`, the two partial unique indexes and an index on `transaction_id` (SPEC decision 99). All foreign keys `ON DELETE RESTRICT`. The schema also settles what later milestones need and builds nothing of them (SPEC decision 243): an import may come from a format without a CSV profile, and a kept row is an array of cells for a CSV row without being tied to one; the outcomes and the origins are final, and a list that grows is a table; every amount means the account's own currency; nothing of the install goes into the book's file; and the change log's table (slice 3a).
 2. **Profiles and parsing (core).** The profile config model with a `version` field; the detection rules of W3 step 1 (encoding per file, delimiter, header, skipped leading and trailing lines, header recorded and checked); columns by header name or index; the date patterns, amount modes and number formats of W3 steps 2 and 3; description composition skipping empty cells; skip filters and the selector evaluated on raw cells before parsing; zero-amount rows filtered; ragged rows and duplicate bank ids as parse errors. Build what the fixtures need first; a convention no fixture exercises (headerless files, semicolons, CR/DR suffixes) is cuttable under 1.1 and lands when a fixture needs it. A golden test per fixture directory (`sample.csv` plus `profile.json` gives `expected.json`); property: arbitrary bytes and mutated fixtures never panic. W3.
 3. **Import engine (core).** Fingerprint v1 with its fixed test vectors and the normalization rules (INV-17, INV-18); file-hash idempotency (INV-15); step 5a over live postings and over other imports' rows; the rule engine (conditions, operators, signed amounts, case rules, first match wins, `set_payee`, archived targets disabled); transaction creation with the Uncategorized default and the row's memo; rule targets limited to income and expense accounts, so no transfer leg and no `expects_mirror` flag exists before milestone 5; the import record inserted first; dry run as a rolled-back transaction; the import's date range over surviving rows; undo under the SPEC decision 32 rule (in this milestone the only blocking condition that can occur is a later import's duplicate row pointing at the undone postings; the confirmation counts transactions changed since import). Properties: importing twice creates zero; a superset creates exactly the extras; permuting rows keeps the fingerprint multiset; undo then re-import reproduces the original. `nage check` gains INV-15 to 19.
+3a. **The change log (core).** Every write that raises a transaction's version also writes one row holding the whole transaction as it then stood, with who and when (SPEC decisions 218 and 243); the row outlives an undo; `nage check` gains the rule that every transaction's current version is logged, so 0.2.0's opening balances either get a first row at the update or the rule exempts what is older than the log; this milestone's planning picks one. No page reads the log before milestone 34.
 4. **Profile wizard (web).** Upload a sample, detection, the mapping form, number and date options, filters and the selector, a live preview of ten parsed rows via htmx, validation of every row on save with the failing row numbers listed, save; list and edit (name and default account only once the profile has imports; the fingerprint-relevant settings are shown locked). The file input stays in the form and is re-posted for each preview; nothing is stored. With these first htmx requests, htmx's response handling is configured to swap 409 and 422 (SPEC 5.4), and whether it swaps the 403 and 429 pages too is settled (SPEC decisions 110 and 116).
-5. **Import run (web).** The form (profile, account picker limited to active non-root Assets and Liabilities, selector value listed from the file and pre-filled from this account's last import with a warning on change, file), the 10 MiB upload limit, 409 on a known hash, 422 with row errors on a parse abort, the preview with counts, date range and the opening-date warning, confirm by re-posting the file with the preview's SHA-256, summary with derived counts; imports list; the undo button with its confirmation page. The row-by-row detail page is the last part of this slice to build and, after slice 10, the first to cut.
-6. **Rules (web).** List in priority order, create, edit, move up and down, enable, disable, delete, apply rules to uncategorized (bumping versions); targets limited to income and expense accounts. The rules half of W6; the match preview waits for milestone 4.
-7. **Register R1 (web).** Per account, newest first, keyset pagination at 100 rows, the true running balance via a window function, bank date when it differs, filters (date range, text over payee, memo and import description, uncategorized only), a parent's own postings only, phone cards; inline category change on a two-posting imported transaction limited to income and expense accounts, with the version check (INV-7) and the imported-leg lock (the first slice of W8); a read-only transaction page; an opening balance is labelled from its origin, not from stored text, and whether the text filter finds that label is settled here (SPEC decision 100). No status column until milestone 6.
-8. **Income vs expense R2 (web).** The current month by default with previous and next links (the full period picker arrives in milestone 7), Income and Expenses trees with rollup and "Other" lines, `Expenses:Uncategorized` first with its banner linking to that account's register for the period, the net line, drill-down to postings, empty trees for an empty period. A golden snapshot of the report model. The home page gains SPEC 6.8's count of uncategorized postings with its link, for a period settled here (SPEC decision 119).
+5. **Import run (web).** The form (profile, account picker limited to active non-root Assets and Liabilities, selector value listed from the file and pre-filled from this account's last import with a warning on change, file), the 10 MiB upload limit, 409 on a known hash, 422 with row errors on a parse abort, the preview with counts, date range and the opening-date warning, confirm by re-posting the file with the preview's SHA-256, summary with derived counts; imports list; the undo button with its confirmation page. The row-by-row detail page is the last part of this slice to build and the first to cut.
+6. **Rules (web).** List in priority order, create, edit, move up and down, enable, disable, delete, apply rules to uncategorized (bumping versions); targets limited to income and expense accounts. The rules half of W6; the match preview waits for milestone 6.
+7. **Register R1 (web).** Per account, newest first, keyset pagination at 100 rows, the true running balance via a window function, bank date when it differs, filters (date range, text over payee, memo and import description, uncategorized only), a parent's own postings only, phone cards; inline category change on a two-posting imported transaction limited to income and expense accounts, with the version check (INV-7) and the imported-leg lock (the first slice of W8); a read-only transaction page; an opening balance is labelled from its origin, not from stored text, and whether the text filter finds that label is settled here (SPEC decision 100). No status column until milestone 9.
+8. **Income vs expense R2 (web).** The current month by default with previous and next links (the full period picker arrives in milestone 10), Income and Expenses trees with rollup and "Other" lines, `Expenses:Uncategorized` first with its banner linking to that account's register for the period, the net line, drill-down to postings, empty trees for an empty period. A golden snapshot of the report model. The home page gains SPEC 6.8's count of uncategorized postings with its link, for a period settled here (SPEC decision 119).
 9. **Fixtures.** The household's exports committed as fixtures with `expected.json` (and `rules.json` where useful) after anonymization per section 6, passing the guard; `xtask seed` extended to the household scenario (starter chart, opening balances, two months of fixture imports, rules, inline recategorizations) for `fixtures/books/v0.3.0.sqlite`.
-10. **Opening balance from a later balance.** Nage works an account's opening balance out from a balance the household knows on a later date (SPEC decision 103), in a shape settled at this milestone's planning; not for balance-only accounts. This is milestone 3's tenth and last slice, the first to move to milestone 4 if milestone 3 runs long.
+10. Moved to milestone 4 (SPEC decision 217): the opening balance worked out from a later balance (SPEC decision 103).
 
-Out of scope: mirror matching, the review queue, manual-match, the categorize queue with suggestions, rule previews, manual entry, splits, tags, delete and restore beyond undo, any transfer.
+Small items of milestone 2's deferred list land here too, each with the slice that opens its file (SPEC decision 242): `CDPATH=''` in the guard scripts and `xtask seed` ending with `VACUUM`; CLAUDE.md's local e2e rule naming the root `Cargo.toml`; SPEC 5.1's list of tables without stamps, a row for the schema in SPEC 10.3 and row 106's limit of 64 characters; the README's `docker stop` sentence with its start-up exception.
 
-Verification: goldens for every fixture; the import and undo properties; HTTP tests for the wizard's refusal, for the hash refusal, for the parse abort, for preview-then-commit with a changed file, and for the version check on the inline change; e2e in `chromium-desktop`: build a profile from a fixture, import it, change one category inline, open R2; e2e in `webkit-phone`: the register and the inline change. Done when a full month for every household account imports on the server with zero parse errors, the report matches a hand count of one account's statement, and `v0.3.0` is deployed.
+Out of scope: mirror matching, the review queue, manual-match, the categorize queue with suggestions, rule previews, manual entry, splits, tags, delete and restore beyond undo, any transfer; the import command and the About page (milestone 4).
 
-### Milestone 4: manual entry, editing, categorize queue, tags
+Verification: goldens for every fixture; the import and undo properties; HTTP tests for the wizard's refusal, for the hash refusal, for the parse abort, for preview-then-commit with a changed file, and for the version check on the inline change; e2e in `chromium-desktop`: build a profile from a fixture, import it, change one category inline, open R2; e2e in `webkit-phone`: the register and the inline change. Done when a full month for every household account imports on the server with zero parse errors, the report matches a hand count of one account's statement, and `v0.3.0` is deployed there, the server's first deployment (SPEC decision 212).
 
-Goal: everything a person types by hand, and the fast path for categorizing.
+### Milestone 4: helpers
 
-Usable outcome: a cash expense entered from a phone in under 20 seconds; a receipt split across two categories; a wrong import fixed, or deleted and restored; the categorize queue cleared with suggestions and one-click rules; tags on trips and projects.
+Goal: the small things the first real months ask for, kept out of milestone 3 so that nothing endangers it (SPEC decision 217).
+
+Usable outcome: an assistant, or a person at a terminal, loads a statement with `nage import` and can undo it; the menu's last line shows the version and opens the About page; every page is checked on an Android-size phone; an account's opening balance can be worked out from a balance known on a later date.
 
 Slices:
 
-1. **Schema 0004.** `tags`, `transaction_tags` (cascading).
+1. **`nage import` and the guide for assistants.** W4's import at the command line through the same core operation: a preview that saves nothing, a confirmation, the summary, the undo; the file by path or from standard input (the image has no shell); every answer in the layout of SPEC decisions 157 to 159. A guide file for assistants shipped with the release: preview first, ask before saving, never delete, and that an assistant reads what it is shown on its maker's computers (SPEC decision 219). A large import beside a running server holds the one writer for seconds; what a page answers meanwhile is settled here.
+2. **About.** The version line at the menu's end and the About page: the version, the guide, Report a problem (the form of SPEC decision 184, opened in the browser; Nage sends nothing), the licence and the way to the source; the packed README's links, which lead nowhere outside the repository (SPEC decisions 215 and 242).
+3. **A Chromium phone chain.** A third chain in the browser suite, a phone of an Android's size on Chromium, running the phone checks; `lib/phone.ts` and a closed menu's entries in WebKit; a build cache for the docker job weighed with it (SPEC decisions 216 and 242). The maintainer looks once at the pages on a real Android phone at this milestone's try.
+4. **Opening balance from a later balance.** The first plan's milestone 3 slice 10: Nage works an account's opening balance out from a balance the household knows on a later date (SPEC decision 103), in a shape settled at this milestone's planning; not for balance-only accounts.
+
+Out of scope: the keyed door (milestone 35); any transfer.
+
+Verification: the command's transcripts as snapshots of every state; the same import through the page and through the command leaves equal books; the phone checks green in three chains. Done when a statement is loaded on the server through `nage import` by an assistant following the guide, the look on a real Android phone is recorded, and `v0.4.0` is deployed.
+
+### Milestone 5: transfers and the review queue
+
+Goal: transfers between any two imported household accounts, in any import order, produce one transaction; the review queue catches what the rules cannot decide. This is the first plan's milestone 5 without the parts that need a hand-typed entry, which come with milestone 6 (SPEC decision 217).
+
+Usable outcome: the card payment, the savings transfer and a member-to-member e-transfer each show once and never as income or expense; near-duplicates are confirmed in one place; the restriction of decision 34 is lifted.
+
+Slices:
+
+1. **Schema.** `review_items` with `import_id`, `created_by` and the full resolution set.
+2. **Matching (core).** Mirror match (step 5b) with the four-day window, the tie rule, the reconciled-leaves-bank-date-empty rule and the auto-resolution of open items; near-duplicate detection (5d) on transaction dates with the overlapping-range rule; rows held with outcome `review`; resolutions under the final-outcome rule (INV-21), Keep both re-running 5a; the unmatched-transfer sweep inside the import transaction with the window-containment rule; undo's unlink of matched rows and its reference checks; `nage check` INV-16, 20 and 21. Scenario matrix: both import orders, a rule on neither, one or both sides, offsets of 0 to 5 days, equal and unequal amounts, member-to-member, a pending row that settles under a new description. Manual-match candidates (5c), Link and the scenario of a manual entry that later imports come with milestone 6.
+3. **Transfer attach rule and merge (core and web).** The rule of W9 on every path that exists (import rule, apply rules, inline pick), the confirmation dialog for the interactive path, the merge with its preconditions and its ordered steps, the flag-clearing rule of W8 for an inline pick; rule targets and category pickers opened to Assets and Liabilities. The suggestion, bulk-accept and edit paths join in milestone 6.
+4. **Review queue (web).** The page from W5 with its near-duplicate and unmatched-transfer kinds and their actions (Recategorize through the inline pick until the edit page exists); counts on the home page and in the import summary.
+5. **Pickers.** Transfer pickers list every household account grouped by owner; owner labels throughout.
+
+Out of scope: reconciliation; any hand-typed entry.
+
+Verification: the scenario matrix as integration tests with `nage check` after every step; HTTP 409 on resolving twice; e2e: import two overlapping fixtures in both orders and watch the queue reach zero. Done when a month of the household's real transfers nets out with no duplicate on the server and `v0.5.0` is deployed.
+
+### Milestone 6: manual entry, editing, categorize queue, tags
+
+Goal: everything a person types by hand, and the fast path for categorizing. This is the first plan's milestone 4, with the hand-typed parts of its milestone 5 (SPEC decision 217).
+
+Usable outcome: a cash expense entered from a phone in under 20 seconds; a receipt split across two categories; a wrong import fixed, or deleted and restored; the categorize queue cleared with suggestions and one-click rules; tags on trips and projects; a hand-entered row recognised when its bank line arrives. The second household member first signs in to the real book (SPEC decision 214).
+
+Slices:
+
+1. **Schema.** `tags`, `transaction_tags` (cascading).
 2. **Transactions (core, full).** Create with N postings from the quick-entry shapes (Expense, Income, Transfer) and splits; edit date, payee, memo and counter postings; the opening-balance and balance-update rules of W8; imported-leg immutability (INV-19); soft delete and restore with the archived-account refusal (INV-25), adopting or revising the opening balance's removal (SPEC decision 100) and refusing to restore a removed opening balance while its account has a live one (INV-13); step 5a's `skipped_deleted` path with its test; payee autocomplete; the suggestion query by normalized payee; rule from a transaction with the `normalized payee equals` operator. Properties: random balanced transactions round-trip; unbalanced sets refused; restore returns the pre-delete values. Undo's confirmation now also counts tagged and deleted transactions.
 3. **Quick entry and splits (web).** The type switch, payee autocomplete, the split editor with the remaining amount, server-side validation; the transaction edit page with the stale-save screen of SPEC decision 101; delete, the Deleted view, restore. W7, W8.
 4. **Categorize queue (web).** Across accounts, newest first, filters by account and owner; a suggestion per row; accept, pick, split, accept and make a rule, skip; bulk accept for rows sharing a suggestion; the rule match preview; the tag action of rules. The queue half of W6.
 5. **Tags (web).** Create inline from forms, the tags page, delete with the count confirmation that also edits rules; filters in R1 and R2. W13.
+6. **Hand-typed entries and transfers (core and web).** What the first plan's milestone 5 needed a typed entry for: manual-match candidates (5c) and stale ones, Link, the review queue's manual-match kind; a transfer entered by hand; the transfer attach rule on a suggestion, a bulk accept and an edit, with W8's flag-clearing rule on the edit form and Recategorize opening the transaction; undo's unlink of linked rows; the scenario of a manual entry that later imports.
 
-Out of scope: the review queue, mirror matching, any transfer, reconciliation.
+Out of scope: reconciliation; shops (milestone 7).
 
-Verification: the properties above; HTTP tests for 422 on unbalanced splits, 409 on stale versions and 422 on editing an imported leg; `nage check` INV-25; e2e in `webkit-phone`: quick entry, a split, three rows categorized, a rule made. Done when a household member clears the queue from a phone without instructions and `v0.4.0` is deployed.
+Verification: the properties above; HTTP tests for 422 on unbalanced splits, 409 on stale versions and 422 on editing an imported leg; `nage check` INV-25; e2e in `webkit-phone`: quick entry, a split, three rows categorized, a rule made. Done when a household member clears the queue from a phone without instructions and `v0.6.0` is deployed.
 
-### Milestone 5: transfers and the review queue
+### Milestone 7: shops and the comforts
 
-Goal: transfers between any two household accounts, in any import order, produce one transaction; the review queue catches what the rules cannot decide.
+Goal: a shop as a thing of its own, and the comforts that make a month's sorting quick at a computer (SPEC decisions 220 and 221).
 
-Usable outcome: the card payment, the savings transfer and a member-to-member e-transfer each show once and never as income or expense; hand-entered rows and near-duplicates are confirmed in one place; the restriction of decision 34 is lifted.
+Usable outcome: every bank spelling of a shop under one name, with the shop's page; a shop marked mixed, whose purchases always wait to be sorted or split; a month sorted with the keyboard; many entries changed at once; a change undone from its message.
 
-Slices:
+Holds:
 
-1. **Schema 0005.** `review_items` with `import_id`, `created_by` and the full resolution set.
-2. **Matching (core).** Mirror match (step 5b) with the four-day window, the tie rule, the reconciled-leaves-bank-date-empty rule and the auto-resolution of open items; manual-match candidates (5c); near-duplicate detection (5d) on transaction dates with the overlapping-range rule; rows held with outcome `review`; resolutions under the final-outcome rule (INV-21), Keep both and Link re-running 5a, stale manual-match candidates; the unmatched-transfer sweep inside the import transaction with the window-containment rule; undo's unlink of matched and linked rows and its reference checks; `nage check` INV-16, 20 and 21. Scenario matrix: both import orders, a rule on neither, one or both sides, offsets of 0 to 5 days, equal and unequal amounts, member-to-member, a manual entry that later imports, a pending row that settles under a new description.
-3. **Transfer attach rule and merge (core and web).** The rule of W9 on every path that sets an asset or liability counter (import rule, apply rules, suggestion, inline pick, bulk accept, edit), the confirmation dialog for the interactive paths, the merge with its preconditions and its ordered steps, the flag-clearing rule of W8; rule targets and category pickers opened to Assets and Liabilities.
-4. **Review queue (web).** The page from W5 with the three kinds and their actions; counts on the home page and in the import summary.
-5. **Pickers.** Transfer pickers list every household account grouped by owner; owner labels throughout.
+- **Shops.** The shop and its spellings (W6's normalized payee is a spelling's key; the payee text of milestones 3 to 6 is carried over), rename and merge, the shop's page with its totals and categories, the mixed mark that keeps rules from sorting; rules and the queue's suggestions read the shop.
+- **Comforts.** Keys in the sorting queue (move, accept, open the category list); several entries ticked and changed at once; a sum typed in an amount box; lists that start with what was used lately; "another like this" on an entry and on an account; Undo on the message right after a change.
 
-Out of scope: reconciliation.
+Settled at its planning: how a spelling joins a shop (by itself, offered, or by hand); what Undo covers.
 
-Verification: the scenario matrix as integration tests with `nage check` after every step; HTTP 409 on resolving twice; e2e: import two overlapping fixtures in both orders and watch the queue reach zero. Done when a month of the household's real transfers nets out with no duplicate on the server and `v0.5.0` is deployed.
+Size L. Done when a month of real entries is sorted at a computer without the mouse and `v0.7.0` is deployed.
 
-### Milestone 6: reconciliation
+### Milestone 8: more ways in
 
-Goal: each account proven against its statement, and reconciled postings locked.
+Goal: bank files beyond CSV, and a month's files in one go (SPEC decision 222).
+
+Usable outcome: an OFX, QFX or QIF file imports like a CSV export, through the same pipeline after parsing; a month's files are dropped on the page together and each goes to its account.
+
+Holds: the three parsers, each with fixtures anonymized as section 6 reads; an import without a CSV profile (SPEC decision 243); several files in one upload, each matched to its account by profile, by selector or by a question; files dropped on the page.
+
+Settled at its planning: which formats are built from a household bank's files and which from public samples alone.
+
+Size M. Done when a month's files for every household account are imported in one upload on the server and `v0.8.0` is deployed.
+
+### Milestone 9: reconciliation
+
+Goal: each account proven against its statement, and reconciled postings locked. This is the first plan's milestone 6 (SPEC decision 217).
 
 Usable outcome: enter a statement date and balance, tick rows until the difference is zero, complete; the register shows what is reconciled; a missed or doubled import shows up as its exact amount.
 
 Slices:
 
-1. **Schema 0006.** `reconciliations` with `completed_hash`; `postings.reconciliation_id`.
+1. **Schema.** `reconciliations` with `completed_hash`; `postings.reconciliation_id`.
 2. **Reconciliation (core).** Start (one in progress per account), tick, untick, complete only at zero, abandon (and abandon after reopen returning to completed), reopen the latest completed; the effective date; locks on amount, account, dates and delete (INV-22); auto-untick on edit or delete of a ticked posting; statement equality (INV-23); ordering (INV-24); undo and merge refusing reconciled postings; `nage check` for all three. Property: after each completion the reconciled sum equals the statement balance.
 3. **Reconcile page (web).** The candidate list with checkboxes, the live difference via htmx, complete and abandon, reopen on the account page; the status column and lock badges in the register; edit forms respect the locks.
+4. **The month as a checklist (web).** On Home: the accounts loaded this month, the entries to sort, the accounts to check against their statements (SPEC decision 223).
 
-Verification: scenario tests with a seeded account and three statements, plus one deliberately missing and one deliberately doubled posting; HTTP 422 on editing a locked leg and on completing at a nonzero difference; e2e in `webkit-phone`. Done when every household account reconciles to its latest statement on the server and `v0.6.0` is deployed.
+Verification: scenario tests with a seeded account and three statements, plus one deliberately missing and one deliberately doubled posting; HTTP 422 on editing a locked leg and on completing at a nonzero difference; e2e in `webkit-phone`. Done when every household account reconciles to its latest statement on the server and `v0.9.0` is deployed.
 
-### Milestone 7: balance sheet, trends, balance-only accounts
+### Milestone 10: balance sheet, trends, balance-only accounts
 
-Goal: the rest of the reporting, and the accounts that only have a balance.
+Goal: the rest of the reporting, and the accounts that only have a balance. This is the first plan's milestone 7 (SPEC decision 217).
 
 Usable outcome: net worth at any date with the identity line; twelve months of category trends with a chart; retirement, house and mortgage balances kept current from statements.
 
@@ -181,33 +258,277 @@ Slices:
 2. **Balance sheet R3 (core and web).** Assets, Liabilities, net worth, the Equity section with the other-equity line, the identity footer that fails loudly; a golden; the identities of SPEC 10.2 as tests.
 3. **Trends R4 (core and web).** The monthly model by top-level category, expandable, totals, tag filter; the server-rendered SVG chart; cells link to R2; a golden of the model and a snapshot of the SVG; the uncategorized banner.
 4. **Report navigation.** The shared period picker (month, quarter, year, custom) and as-of picker; links between R1, R2, R3 and R4.
+5. **Net worth as a picture (web).** Net worth over the years as a chart, split into cash, investments, property and debts (SPEC decision 223).
 
-Out of scope: budgets, lots and prices (non-goals).
+Out of scope: limits (milestone 18); holdings and prices (milestone 26).
 
-Verification: goldens; the cross-report identities over the seeded book and every scenario database; e2e: each report at phone width with no page-level horizontal scroll. Done when the household's net worth on the server matches a hand sum of the statements and `v0.7.0` is deployed.
+Verification: goldens; the cross-report identities over the seeded book and every scenario database; e2e: each report at phone width with no page-level horizontal scroll. Done when the household's net worth on the server matches a hand sum of the statements and `v0.10.0` is deployed.
 
-### Milestone 8: admin, settings, backup and export, hardening, v1
+### Milestone 11: looking back
 
-Goal: everything needed to run Nage unattended for years, then the release.
+Goal: the views a household looks back with (SPEC decision 223).
 
-Usable outcome: users managed from the UI, a backup button, exports, `check` from Settings, the performance budget met at 100k postings, v1.0.0 on the server.
+Usable outcome: the year on one page (earned, spent by category, kept, net worth then and now, against the year before); a month against the one before, the same month a year earlier and the average, with the largest movers named; income kept and earned by source and by person over a year; spending per person; every report split into essentials and extras; charts by category and by month.
+
+Holds: the essential or extra mark on a category; each report's model with a golden, and the identities of SPEC 10.2 extended to them; the charts drawn on the server, as R4's.
+
+Size L. Done when the months the household has entered read the same in these views as in R2 and R3, and `v0.11.0` is deployed.
+
+### Milestone 12: finding and marking
+
+Goal: find any entry, and mark what a household wants to see together (SPEC decision 223).
+
+Usable outcome: one search over every account (a shop, an amount, a word of a note, a tag); a tax-year page that totals the categories a person marked, to print, with no tax rule in it; a project's page, a tag grown into a thing with its total and its dates (its limit comes with milestone 18); a note on a month, shown beside that month in every report.
+
+Settled at its planning: when a book's tax year starts.
+
+Size M. Done when `v0.12.0` is deployed.
+
+### Milestone 13: an account in another currency
+
+Goal: an account kept in a currency other than the book's (SPEC decision 224).
+
+Usable outcome: such an account is created with its currency; its bank files import in that currency; its list, its running balance and its statement check read in that currency, with the book's figure beside each entry; net worth counts it at a rate a person typed or loaded from a file.
+
+Holds: the second figure on such an account's entries, and a type that keeps two currencies from being added; the dated rates, typed or from a file (the table milestone 26 uses again for prices); INV-5, INV-19, INV-22 and INV-23 reworded in SPEC; `nage check` for the new rules.
+
+Settled at its planning: the build as SPEC decision 224 intends it, or another; how a conversion rounds (SPEC 6.10 rounds nothing today); what an amount too small to convert becomes.
+
+Size L. Done when a fixture account in another currency imports and reconciles in every scenario and `v0.13.0` is deployed.
+
+### Milestone 14: converting between the two
+
+Goal: money moved between the book's currency and another, and every report right across both (SPEC decision 224).
+
+Usable outcome: a conversion shows once, as a transfer with its two amounts, in either import order; the account is revalued at a new rate and the difference lands in valuation changes; every report, R1 to R4 and milestone 11's, counts the book's currency.
+
+Holds: a matching rule for two legs that never have equal amounts (a tolerance, or the review queue); the revalue action; the reports' identities over a seeded book that holds such an account.
+
+Size L. Done when `v0.14.0` is deployed.
+
+### Milestone 15: keeping it safe
+
+Goal: what guards a real book and lets a household run Nage without a terminal. This is the first plan's milestone 8 slices 1 and 2, brought forward (SPEC decision 225), and the last of the books.
+
+Usable outcome: users managed from the UI, a backup button, a backup made by itself each night, exports, `check` from Settings.
 
 Slices:
 
 1. **Users and self-service (web).** Admin list, add, reset password (revoking sessions), deactivate, reactivate, admin toggle with the last-admin rule; own display name (the password change exists since milestone 2); whether a deactivated user's sign-in says so (SPEC decision 106), whether a "sign out everywhere" button is wanted (SPEC decision 112), whether an admin may reset a deactivated user's password (SPEC decision 112), whether a username stays locked after repeated wrong passwords until an admin opens it (SPEC decision 111) and whether an admin's reset makes the person choose a new password at their next sign-in (SPEC decision 112) are settled here. The rest of W14.
 2. **Settings (web).** Book name; the currency shown read-only; run `check` and show the result; download a backup; CSV export; JSON export; `nage backup` and `nage export` on the command line. W15.
-3. **Hardening.** A pass over every mutating route for the Origin check, the body limits and the stamps (INV-26, INV-28); session cleanup verified; an exposure review with every listener and header documented; the dependency advisory issues triaged; a page for a known address asked with a method it does not take (405), and what a sign-in made while already signed in does with the earlier session (SPEC decision 118); a change-password form sent twice whose second send arrives after the first was saved, which is refused as a wrong current password and counts toward the pause although the person typed the password that was right when the form was opened, and the closed set-up page, which shows a waiting one-time message in the words for someone not signed in to a person who is signed in (SPEC decision 117); a log line naming why a form was refused (SPEC decision 178); a real proxy in front of the container in CI (put off at milestone 2 slice 9).
-4. **Performance.** `xtask seed --large` for a 100k-posting book; measurements of the register, R2, R3, R4 and a 5k-row import against the SPEC 10.1 budgets; indexes as needed; the CI performance job that records every run and enforces the regression threshold after v1.
-5. **Migration suite.** Migration tests from every `fixtures/books/v0.N.0.sqlite`; the pre-migration backup and the older-binary refusal verified end to end.
-6. **Docs and release.** README complete; a short user guide (the first evening, the monthly routine); `docs/deploy.md` final; `v0.8.0` deployed; the release checklist from SPEC 10.5 run on the server by the maintainer and a second household member; then `v1.0.0` tagged from `main`.
+3. **A backup each night.** Nage writes a backup by itself, keeps the newest few and says on Settings when the last one was made; a notice for admins when the start's check finds broken rules.
+4. **The first pass over look and feel** (SPEC decision 240).
 
-Verification: HTTP tests for every admin rule; the backup file passes `check`; the export identities from SPEC 10.2; the migration suite; the performance job. Done when the SPEC 10.5 checklist is signed off and `v1.0.0` runs on the server.
+Verification: HTTP tests for every admin rule; the backup file passes `check`; the export identities from SPEC 10.2. Done when a backup made by itself on the server is restored into a scratch data directory and passes `check`, and `v0.15.0` is deployed.
+
+### Milestone 16: repeating entries
+
+The plans begin here (SPEC decision 210): no milestone from 16 on is planned before the books are in real use.
+
+Goal: a payment or a pay that comes back, as a thing of its own (SPEC decision 226).
+
+Usable outcome: a repeating entry with its amount, its day and its rhythm; on an account loaded from bank files it is expected until an import brings it, then recognised, sorted and given the bank's amount; on an account with no bank file it is written on its day; skip one, change one, change from now on, stop.
+
+Holds: the schedule and its occurrences; the match of an expected entry at import (the row's outcome stays `created` and the link is kept on the repeating entry's side, SPEC decision 243); no new `origin`; `nage check` for the new rules.
+
+Settled at its planning: the rhythms offered; how far the bank's amount and day may differ and still be recognised.
+
+Size L. Done when `v0.16.0` is deployed.
+
+### Milestone 17: what's coming
+
+Goal: Nage finds what repeats and says what is due (SPEC decision 226).
+
+Usable outcome: entries that come back monthly or yearly are found and offered as repeating entries, each with its yearly cost; a rise or a new one is said; Home shows bills and pay coming up; renewals and other dates a person enters show ahead of time.
+
+Size M. Done when `v0.17.0` is deployed.
+
+### Milestone 18: limits and bars
+
+Goal: a limit per category, and what is left to spend (SPEC decision 227).
+
+Usable outcome: limits for the categories a person chooses, bars that fill through the month, and one figure for what is left to spend this month, from pay expected and bills still to come (what a goal sets aside joins in milestone 20); a project's limit.
+
+Settled at its planning: what becomes of an unused or overspent limit at the month's end; whether a limit covers a parent category.
+
+Size M. Done when `v0.18.0` is deployed.
+
+### Milestone 19: the balance ahead
+
+Goal: an account's coming weeks (SPEC decisions 223 and 228).
+
+Usable outcome: an account's balance over the coming weeks, from what repeats and what is known to come, with its lowest point named; a calendar of a month's money: what came in, what went out, what is due.
+
+Size M. Done when `v0.19.0` is deployed.
+
+### Milestone 20: goals
+
+Goal: goals that own their share of an account (SPEC decision 229).
+
+Usable outcome: a goal with a target and a date (a saving, a big purchase, an education, a cushion in months of usual spending); money set aside for it inside an account, the rest free; what each goal needs a month and whether it is on its way; what is left to spend and the balance ahead respect what is set aside.
+
+Settled at its planning: whether a share is a figure beside the account or entries of its own; a goal over several accounts.
+
+Size L. Done when `v0.20.0` is deployed.
+
+### Milestone 21: loans
+
+Goal: a loan that knows its interest (SPEC decision 230).
+
+Usable outcome: a loan with its rate and term; each payment split into interest and what is paid off, also when it comes from a bank file; the day the loan ends and what paying more does; with several debts, the order that costs the least interest and the day a household is free of them; at a mortgage's renewal, rates and terms compared.
+
+Settled at its planning: how an imported payment is split (a rule's action, or a step after the import); interest that compounds half-yearly, counted in whole numbers.
+
+Size L. Done when `v0.21.0` is deployed.
+
+### Milestone 22: money owed back
+
+Goal: one list of money owed back (SPEC decision 231).
+
+Usable outcome: an entry marked "to be paid back by" a person, another user included; what is open per person; ticked off when the money arrives. No running balance between household members and no settling up.
+
+Size M. Done when `v0.22.0` is deployed.
+
+### Milestone 23: the long view
+
+Goal: the years ahead, as an estimate a person can check (SPEC decision 232).
+
+Usable outcome: when to stop working and what to spend a year go in; three lines come out, cautious, expected and hopeful, with the age the money lasts to, from assumptions the page shows; a net worth target with the line toward it; the words "An estimate, not advice."
+
+Holds: growth and rising prices compounded in whole numbers (INV-3). Milestone 30 lets the long view take sheltered room and worked-out tax.
+
+Size M. Done when `v0.23.0` is deployed.
+
+### Milestone 24: the plan
+
+Goal: the plan as one thing a household can look at and try changes on (SPEC decisions 233 and 240).
+
+Usable outcome: what if, a change tried without saving it, shown beside the plan as it stands; one plan page with every goal, debt and limit on a timeline; a yearly check-up; an insurance check, a rough figure to take to an adviser. The second pass over look and feel.
+
+Size L. Done when `v0.24.0` is deployed.
+
+### Milestone 25: hardening, performance, 1.0
+
+Goal: everything needed to run Nage unattended for years, then the release. This is the first plan's milestone 8 slices 3 to 6 (SPEC decision 225).
+
+Usable outcome: the performance budget met at 100k postings; v1.0.0 on the server.
+
+Slices:
+
+1. **Hardening.** A pass over every mutating route for the Origin check, the body limits and the stamps (INV-26, INV-28); session cleanup verified; an exposure review with every listener and header documented; the dependency advisory issues triaged; a page for a known address asked with a method it does not take (405), and what a sign-in made while already signed in does with the earlier session (SPEC decision 118); a change-password form sent twice whose second send arrives after the first was saved, which is refused as a wrong current password and counts toward the pause although the person typed the password that was right when the form was opened, and the closed set-up page, which shows a waiting one-time message in the words for someone not signed in to a person who is signed in (SPEC decision 117); a log line naming why a form was refused (SPEC decision 178); a real proxy in front of the container in CI (put off at milestone 2 slice 9). Also here, from milestone 2's deferred list (SPEC decision 242): scanners and an SBOM for the image, and the notices inside it; hardening of the example Compose file; the colour test without a terminal; a structural check that only the binary reads the environment; the advisories workflow's issue step; sqlx-cli's own advisories; `posixrules` taken as a zone; a username spelled longer than 64 characters, which a pause gives away; a sign-in address naming `next` twice; an npm advisory check; the image's own signed proof (SPEC decision 170); the test gaps still open (SPEC decision 163).
+2. **Performance.** `xtask seed --large` for a 100k-posting book; measurements of the register, R2, R3, R4 and a 5k-row import against the SPEC 10.1 budgets; indexes as needed; the CI performance job that records every run and enforces the regression threshold after 1.0. `[profile.release]` and the allocator are weighed here.
+3. **Migration suite.** Migration tests from every `fixtures/books/v0.N.0.sqlite`; the pre-migration backup and the older-binary refusal verified end to end.
+4. **Docs and release.** README complete; a short user guide (the first evening, the monthly routine); `docs/deploy.md` final; `v0.25.0` deployed; the release checklist from SPEC 10.5 run on the server by the maintainer and a second household member; then `v1.0.0` tagged from `main`. CLAUDE.md's sentence on the version (`0.N.0` per milestone) is reworded here for `1.N.0`.
+
+Verification: the migration suite; the performance job; the hardening pass's HTTP tests. Done when the SPEC 10.5 checklist is signed off and `v1.0.0` runs on the server.
+
+### Milestone 26: funds and shares
+
+What you own begins here; milestones 26 to 35 are released as 1.1.0 to 1.10.0 (SPEC decision 210).
+
+Goal: what an investment account holds (SPEC decision 234).
+
+Usable outcome: each fund and share with its units, its price and its worth; what was put in against what it grew; prices typed or loaded from a file.
+
+Before its planning: the research on fetched prices (which lists carry which funds and shares, what a fetch tells a stranger, how it fails), brought to the maintainer for the decision; a fetch amends SPEC 5.3's last line.
+
+Holds: units and prices in exact whole-number arithmetic; the dated table of milestone 13, used for prices; holdings on the balance-only accounts of SPEC 6.7, whose typed balance becomes the sum of what they hold.
+
+Size L. Done when `v1.1.0` is deployed.
+
+### Milestone 27: more on holdings
+
+Goal: what the holdings are made of and what they paid (SPEC decision 234).
+
+Usable outcome: the split by kind over every account, against a mix a person aims for; what the holdings paid by month and by year, reinvested payouts counted.
+
+Size M. Done when `v1.2.0` is deployed.
+
+### Milestone 28: sheltered accounts
+
+Goal: tax-sheltered accounts under Canada's rules (SPEC decision 235).
+
+Usable outcome: an account of a sheltered kind (TFSA, RRSP, RESP) shows what was put in this year, the room left and the grant, under the rules of the year; each figure names the year whose rules it used; a typed figure stands in when Nage is behind.
+
+Begins with: research from the official pages, and tests built on their published examples.
+
+Holds: the rules as dated tables shipped with a release; from this milestone on, a release before each January that carries the new year's tables (section 4).
+
+Size L. Done when `v1.3.0` is deployed.
+
+### Milestone 29: income tax, federal
+
+Goal: Canada's federal income tax worked out (SPEC decision 236).
+
+Usable outcome: an estimate of the federal tax on pay and on withdrawals, from dated tables of brackets and credits, each figure naming its year.
+
+Size L. Done when `v1.4.0` is deployed.
+
+### Milestone 30: income tax, the provinces
+
+Goal: every province and territory, and the plans that wait on tax (SPEC decisions 232 and 236).
+
+Usable outcome: every province's and territory's tax in one release, never one before the others; which sheltered account a year's savings do the most good in; the long view takes sheltered room and worked-out tax. The third pass over look and feel.
+
+Size L. Done when `v1.5.0` is deployed.
+
+### Milestone 31: one sign-in
+
+The household and the door begin here (SPEC decision 210).
+
+Goal: the sign-in belongs to the install, not to a book (SPEC decision 237).
+
+Usable outcome: nothing a person sees changes. Users, sessions and what belongs to a person live in a file of the install; the existing book stays where it is and keeps a copy of its people for its stamps; the pre-migration backup covers both files.
+
+Settled at its planning: the build as SPEC decision 237 intends it, or another; what a write across the two files leaves when it is cut off.
+
+Size L. Done when the server's book has gone through the move with `check` passing before and after, and `v1.6.0` is deployed.
+
+### Milestone 32: more books
+
+Goal: several books in one Nage, under the one sign-in (SPEC decisions 221 and 237).
+
+Usable outcome: books switched in the menu; an admin says who opens which; each book a file that can be copied, moved or removed alone; a practice book of made-up entries.
+
+Size L. Done when `v1.7.0` is deployed.
+
+### Milestone 33: people
+
+Goal: what belongs to a person (SPEC decision 238).
+
+Usable outcome: a look-only user; a second step at sign-in that a user may turn on; a colour of one's own; the appearance kept per user on every device; an order of one's own for accounts and categories.
+
+Settled at its planning: how the second step's secret is kept (it amends SPEC 5.3); what a look-only user may still change (their own password, their own look).
+
+Size L. Done when `v1.8.0` is deployed.
+
+### Milestone 34: Home and history
+
+Goal: what happened, and Home as each person wants it (SPEC decisions 218 and 221).
+
+Usable outcome: an entry's History, who changed what and when, from the log kept since milestone 3; what changed since a person last looked; Home arranged by each user.
+
+Size L. Done when `v1.9.0` is deployed.
+
+### Milestone 35: the door
+
+Goal: a household's own assistant works in Nage from anywhere on the home network (SPEC decision 219).
+
+Usable outcome: a keyed door over the Model Context Protocol, through which an assistant reads and adds under a user of its own, each action a core operation the pages call; keys made and withdrawn on Settings; the guide for assistants extended. The fourth pass over look and feel.
+
+Settled at its planning: what a key may do; the limits on a key; what of the door is promised to stay.
+
+Size L. Done when `v1.10.0` is deployed.
 
 ## 4. Cross-cutting tracks
 
-- **Phone first.** The pages SPEC 10.3 names are built at phone width first and pass the full check in `webkit-phone` within the same slice; every other screen must only avoid page-level horizontal scroll, with wide tables in a scroll wrapper.
-- **`nage check` grows every milestone.** A milestone that introduces a Check-marked invariant adds its query, its corruption test and, from milestone 8, its line in the Settings output.
-- **Migration fixtures.** Each milestone PR adds its seeded database under `fixtures/books/`, generated by `xtask seed` through core operations and scanned by the fixture guard. From milestone 3 the seed is the household scenario: the starter chart, opening balances, two months of fixture imports, rules, inline recategorizations; later milestones add their own objects (manual entries and tags in 4, transfers in 5, reconciliations in 6, balance updates in 7).
+- **Phone first.** The pages SPEC 10.3 names are built at phone width first and pass the full check in `webkit-phone`, and from milestone 4 in the Chromium phone chain (SPEC decision 216), within the same slice; every other screen must only avoid page-level horizontal scroll, with wide tables in a scroll wrapper. What a phone is for and what a computer is for is SPEC goal G6 (SPEC decision 239).
+- **`nage check` grows every milestone.** A milestone that introduces a Check-marked invariant adds its query, its corruption test and, from milestone 15, its line in the Settings output.
+- **Migration fixtures.** Each milestone PR adds its seeded database under `fixtures/books/`, generated by `xtask seed` through core operations and scanned by the fixture guard. From milestone 3 the seed is the household scenario: the starter chart, opening balances, two months of fixture imports, rules, inline recategorizations; later milestones add their own objects (transfers in 5, manual entries and tags in 6, reconciliations in 9, balance updates in 10, and so on).
+- **A pass over look and feel ends each stage**, in milestones 15, 24, 30 and 35 (SPEC decision 240).
+- **The re-pin at each milestone** (SPEC decision 82) also looks at sqlx's upstream bug 4434 until it is closed (SPEC decision 242).
+- **Rules that change every year.** From milestone 28 a release before each January carries the new year's tables for sheltered accounts, and from milestone 29 for income tax, drawn from the official pages and tested on their published examples (SPEC decisions 235 and 236).
+- **The first plan's numbers.** Rows 1 to 209 of SPEC section 2 and comments in the code name milestones by the first plan's numbers. SPEC decision 217 holds the key; a file is renumbered when it is next changed for another reason, or at a milestone's record pass.
 - **Scenario databases.** Integration tests build their books through core operations only, never through raw SQL, so every scenario is also a `nage check` subject.
 - **Real-data feedback.** Each deploy is followed by a short note from the maintainer: what broke, what was awkward on the phone, which bank row parsed wrong. A regression goes through the fix lane; everything else becomes the next milestone's first slice.
 - **Docs.** `docs/deploy.md` and the README change in the milestone that changes what they describe, never in a catch-up pass.
@@ -220,9 +541,9 @@ What the repo provides:
 
 - `deploy/compose.example.yaml` (as built, SPEC decision 191): `image` pinned to an exact version, `container_name`, `restart: unless-stopped`, `user: "1000:1000"`, `TZ` (the placeholder `Etc/UTC`), `NAGE_TRUST_PROXY` as the quoted `"true"`, one published port (`127.0.0.1:8787:8787`, which keeps Nage to the machine, with the line that opens it to the home network in a comment; SPEC decision 201), the data directory as a long-form bind with `create_host_path: false`, and the image's own health check; no `NAGE_DATA_DIR`, `NAGE_BIND` or `NAGE_TZ`, which the image sets or `TZ` replaces.
 - `docs/deploy.md` (as written, SPEC decisions 179 to 187): the tasks in the order of a first evening, each its commands with what Nage answers and one line (what you need, the first start with `nage init` at the terminal before the port is published, HTTPS in front with the rule and then Tailscale Serve, Caddy and nginx, another user, a reset password, a safe copy without stopping or stop-copy-start, an update, going back to a copy, when something is wrong, reporting a problem), then look-up tables of every setting, the data folder's files, the log's lines and every command; keep the newest two copies in `backups/`.
-- The server's first deployment is left to the scope session (SPEC decision 172).
+- The server's first deployment comes with 0.3.0 (SPEC decision 212).
 
-What the maintainer does on the host, following the server's add-a-service checklist: the folders, the Compose project, the start, the backup script's database line, the uptime monitor on `/health`, the health script's container count, the tailnet policy line for the second member, the serve command for HTTPS, and the runbook pages. When they are first done is the scope session's question (SPEC decision 172); after that, an image bump per milestone.
+What the maintainer does on the host, following the server's add-a-service checklist: the folders, the Compose project, the start, the backup script's database line, the uptime monitor on `/health`, the health script's container count, the tailnet policy line for the second member, the serve command for HTTPS, and the runbook pages. They are first done with 0.3.0 (SPEC decision 212); after that, an image bump per milestone. HTTPS on the server stays as SPEC 5.2 has it (SPEC decision 213).
 
 ## 6. Fixture intake and anonymization
 
@@ -241,7 +562,7 @@ Checklist for each export before it enters the repo:
 | Risk | Handling |
 |------|----------|
 | Bank formats stranger than expected (headerless files, summary trailers, multi-account exports, USD columns) | Real fixtures before milestone 3; filters and the selector evaluated before parsing; a golden test per fixture directory; the parser never panics |
-| Two members writing at once on SQLite | The single writer connection with `BEGIN IMMEDIATE`, the busy timeout, the 503 page and 409 on stale versions: the single writer and the 503 page from milestone 1 slice 3, the rest from milestone 2 or 3; measured in milestone 8 |
+| Two members writing at once on SQLite | The single writer connection with `BEGIN IMMEDIATE`, the busy timeout, the 503 page and 409 on stale versions: the single writer and the 503 page from milestone 1 slice 3, the rest from milestone 2 or 3; measured in milestone 25 |
 | The Origin check failing behind the proxy on deploy day | The rule compares host and port against `Host` or `X-Forwarded-Host`; the guide gives the rule and three proxies (Caddy, tried at each release, nginx and Tailscale Serve), the starting line's `trust_proxy` field shows what Nage believes, and the check is made at the try on the laptop before `v0.2.0` is tagged (SPEC decisions 172, 178, 182, 203 and 204); the fix lane |
 | htmx under a strict CSP | Headers and the htmx meta config set in milestone 1 slice 2 (SPEC decision 40); milestone 2 slice 6's e2e run asserts no CSP violations with htmx loaded, before any screen depends on it |
 | Safari quirks on phones | WebKit in e2e from milestone 1; the named pages checked at phone width |
@@ -251,15 +572,25 @@ Checklist for each export before it enters the repo:
 | Midnight and time zones | "Today" from `NAGE_TZ` with the bundled time-zone database; tests around date boundaries in milestone 2 |
 | A real export leaks into the repo | Private hand-over, the anonymization checklist with the `999` prefix, the guard from milestone 1, review of every fixture change |
 | Scope creep | SPEC section 4 is checked in every PR; a non-goal needs a spec amendment first |
-| The second household member never adopts it | That member's first sign-in waits for the scope session (SPEC decision 173); that member accepts the categorize queue at milestone 4; the release checklist needs both |
+| The second household member never adopts it | That member's first sign-in comes with milestone 6, when typing a cash expense and the categorize queue exist (SPEC decision 214); the release checklist needs both |
+| Version 1 is more than four times its first size | The order of SPEC decision 210: the books first, in real use from milestone 3; `v1.0.0` after the plans; each milestone planned on its own and split there when it is larger than L; nothing of a later milestone built early but what SPEC decision 243 settles |
+| A released table that a later milestone needs changed | SPEC decision 243 settles in milestone 3's schema what the later milestones need |
+| Rules that change every year (sheltered accounts, income tax) | Dated tables from the official pages, their published examples as tests, every figure naming its year, a typed figure as a stand-in, a release before each January (SPEC decisions 235 and 236) |
+| A plan trusted more than it deserves | Every figure about the future shows what it assumes and says that it is an estimate; three lines, not odds (SPEC decision 232) |
+| One book's figures shown in another | Each book a file of its own, the sign-in in a file of the install (SPEC decision 237) |
 
 ## 8. What the plan needs from the maintainer, by milestone
 
 - Before milestone 1: the GitHub repository `bngoller/nage` with `main` as default branch, squash and rebase merging turned off in its settings so a pull request merges with a merge commit (`gh repo edit bngoller/nage --enable-squash-merge=false --enable-rebase-merge=false`, decisions 64 and 66; from milestone 1 on no pull request is merged on GitHub and `main` is fast-forwarded instead, SPEC decision 79), Actions enabled with package write permission (decision 66: the token keeps GitHub's read-only default; the release workflow declares `packages: write` in milestone 2), the visibility decision (SPEC section 12, answered in decision 66: public), and, in the account's email settings, "Keep my email addresses private" and "Block command line pushes that expose my email" turned on.
 - Milestone 1: review; answer SPEC section 12's merge-commit question before `main` moves, by a test on a throwaway private repository (decision 79: the merge commits GitHub made there carried the laptop's offset, whatever zone the request sent, so no pull request is merged on GitHub); once the final push has passed every check, turn on the repository setting that requires actions pinned to a full commit SHA (decision 82) and add the ruleset on `main` (decision 80: no deletion, no force-push, and the nine checks `fmt`, `clippy`, `check (all targets)`, `sqlx prepare check`, `deny licenses`, `test`, `docker`, `e2e` and `fixture-guard` required of every commit `main` is moved to, with no linear-history rule), so `main` moves only to a commit that passed every gate SPEC 10.4 names; then fast-forward `main` to the pull request's reviewed head with `git push origin <head>:main`, which marks the pull request merged, and check after `git fetch origin` that `origin/main` is that head (decision 79); then, once CI on `main` is green, push the annotated `v0.1.0` tag on that commit (decision 81).
 - Milestone 2: the try of 0.2.0 on the laptop with the maintainer's phone; the checks before the tag of what the image holds and of the release's scripts (SPEC decision 207); at the close, the ruleset for `v*` tags (SPEC decision 168), the lock on releases (170), private security reports (185), Discussions (184), the tag push and the image made public (164), in place of the host-side deploy and the second user (SPEC decision 172).
-- Milestone 3: anonymized exports for every household bank handed over privately before the milestone starts, with the account each covers and whether any is in USD; the Actions secret holding the deny list for the fixture guard, before the PR is opened; a hand count of one account's statement to check R2.
-- Milestones 4 and 5: a month of real use and the feedback note.
-- Milestone 6: the latest statement for every account.
-- Milestone 7: a hand sum of the statements for net worth.
-- Milestone 8: the release checklist with the second member.
+- Milestone 3: anonymized exports for every household bank handed over privately before the milestone starts, with the account each covers and whether any is in USD; the Actions secret holding the deny list for the fixture guard, before the PR is opened; a hand count of one account's statement to check R2; the household server's first deployment, by its add-a-service checklist (section 5).
+- Milestone 4: one look at the pages on a real Android phone.
+- Milestones 5 and 6: a month of real use and the feedback note; at milestone 6, the second household member's first sign-in.
+- Milestones 8 and 13: sample files for the formats and the currency those milestones add, from public samples, or anonymized as section 6 reads where a household bank gives one.
+- Milestone 9: the latest statement for every account.
+- Milestone 10: a hand sum of the statements for net worth.
+- Milestone 25: the release checklist with the second member.
+- Milestone 26: the decision on fetched prices, on the research brought to it.
+- Milestones 28 to 30, and each December after: a look at the new year's rules before their release.
+- Every milestone from 4 on: its own planning interview, where its slices are cut.

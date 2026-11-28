@@ -1,6 +1,6 @@
 # Nage
 
-Nage is open-source personal accounting for one household. It runs as a single Rust binary on a home server, serves a browser UI that works on a phone, and keeps one set of books in one SQLite file. Under the hood it is a double-entry, cash-basis, single-currency ledger. On the surface it says "paid from Checking to Groceries" and never says "debit" or "credit". The workflow v1 must nail: import bank and card CSV exports, categorize them with rules, and see where the money went.
+Nage is open-source personal accounting for one household. It runs as a single Rust binary on a home server, serves a browser UI that works on a phone, and keeps one set of books in one SQLite file. Under the hood it is a double-entry, cash-basis, single-currency ledger. On the surface it says "paid from Checking to Groceries" and never says "debit" or "credit". Version 1 has two jobs, in this order: the books (bring in the bank's files, sort the entries, see where the money went), then the plans built on them (limits, goals, debts, the years ahead).
 
 The specification is [SPEC.md](SPEC.md); the ordered task list is [PLAN.md](PLAN.md).
 
