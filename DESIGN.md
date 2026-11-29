@@ -1,0 +1,100 @@
+# Nage's design
+
+How Nage's pages are laid out and worded. Read this when a page is planned, built or worded.
+
+The decisions behind each part, with what was rejected, are rows 244 to 259 of SPEC.md's decisions record. Those rows are provisional until the maintainer confirms them. Where this document and a row differ, the row holds. The pictures the design was chosen on are kept outside the repository.
+
+## 1. The principles
+
+1. Nage has a design of its own from end to end.
+2. I always know where a thing lives.
+3. Phones and computers are two designs. The phone is for quick looks and small changes; the computer is where the work gets done.
+4. Every page says the least that still says it. Where nothing waits, nothing stands.
+5. Everyday words, one word for one thing.
+6. One yellow button a page: the next thing to do.
+7. A line that names a thing leads to it.
+8. A tap shows it landed, and Undo follows.
+9. Nage remembers and offers: a box completes as I type, a shop brings its category.
+10. Everyone sees everything; a switch narrows a list to whose it is.
+
+The eighth also means that a line or a button shows at once that it was pressed. The list stays open (row 258). A better design found while a page is planned or built is shown to the maintainer with a picture, and the decision is theirs.
+
+## 2. Two designs
+
+A phone and a computer are two designs, not one page at two widths (row 245).
+
+| | A phone | A computer |
+|---|---|---|
+| It is for | a look and a small change | the work |
+| The rooms | a bar fixed at the bottom | a rail at the left that unfolds the room in view, with a count where something waits |
+| A person's own things | behind their initial, at the top right | behind their name, at the rail's foot |
+| It offers | Home, an account with its entries, the newest entries, the month's report as a look, adding an entry, To sort, To review | every place |
+| It does not offer | Import, formats, rules, the tags' page; a quiet line says they need a bigger screen | |
+
+- A narrow window on a computer shows the phone's design.
+- A page without a phone design still must not scroll sideways.
+- A page's content may differ by device, so its text is proven once for each.
+- A question to the maintainer about a page names one device.
+
+## 3. The map
+
+Five rooms. The menu lists the rooms, never the places, so it stops growing; a feature joins a room (row 244). The number after a place is the milestone it arrives with.
+
+| Room | Its places |
+|---|---|
+| Home | the household's balances (2), as tiles from milestone 3 |
+| Accounts | accounts and categories on one page (2), statements (9), holdings (26), the room left (28) |
+| Entries | Import with its formats (3), No category (3, until To sort), To review (5), To sort (6), tags (6), rules (3), shops (7), search (12), owed back (22) |
+| Reports | Where the money went (3), net worth (10), trends (10), the year (11), tax (12, with the estimate from 29) |
+| Plans, from milestone 16 | what is coming (16 and 17), limits (18), goals (20), loans (21), the long view (23), the plan (24) |
+| Behind a person's name | You: appearance and change password (2), the second step, a colour and an order of one's own (33). Household: people and settings (15), books (32), history (34). Then Sign out. The version line, which opens About (4), ends this page on a phone and the rail on a computer |
+
+A room with one place opens that place. A loan's facts stand on its account's page. A place this list does not name is given a room when its milestone is planned.
+
+## 4. The pattern of a page
+
+Decision 130's pattern stands: a list, one page for each thing with its actions, a trail that leads back, messages at the top. The design session added:
+
+- **One yellow button.** It is the next thing to do. On a computer, Home's follows the month: import, sort, review, statements, then none. On a phone Home's button adds an expense, from milestone 6.
+- **A line leads on.** A line or a tile that names a thing leads to it.
+- **Whose** (row 246). Over every list a switch says whose things it shows: Everyone, Joint and each person, several at once. It starts on Everyone and is remembered for the person. It is a filter, never a wall. Home is always the household's. Over a list of things that wait, each pill carries its count.
+- **Home** (row 247). A rectangle of tiles on both devices; a new look joins as a tile. On a phone one screen, the counts that wait first. On a computer three tiles across, the month's work two tiles wide. On a computer's first evening a Start here tile lists the four things done once, and goes for good when they are done.
+- **Nothing where nothing waits.** A place with nothing waiting shows no count and no line; a Whose pill keeps its count, zero included. The one exception: the month's tile stays, ticked, when its steps are done.
+- **After a change.** A short line names the thing: Opening balance saved. One change to an entry is followed by Undo; the Undo of many at once comes with milestone 7; an account's change is changed back (row 257).
+- **An account's page** (row 250). On a computer everything is in view: the entries at the left; the balance, the facts and every action at the side. On a phone it is the balance and the entries, with the rare actions behind one word, Change.
+- **A category on a phone.** A list offers a pick only where a category is missing. A wrong one is fixed on the entry's own page.
+- **Boxes complete** (row 255). A box that names a thing offers what the household used before as one types, the likeliest first. The list is the browser's own.
+- **Keys** (row 254). The browser's own: Enter accepts, Tab moves on, typing in a category box picks. Nage has no script of its own.
+
+The pages of milestones 3 to 6 are described in rows 252 to 256: Import and formats, Where the money went, To sort, typing an entry, To review.
+
+## 5. The words
+
+One word for one thing, and the least that still says it (row 248).
+
+| Nage says | and not |
+|---|---|
+| Import | bring in |
+| format | profile, layout |
+| entry | transaction |
+| No category | Uncategorized |
+| To sort, To review | to check, queue |
+| New, Already there, Left out (an import's counts) | created, duplicates, skipped |
+| Same one, Keep both (a possible double) | skip, yes, no |
+| Still coming (a transfer that waits) | leave |
+| sub-account, sub-category | inside, as a name for the thing |
+| on a bigger screen | at a computer |
+
+- **A button** carries one or two words. A form's yellow button is one word (Create, Save, Archive, Import), with Cancel beside it. An account's actions read Change account, Opening balance, Add sub-account, Copy account, Archive.
+- **A refusal** keeps the three parts of decision 102 in fewer words: one line at the top (Not created. One box needs a change.) and one under the box (Expenses already has a Groceries. Pick another name.). It names a rule only when the rule is the cause.
+- **An explanation** stands where it is needed and nowhere else: one hint under the box it explains.
+
+## 6. Dates and amounts
+
+Row 249.
+
+- A page shows a date as 27 Nov, with the year when it is not this year. On a phone the weekday stands over each day's entries: Fri 27 Nov.
+- A box a person types in, a file and the terminal keep 2026-11-27.
+- On a computer a list of entries has two columns, Out and In.
+- On a phone an amount carries its sign: a plus for money into that account, a minus for money out of it.
+- A balance carries no sign. Its heading says whether the household has it or owes it.

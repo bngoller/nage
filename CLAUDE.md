@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Nage is household accounting: one Rust binary, server-rendered HTML with htmx, one SQLite file, a double-entry ledger whose UI never says "debit" or "credit". The specification is SPEC.md and the ordered task list is PLAN.md; read them when planning a slice, not by default.
+Nage is household accounting: one Rust binary, server-rendered HTML with htmx, one SQLite file, a double-entry ledger whose UI never says "debit" or "credit". The specification is SPEC.md and the ordered task list is PLAN.md; read them when planning a slice, not by default. The pages' design (the rooms, what a phone and a computer each offer, the words) is DESIGN.md; read it when a page is planned or worded.
 
 ## Commands
 
