@@ -2,7 +2,7 @@
 
 How Nage's pages are laid out and worded. Read this when a page is planned, built or worded.
 
-The decisions behind each part, with what was rejected, are rows 244 to 259 of SPEC.md's decisions record. Those rows are provisional until the maintainer confirms them. Where this document and a row differ, the row holds. The pictures the design was chosen on are kept outside the repository.
+The decisions behind each part, with what was rejected, are rows 244 to 259 of SPEC.md's decisions record, which the maintainer has confirmed, and rows 264 to 266 and 268 from milestone 3's planning, which are provisional until they confirm them. Where this document and a row differ, the row holds. The pictures the design was chosen on are kept outside the repository.
 
 ## 1. The principles
 
@@ -49,7 +49,7 @@ Five rooms. The menu lists the rooms, never the places, so it stops growing; a f
 | Plans, from milestone 16 | what is coming (16 and 17), limits (18), goals (20), loans (21), the long view (23), the plan (24) |
 | Behind a person's name | You: appearance and change password (2), the second step, a colour and an order of one's own (33). Household: people and settings (15), books (32), history (34). Then Sign out. The version line, which opens About (4), ends this page on a phone and the rail on a computer |
 
-A room with one place opens that place. A loan's facts stand on its account's page. A place this list does not name is given a room when its milestone is planned.
+A room with one place opens that place. A room stands on a device once it has a place that device offers: Home and Accounts first, Entries on a computer with the formats page and on a phone with No category, Reports with the first report (row 268). A loan's facts stand on its account's page. A place this list does not name is given a room when its milestone is planned.
 
 ## 4. The pattern of a page
 
@@ -57,7 +57,7 @@ Decision 130's pattern stands: a list, one page for each thing with its actions,
 
 - **One yellow button.** It is the next thing to do. On a computer, Home's follows the month: import, sort, review, statements, then none. On a phone Home's button adds an expense, from milestone 6.
 - **A line leads on.** A line or a tile that names a thing leads to it.
-- **Whose** (row 246). Over every list a switch says whose things it shows: Everyone, Joint and each person, several at once. It starts on Everyone and is remembered for the person. It is a filter, never a wall. Home is always the household's. Over a list of things that wait, each pill carries its count.
+- **Whose** (rows 246 and 264). Over every list that can hold more than one person's things a switch says whose it shows: Everyone, Joint and each person, several at once. It starts on Everyone and is remembered for the person. It is a filter, never a wall. Home is always the household's. Over a list of things that wait, each pill carries its count. When it narrows a list, every sum on the list follows the pick, so Joint and each person add up to Everyone; one pick serves every list (row 264).
 - **Home** (row 247). A rectangle of tiles on both devices; a new look joins as a tile. On a phone one screen, the counts that wait first. On a computer three tiles across, the month's work two tiles wide. On a computer's first evening a Start here tile lists the four things done once, and goes for good when they are done.
 - **Nothing where nothing waits.** A place with nothing waiting shows no count and no line; a Whose pill keeps its count, zero included. The one exception: the month's tile stays, ticked, when its steps are done.
 - **After a change.** A short line names the thing: Opening balance saved. One change to an entry is followed by Undo; the Undo of many at once comes with milestone 7; an account's change is changed back (row 257).
@@ -85,9 +85,12 @@ One word for one thing, and the least that still says it (row 248).
 | sub-account, sub-category | inside, as a name for the thing |
 | on a bigger screen | at a computer |
 
-- **A button** carries one or two words. A form's yellow button is one word (Create, Save, Archive, Import), with Cancel beside it. An account's actions read Change account, Opening balance, Add sub-account, Copy account, Archive.
+- **A button** carries one or two words. A form's yellow button is one word (Create, Save, Archive, Import), with Cancel beside it. An account's actions read Change account, Opening balance, Add sub-account, Copy account (from milestone 7, row 266), Archive.
 - **A refusal** keeps the three parts of decision 102 in fewer words: one line at the top (Not created. One box needs a change.) and one under the box (Expenses already has a Groceries. Pick another name.). It names a rule only when the rule is the cause.
 - **An explanation** stands where it is needed and nowhere else: one hint under the box it explains.
+- **A place** is written with a small angle between its parts, like the sign the trail draws: Savings › Emergency fund. No page shows a colon. The section's name leads only where the page does not already say it (row 265).
+- **A person's name**, where a pill cannot stand, follows the account's name after a middle dot: Chequing · Sam. A joint account stands bare. A pick list is such a place (row 265).
+- **A category on a phone's line** is its own name, Groceries. Its whole place stands on the entry's page and in a pick list (row 265).
 
 ## 6. Dates and amounts
 
