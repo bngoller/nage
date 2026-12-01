@@ -136,8 +136,8 @@ fn other_text_is_refused_with_its_reason() {
 /// A form's date box is read after the white space around it: an empty box, or one holding
 /// nothing but white space, is refused as `Empty`; any other text reads exactly as the text form
 /// reads it, with `Format`, `Invalid` and `OutOfRange` for what that form refuses. Each refusal of
-/// the date module, the empty box's and the period's included, has its own sentence, worded to
-/// follow a form's "was not saved because".
+/// the date module, the empty box's and the period's included, has its own sentence; a date's is
+/// the line that stands alone under a form's Day box, such as Pick the day. (milestone 3 slice 0).
 ///
 /// Proves: decision 145 (the date error gains a case for an empty box).
 #[test]
@@ -165,25 +165,12 @@ fn a_date_box_is_read_after_its_white_space_and_an_empty_one_is_refused() {
             "{text:?} reads as its text form"
         );
     }
-    // Each refusal's own sentence, written to follow a form's "was not saved because": why, then
-    // what to do (decisions 102 and 145).
+    // Each refusal's own line, the line under a form's Day box (milestone 3 slice 0).
     for (error, sentence) in [
-        (
-            DateError::Empty,
-            "the date box is empty: Nage never guesses a day. Pick the day, then save again.",
-        ),
-        (
-            DateError::Format,
-            "the date is not written as Nage writes dates, year, month and day, as 2026-09-30. Pick the day in the date box, then save again.",
-        ),
-        (
-            DateError::Invalid,
-            "the date names a day the calendar does not have, such as February 30. Pick a day that exists, then save again.",
-        ),
-        (
-            DateError::OutOfRange,
-            "the date lies outside the years Nage keeps, from 1900-01-01 to 2199-12-31. Pick a day in that range, then save again.",
-        ),
+        (DateError::Empty, "Pick the day."),
+        (DateError::Format, "Type the day as 2026-09-30."),
+        (DateError::Invalid, "That day does not exist. Pick another."),
+        (DateError::OutOfRange, "Pick a day from 1900 to 2199."),
         (
             DateError::EmptyPeriod,
             "the period is empty: its end is not after its start. Choose an end after the start.",

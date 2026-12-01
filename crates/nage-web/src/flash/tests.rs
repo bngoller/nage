@@ -2,7 +2,7 @@
 //! server (decision 117).
 
 use axum::http::{HeaderMap, HeaderValue, Method, header};
-use nage_core::accounts::{AccountId, Word};
+use nage_core::accounts::AccountId;
 
 use super::{Flash, MAX_AGE_SECONDS, Pending, clear, pending, set};
 use crate::MESSAGE_COOKIE;
@@ -151,7 +151,7 @@ fn the_opening_balance_messages_show_only_on_their_accounts_page() {
         assert_eq!(sent.flash, Some(flash), "the message sent as {value}");
         assert!(sent.clear, "a page does not clear {value}");
         assert_eq!(
-            sent.account_message(twelve, Word::Account),
+            sent.account_message(twelve, "Chequing"),
             Some(Message {
                 text: notice.to_string(),
                 alert: false,
@@ -159,7 +159,7 @@ fn the_opening_balance_messages_show_only_on_their_accounts_page() {
             "the page of account 12 does not show {value}"
         );
         assert_eq!(
-            sent.account_message(thirteen, Word::Account),
+            sent.account_message(thirteen, "Savings"),
             None,
             "the page of account 13 shows {value}"
         );
@@ -172,12 +172,12 @@ fn the_opening_balance_messages_show_only_on_their_accounts_page() {
     }
     assert_eq!(
         Notice::OpeningBalanceSaved.to_string(),
-        "The opening balance was saved.",
+        "Opening balance saved.",
         "the saved line"
     );
     assert_eq!(
         Notice::OpeningBalanceRemoved.to_string(),
-        "The opening balance was removed.",
+        "Opening balance removed.",
         "the removed line"
     );
 }
@@ -347,8 +347,8 @@ fn each_message_is_shown_in_its_own_words() {
 /// Proves: Decision 137 amending 117 with P7: the four account codes show on the page of the account whose number they carry, in account or category words, and not on another account's page or any other; the three older codes show on an account's page as on every other page.
 #[test]
 fn the_account_messages_show_only_on_the_accounts_page() {
-    /// The confirmation an account message words for an account or a category.
-    type NoticeOf = fn(Word) -> Notice;
+    /// The confirmation an account message words for the account or category it names.
+    type NoticeOf = fn(String) -> Notice;
     let twelve = AccountId(12);
     let thirteen = AccountId(13);
     let status = |notice: Notice| {
@@ -358,44 +358,44 @@ fn the_account_messages_show_only_on_the_accounts_page() {
         })
     };
     let cases: [(Flash, NoticeOf); 4] = [
-        (Flash::AccountCreated(twelve), |word| {
-            Notice::AccountCreated { word }
+        (Flash::AccountCreated(twelve), |name| {
+            Notice::AccountCreated { name }
         }),
-        (Flash::AccountChanged(twelve), |word| {
-            Notice::AccountChanged { word }
+        (Flash::AccountChanged(twelve), |name| {
+            Notice::AccountChanged { name }
         }),
-        (Flash::AccountArchived(twelve), |word| {
-            Notice::AccountArchived { word }
+        (Flash::AccountArchived(twelve), |name| {
+            Notice::AccountArchived { name }
         }),
-        (Flash::AccountUnarchived(twelve), |word| {
-            Notice::AccountUnarchived { word }
+        (Flash::AccountUnarchived(twelve), |name| {
+            Notice::AccountUnarchived { name }
         }),
     ];
     for (flash, notice) in cases {
-        for word in [Word::Account, Word::Category] {
+        for name in ["Chequing", "Groceries"] {
             assert_eq!(
-                flash.shown_on_account(twelve, word),
-                status(notice(word)),
-                "{flash:?} on the page of its own {word}"
+                flash.shown_on_account(twelve, name),
+                status(notice(name.to_owned())),
+                "{flash:?} on the page of its own {name}"
             );
             let pending = Pending {
                 flash: Some(flash),
                 clear: true,
             };
             assert_eq!(
-                pending.account_message(twelve, word),
-                status(notice(word)),
-                "{flash:?} pending on the page of its own {word}"
+                pending.account_message(twelve, name),
+                status(notice(name.to_owned())),
+                "{flash:?} pending on the page of its own {name}"
             );
             assert_eq!(
-                pending.account_message(thirteen, word),
+                pending.account_message(thirteen, name),
                 None,
-                "{flash:?} pending on the page of another {word}"
+                "{flash:?} pending on the page of another than {name}"
             );
             assert_eq!(
-                flash.shown_on_account(thirteen, word),
+                flash.shown_on_account(thirteen, name),
                 None,
-                "{flash:?} on the page of another {word}"
+                "{flash:?} on the page of another than {name}"
             );
         }
         for signed_in in [true, false] {
@@ -417,19 +417,19 @@ fn the_account_messages_show_only_on_the_accounts_page() {
     }
     for flash in Flash::FIXED {
         assert_eq!(
-            flash.shown_on_account(twelve, Word::Account),
+            flash.shown_on_account(twelve, "Chequing"),
             None,
             "{flash:?} as an account message"
         );
-        for word in [Word::Account, Word::Category] {
+        for name in ["Chequing", "Groceries"] {
             let pending = Pending {
                 flash: Some(flash),
                 clear: true,
             };
             assert_eq!(
-                pending.account_message(twelve, word),
+                pending.account_message(twelve, name),
                 flash.shown(true),
-                "{flash:?} pending on the page of a {word}, as on every other page"
+                "{flash:?} pending on the page of {name}, as on every other page"
             );
         }
     }
@@ -438,7 +438,7 @@ fn the_account_messages_show_only_on_the_accounts_page() {
             flash: Some(Flash::PasswordChanged),
             clear: true,
         }
-        .account_message(twelve, Word::Account)
+        .account_message(twelve, "Chequing")
         .is_some(),
         "the change of one's own password shows on an account's page"
     );

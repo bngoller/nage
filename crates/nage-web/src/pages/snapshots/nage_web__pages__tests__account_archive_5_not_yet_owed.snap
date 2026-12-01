@@ -1,0 +1,16 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > Travel card > Archive
+
+# Archive Travel card?
+
+Liabilities › Travel card
+
+Not yet. 1,204.80 is owed on it, and only an account at zero can be archived.
+
+( Back )

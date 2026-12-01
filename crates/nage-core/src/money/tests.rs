@@ -283,48 +283,67 @@ fn other_text_is_refused_with_its_reason() {
     }
 }
 
-/// Each refusal explains itself in words a form can show beside the field, written to follow a
-/// form's "was not saved because": why, then what to do.
+/// Each refusal explains itself in the line a form shows under the amount box, the example and
+/// the most Nage takes in the book's digits; the three ways an amount cannot be read share one
+/// line; the error's own text is the line of a book of two decimals.
 ///
-/// Proves: decision 86, decision 145 (the money module's messages reworded, an amount box with no amount as the hand check's H2 words it).
+/// Proves: decision 86, decision 145 and milestone 3 slice 0 (the money module's lines, an amount box with no amount as words.md section 9 words it).
 #[test]
 fn refusals_explain_themselves() {
-    for (error, expected) in [
+    let unreadable = "Nage cannot read that as an amount. Type it as 1,234.56.";
+    for (error, digits, expected) in [
         (
             ParseMoneyError::Empty,
-            "the amount box holds no amount: Nage never guesses an amount. Type it as 1,234.56, then save again.",
+            MinorDigits::TWO,
+            "Type the amount, as 1,234.56.",
+        ),
+        (
+            ParseMoneyError::Empty,
+            MinorDigits::ZERO,
+            "Type the amount, as 1,234.",
+        ),
+        (
+            ParseMoneyError::Empty,
+            MinorDigits::THREE,
+            "Type the amount, as 1,234.567.",
         ),
         (
             ParseMoneyError::UnexpectedCharacter,
-            "the amount holds a sign an amount cannot have: only digits, commas between thousands, one point, and a minus or $ in front. Type it as 1,234.56, then save again.",
+            MinorDigits::TWO,
+            unreadable,
         ),
         (
             ParseMoneyError::MisplacedComma,
-            "the comma in the amount is out of place: Nage writes amounts as 1,234.56, with commas between thousands and a point before the cents. Type it that way, then save again.",
+            MinorDigits::TWO,
+            unreadable,
         ),
         (
             ParseMoneyError::MisplacedPoint,
-            "the point in the amount is out of place: Nage writes amounts as 1,234.56, with one point, before the cents. Type it that way, then save again.",
+            MinorDigits::TWO,
+            unreadable,
         ),
         (
-            ParseMoneyError::TooManyDecimals { allowed: 2 },
-            "the amount has more decimals than the book's currency, which has 2: Nage never rounds. Type it with at most 2, then save again.",
-        ),
-        (
-            ParseMoneyError::TooManyDecimals { allowed: 3 },
-            "the amount has more decimals than the book's currency, which has 3: Nage never rounds. Type it with at most 3, then save again.",
-        ),
-        (
-            ParseMoneyError::TooManyDecimals { allowed: 0 },
-            "the amount has decimals, and the book's currency has none: Nage never rounds. Type it without decimals, then save again.",
+            ParseMoneyError::MisplacedPoint,
+            MinorDigits::ZERO,
+            "Nage cannot read that as an amount. Type it as 1,234.",
         ),
         (
             ParseMoneyError::Overflow,
-            "the amount is more than Nage can count. Check it for a typing mistake, then save again.",
+            MinorDigits::TWO,
+            "The most Nage takes is 999,999,999,999.99. Check for a typing mistake.",
+        ),
+        (
+            ParseMoneyError::Overflow,
+            MinorDigits::ZERO,
+            "The most Nage takes is 999,999,999,999. Check for a typing mistake.",
         ),
     ] {
-        assert_eq!(error.to_string(), expected);
+        assert_eq!(error.line(digits), expected, "{error:?} at {digits:?}");
     }
+    assert_eq!(
+        ParseMoneyError::Empty.to_string(),
+        "Type the amount, as 1,234.56."
+    );
 }
 
 /// The largest amount a form takes has twelve digits before the point and every decimal of the

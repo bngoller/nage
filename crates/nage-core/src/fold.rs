@@ -56,7 +56,9 @@ pub fn fold(text: &str) -> String {
 /// break), normalized, refused when empty or longer than [`MAX_NAME_CHARS`], and refused when
 /// the normalized text or its NFKC form holds a colon: every name, an account's, a username, a
 /// display name and the book name alike (decision 200; an account's full name joins the path
-/// with one).
+/// with one); then refused for the angle or the middle dot ([`refused_sign`]), which the pages
+/// write between the parts of a place and before a person. A caller judges a name only when it is
+/// typed anew or changed: a save that leaves a stored name as it is does not call this again.
 pub fn checked_name(text: &str) -> Result<String, NameError> {
     let trimmed = text.trim();
     if trimmed.chars().any(char::is_control) {
@@ -73,8 +75,37 @@ pub fn checked_name(text: &str) -> Result<String, NameError> {
     if normalized.contains(':') || fold(&normalized).contains(':') {
         return Err(NameError::Colon);
     }
+    if let Some(error) = refused_sign(&normalized) {
+        return Err(error);
+    }
     Ok(normalized)
 }
+
+/// The angle › (U+203A) or the middle dot · (U+00B7) in `name`, read as the name rule reads the
+/// colon: in the text as given and in its [`fold`] (INV-10 as milestone 3 slice 0 amends it with
+/// decision 200; a page writes a place with the angle and a person after the middle dot).
+/// `NameError::Angle` or `NameError::MiddleDot` for the first of the two found, the angle
+/// looked for first; `None` when neither is there. The name rule ([`checked_name`]) calls it, for
+/// a name typed anew or changed only: a name stored before this rule keeps its sign, and
+/// `nage check` does not look for either sign (SPEC decision 272). Signs that only look like
+/// these two (a bullet, a guillemet) are not refused, as with the colon.
+pub fn refused_sign(name: &str) -> Option<NameError> {
+    let folded = fold(name);
+    let holds = |sign: char| name.contains(sign) || folded.contains(sign);
+    if holds(ANGLE) {
+        Some(NameError::Angle)
+    } else if holds(MIDDLE_DOT) {
+        Some(NameError::MiddleDot)
+    } else {
+        None
+    }
+}
+
+/// The angle a page writes between the parts of a place (U+203A).
+const ANGLE: char = '\u{203A}';
+
+/// The middle dot a page writes before a person (U+00B7).
+const MIDDLE_DOT: char = '\u{00B7}';
 
 /// Why a name was refused (SPEC 6.2, decision 95). Each message is a predicate that completes
 /// "its name ...", "the username ..." or "the book name ...", so every caller's message names its
@@ -91,6 +122,10 @@ pub enum NameError {
     Control,
     /// A colon, as typed or after NFKC.
     Colon,
+    /// The angle › (U+203A), as typed or in the fold.
+    Angle,
+    /// The middle dot · (U+00B7), as typed or in the fold.
+    MiddleDot,
 }
 
 impl fmt::Display for NameError {
@@ -105,6 +140,28 @@ impl fmt::Display for NameError {
                 "contains a tab, a line break or another character that cannot be shown",
             ),
             Self::Colon => f.write_str("contains a colon (:)"),
+            Self::Angle => f.write_str("contains the sign ›"),
+            Self::MiddleDot => f.write_str("contains the sign ·"),
+        }
+    }
+}
+
+impl NameError {
+    /// The line under a name box (milestone 3 slice 0): one set of lines for every name box, an
+    /// account's or a category's Name and the set-up page's Book name, Username and Display
+    /// name; each sign is named as itself. The terminal keeps its own words (`Display`).
+    pub fn line(self) -> String {
+        match self {
+            Self::Empty => String::from("Type a name."),
+            Self::TooLong { chars } => {
+                format!("A name can have up to {MAX_NAME_CHARS} characters. This one has {chars}.")
+            }
+            Self::Control => String::from(
+                "This name holds a sign that cannot be shown, such as a tab. Type it again.",
+            ),
+            Self::Colon => String::from("A name cannot hold a colon (:). Use a dash."),
+            Self::Angle => String::from("A name cannot hold the sign ›. Use a dash."),
+            Self::MiddleDot => String::from("A name cannot hold the sign ·. Use a dash."),
         }
     }
 }

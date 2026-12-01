@@ -1,0 +1,18 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: rendered(&category)
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > Food > Groceries > Archive
+
+# Archive Groceries?
+
+Expenses › Food › Groceries
+
+It leaves the lists and takes no new entries. Its entries stay in every report. Nothing is deleted; you can bring it back.
+
+( Archive )
+
+( Cancel )

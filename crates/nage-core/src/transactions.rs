@@ -12,13 +12,14 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::accounts::{AccountError, AccountId, Kind, Word};
+use crate::accounts::{AccountError, AccountId, Kind};
 use crate::book::BookError;
 use crate::date::{Date, DateError};
 use crate::money::{MinorDigits, Money, ParseMoneyError};
 use crate::storage::WriteTransaction;
 use crate::timestamp::Timestamp;
 use crate::users::UserId;
+use crate::words::{NotDone, TwoParts};
 
 /// A transaction's id: `transactions.id`, never given to another row (decision 92's
 /// AUTOINCREMENT), so an id read by a form names the same transaction for ever.
@@ -357,7 +358,10 @@ pub async fn create_opening_balance(
         return Err(OpeningBalanceError::RootAccount { account: name });
     }
     if account.is_archived() {
-        return Err(OpeningBalanceError::ArchivedAccount { account: name });
+        return Err(OpeningBalanceError::ArchivedAccount {
+            account: name,
+            not_done: NotDone::Saved,
+        });
     }
     if let Some(existing) = opening_balance(tx, account.id).await? {
         return Err(OpeningBalanceError::AlreadyExists {
@@ -416,7 +420,8 @@ pub async fn edit_opening_balance(
     if edit.date == saved.date && edit.amount == saved.amount {
         return Ok(saved);
     }
-    let (account, name) = writable(tx, saved, edit.expected_version, digits).await?;
+    let (account, name) =
+        writable(tx, saved, edit.expected_version, digits, NotDone::Saved).await?;
     let (stored, counter) = legs(&name, account.kind, edit.date, edit.amount, today, digits)?;
     sqlx::query!(
         "UPDATE transactions SET date = ?1, version = version + 1, updated_by = ?2, updated_at = ?3 WHERE id = ?4",
@@ -469,7 +474,7 @@ pub async fn remove_opening_balance(
     let saved = entry(tx, id)
         .await?
         .ok_or(OpeningBalanceError::AlreadyRemoved { id })?;
-    writable(tx, saved, expected_version, digits)
+    writable(tx, saved, expected_version, digits, NotDone::Removed)
         .await
         .map_err(|error| match error {
             OpeningBalanceError::Stale {
@@ -611,13 +616,16 @@ impl From<sqlx::Error> for TransactionError {
     }
 }
 
-/// Why an opening-balance operation refused (decisions 100 to 102 and 145). Each message says
-/// what was not done, why, and what to do instead, but a clash's (`AlreadyExists`, `Stale`,
-/// `RemoveStale`, `NoSuchOpeningBalance`), which ends after the why since the page offers the
-/// choices; one that can stand at the top of a page names the account by its full name (SPEC
-/// 6.2), one that can stand under a box (`ZeroAmount`, `DateAfterToday`, `TooLarge`) names
-/// none, and none prints a number a request chose; an amount is in natural sign as SPEC 6.10
-/// displays it with the book's minor digits. A form shows it as it stands.
+/// Why an opening-balance operation refused (decisions 100 to 102 and 145, decision 248 as
+/// milestone 3 slice 0 builds it). Each refusal has two parts ([`OpeningBalanceError::two_parts`]):
+/// what was not done (Not saved., Not removed.) and the line, the reason and what to do, each
+/// only where it is not plain; its sentence (`Display`) is the two joined by one space. One
+/// refusal has one line, whether the form or the operation alone meets it: a clash's
+/// (`AlreadyExists`, `Stale`, `RemoveStale`, `NoSuchOpeningBalance`) is the clash page's, and a
+/// box's (`ZeroAmount`, `DateAfterToday`, `TooLarge`) is the line under that box. No sentence
+/// names the account or prints a number a request chose; the page shows the account. A refusal
+/// met at the top of the account's page (`ArchivedMeanwhile`) names the thing, Opening balance
+/// not saved.
 #[derive(Debug)]
 pub enum OpeningBalanceError {
     /// The book is not set up: there is no book row.
@@ -629,12 +637,14 @@ pub enum OpeningBalanceError {
     /// The account is a root (INV-8, INV-13); `account` is the root's name.
     RootAccount { account: String },
     /// The account (its full name) is archived: its opening balance is not created, edited or
-    /// removed (INV-12).
-    ArchivedAccount { account: String },
+    /// removed (INV-12); `not_done` is what the operation did not do, Not saved. for a create or
+    /// an edit, Not removed. for a removal.
+    ArchivedAccount { account: String, not_done: NotDone },
     /// The account (its full name) was archived after the page that sent the form or the
     /// removal was shown (decision 145): the pages' word for [`Self::ArchivedAccount`], at the
-    /// top of the account's page.
-    ArchivedMeanwhile { account: String },
+    /// top of the account's page, naming the thing (Opening balance not saved., Opening balance
+    /// not removed.); `not_done` is what the save or the removal did not do.
+    ArchivedMeanwhile { account: String, not_done: NotDone },
     /// The amount is zero (SPEC 6.6).
     ZeroAmount { account: String },
     /// The account has a live opening balance already (INV-13): `existing` is that entry,
@@ -696,91 +706,101 @@ pub enum OpeningBalanceError {
 impl fmt::Display for OpeningBalanceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotInitialized => f.write_str(
-                "The opening balance was not saved because this book is not set up yet. Finish the setup first, then try again.",
-            ),
-            Self::NoSuchAccount { .. } => f.write_str(
-                "The opening balance was not saved because its account does not exist. Go to Accounts and choose the account from the list.",
-            ),
-            Self::NotAssetOrLiability { account, kind } => write!(
-                f,
-                "The opening balance was not saved because {account} is {} under {}, and only accounts under Assets and Liabilities, which hold what the household has and what it owes, start with a balance. Leave it without one: everything under Income, Expenses and Equity starts at zero.",
-                Word::of(*kind).with_article(),
-                kind.root_name()
-            ),
-            Self::RootAccount { account } => write!(
-                f,
-                "The opening balance was not saved because {account} is one of Nage's five sections, which only group the accounts in them and hold nothing of their own. Enter it on an account under {account} instead."
-            ),
-            Self::ArchivedAccount { account } => write!(
-                f,
-                "The opening balance of {account} was left as it is because the account is archived, and an archived account's opening balance cannot be entered, changed or removed. Unarchive it first, then try again."
-            ),
-            Self::ArchivedMeanwhile { account } => write!(
-                f,
-                "{account} was archived while you were working, by another user or in another window, so its opening balance cannot be entered, changed or removed now. Unarchive it first, then try again."
-            ),
-            // One refusal has one sentence, whether a form or the operation alone meets it, and
-            // a sentence that can stand under a box names no account (the pause's P6).
-            Self::ZeroAmount { .. } => f.write_str(
-                "The opening balance was not saved because the amount is zero, and an account that starts at zero needs no opening balance. There is nothing to enter: leave it without one.",
-            ),
-            Self::AlreadyExists {
-                account,
-                existing,
-                digits,
-            } => write!(
-                f,
-                "Your opening balance for {account} was not saved because one was entered while you were working, by another user or in another window: it is {} on {}.",
-                existing.amount.display(*digits),
-                existing.date
-            ),
-            Self::DateAfterToday { today, .. } => write!(
-                f,
-                "The opening balance was not saved because the date is after today, {today}, and an opening balance cannot be for a day that has not come. Pick today or an earlier day, then save again."
-            ),
-            Self::TooLarge { digits, .. } => write!(
-                f,
-                "The opening balance was not saved because the amount is more than Nage takes for one amount: at most {} either way. Check it for a typing mistake, then save again.",
-                Money::largest_taken(*digits).display(*digits)
-            ),
-            Self::NoSuchOpeningBalance { .. } => f.write_str(
-                "Your change to the opening balance was not saved because it was removed while you were working, by another user or in another window.",
-            ),
-            Self::AlreadyRemoved { .. } => f.write_str(
-                "The opening balance was not removed because it was already removed, by another user or in another window. There is nothing left to remove.",
-            ),
-            Self::Stale {
-                account,
-                saved,
-                digits,
-            } => write!(
-                f,
-                "Your change to the opening balance of {account} was not saved because it was changed while you were working, by another user or in another window: it is now {} on {}.",
-                saved.amount.display(*digits),
-                saved.date
-            ),
-            Self::RemoveStale {
-                account,
-                saved,
-                digits,
-            } => write!(
-                f,
-                "The opening balance of {account} was not removed because it was changed while you were working, by another user or in another window: it is now {} on {}.",
-                saved.amount.display(*digits),
-                saved.date
-            ),
-            // No entry number: the id is one a change or a removal names in its request
-            // (decision 145, the pause's P6).
-            Self::Corrupt => f.write_str(
-                "The opening balance could not be read because what is stored for it is damaged: it holds an amount Nage cannot show. Ask whoever looks after Nage to run nage check and to restore a backup if it reports a problem.",
-            ),
             Self::Accounts(error) => write!(f, "{error}"),
             Self::Book(error) => write!(f, "{error}"),
             Self::Database(error) => write!(f, "database error: {error}"),
+            // At the top of the account's page, which is not the form: what was not done names
+            // the thing.
+            Self::ArchivedMeanwhile { not_done, .. } => write!(
+                f,
+                "{} {ARCHIVED_MEANWHILE}",
+                not_done.naming(OPENING_BALANCE)
+            ),
+            refusal => match refusal.two_parts() {
+                Some(parts) => write!(f, "{parts}"),
+                None => Ok(()),
+            },
         }
     }
 }
+
+impl OpeningBalanceError {
+    /// The refusal in two parts (decision 248 as milestone 3 slice 0 builds it): what was not
+    /// done and the line. `None` for a failure nobody caused (the chart, the book row or the
+    /// database could not be read), which passes its own message on. A damaged opening balance
+    /// (`Corrupt`) is no refusal of an action and has the line alone.
+    pub fn two_parts(&self) -> Option<TwoParts> {
+        Some(match self {
+            Self::NotInitialized => TwoParts::new(
+                NotDone::Saved,
+                "This book is not set up yet. Finish the set-up first.",
+            ),
+            Self::NoSuchAccount { .. } => TwoParts::new(
+                NotDone::Saved,
+                "No account has that number. Pick one from Accounts.",
+            ),
+            Self::NotAssetOrLiability { .. } => TwoParts::new(
+                NotDone::Saved,
+                "Only accounts under Assets and Liabilities start with a balance.",
+            ),
+            Self::RootAccount { account } => TwoParts::new(
+                NotDone::Saved,
+                format!("{account} is a section. Enter it on an account under {account}."),
+            ),
+            Self::ArchivedAccount { not_done, .. } => {
+                TwoParts::new(*not_done, "This account is archived. Unarchive it first.")
+            }
+            Self::ArchivedMeanwhile { not_done, .. } => {
+                TwoParts::new(*not_done, ARCHIVED_MEANWHILE)
+            }
+            // One refusal has one line, whether the form or the operation alone meets it.
+            Self::ZeroAmount { .. } => OpeningBoxRefusal::Zero.two_parts(),
+            Self::AlreadyExists { .. } => TwoParts::new(NotDone::Saved, ENTERED_MEANWHILE),
+            Self::DateAfterToday { today, .. } => {
+                OpeningBoxRefusal::DateAfterToday { today: *today }.two_parts()
+            }
+            Self::TooLarge { digits, .. } => {
+                OpeningBoxRefusal::TooLarge { digits: *digits }.two_parts()
+            }
+            Self::NoSuchOpeningBalance { .. } => TwoParts::new(NotDone::Saved, REMOVED_MEANWHILE),
+            Self::AlreadyRemoved { .. } => {
+                TwoParts::new(NotDone::Removed, "It was removed already.")
+            }
+            Self::Stale { .. } => TwoParts::new(NotDone::Saved, CHANGED_MEANWHILE),
+            Self::RemoveStale { .. } => TwoParts::new(NotDone::Removed, REMOVE_CHANGED_MEANWHILE),
+            // No entry number: the id is one a change or a removal names in its request
+            // (decision 145, the pause's P6).
+            Self::Corrupt => TwoParts::line_alone(
+                "Nage cannot read this opening balance. What is stored for it is damaged. Ask whoever looks after Nage to run nage check and, if it reports a problem, to restore a backup.",
+            ),
+            Self::Accounts(_) | Self::Book(_) | Self::Database(_) => return None,
+        })
+    }
+
+    /// What was not done; `None` for a failure and for a damaged opening balance.
+    pub fn not_done(&self) -> Option<NotDone> {
+        self.two_parts().and_then(|parts| parts.not_done)
+    }
+
+    /// The line: the reason and what to do; `None` for a failure.
+    pub fn line(&self) -> Option<String> {
+        self.two_parts().map(|parts| parts.line)
+    }
+}
+
+/// The thing a page that is not the form names in what was not done: Opening balance not saved.
+const OPENING_BALANCE: &str = "Opening balance";
+
+/// The line of a save or a removal that found the account archived meanwhile.
+const ARCHIVED_MEANWHILE: &str =
+    "This account was archived while you were working. Unarchive it first.";
+
+/// The clash lines (decision 144 as milestone 3 slice 0 words it): a save that met a change, a
+/// removal, an entry made meanwhile, and a removal that met a change.
+const CHANGED_MEANWHILE: &str = "The opening balance was changed while you were working.";
+const REMOVED_MEANWHILE: &str = "The opening balance was removed while you were working.";
+const ENTERED_MEANWHILE: &str = "An opening balance was entered while you were working.";
+const REMOVE_CHANGED_MEANWHILE: &str = "It was changed while you were working.";
 
 impl std::error::Error for OpeningBalanceError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
@@ -965,13 +985,14 @@ use crate::accounts::Account;
 
 /// The refusals the edit and the removal share once the entry is found, in their order
 /// (decisions 100 and 101): a version other than the stored one (`Stale`, which carries the
-/// entry as saved now), then an archived account (`ArchivedAccount`, INV-12). Returns the
-/// entry's account and its full name.
+/// entry as saved now), then an archived account (`ArchivedAccount` with `not_done`, what the
+/// edit or the removal did not do, INV-12). Returns the entry's account and its full name.
 async fn writable(
     tx: &mut WriteTransaction,
     saved: OpeningBalance,
     expected_version: i64,
     digits: MinorDigits,
+    not_done: NotDone,
 ) -> Result<(Account, String), OpeningBalanceError> {
     let account = accounts::account(tx, saved.account)
         .await?
@@ -985,7 +1006,10 @@ async fn writable(
         });
     }
     if account.is_archived() {
-        return Err(OpeningBalanceError::ArchivedAccount { account: name });
+        return Err(OpeningBalanceError::ArchivedAccount {
+            account: name,
+            not_done,
+        });
     }
     Ok((account, name))
 }
@@ -1042,9 +1066,11 @@ pub enum OpeningRemoved {
     Nothing,
 }
 
-/// Why one box of the opening-balance form was refused (decisions 142 and 145): each says what
-/// was not saved, why and what to do, never repeating what was typed, never a number a request
-/// chose, and never the account's name, which the page shows under its heading (the pause's P6).
+/// Why one box of the opening-balance form was refused (decisions 142 and 145, decision 248 as
+/// milestone 3 slice 0 builds it): each has the line under its box ([`OpeningBoxRefusal::line`]),
+/// never repeating what was typed, never a number a request chose, and never the account's name,
+/// which the page shows under its heading; what was not done, Not saved., stands at the top
+/// with the count of the boxes. Its sentence (`Display`) is the two joined.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpeningBoxRefusal {
     /// The date box as [`Date::from_box`] refused it.
@@ -1052,8 +1078,8 @@ pub enum OpeningBoxRefusal {
     /// A date after `today`, the server's day in the configured zone.
     DateAfterToday { today: Date },
     /// The amount as [`Money::parse`] refused it, but for too many decimals and an amount past
-    /// 64 bits, which have their own sentences; `digits` are the book's, whose example the
-    /// sentence gives ([`ParseMoneyError::because`]).
+    /// 64 bits, which have their own lines; `digits` are the book's, whose example the line gives
+    /// ([`ParseMoneyError::line`]).
     Amount {
         error: ParseMoneyError,
         digits: MinorDigits,
@@ -1068,53 +1094,44 @@ pub enum OpeningBoxRefusal {
     Zero,
 }
 
-impl fmt::Display for OpeningBoxRefusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl OpeningBoxRefusal {
+    /// The line under the box: under Day (the date's own lines, [`DateError`]'s, and a day after
+    /// `today`), under Balance or Amount owed (an amount not typed or not readable, the example in
+    /// the book's digits; too many decimals, naming the book's currency; a minus and the tick;
+    /// more than Nage takes, in the book's digits; a zero).
+    pub fn line(&self) -> String {
         match self {
-            Self::Date(DateError::Empty) => f.write_str(
-                "The opening balance was not saved because the date box is empty, and an opening balance needs the day it is for: Nage never guesses it. Pick the day, then save again.",
-            ),
-            Self::Date(error) => write!(f, "The opening balance was not saved because {error}"),
-            Self::DateAfterToday { today } => write!(
-                f,
-                "The opening balance was not saved because the date is after today, {today}, and an opening balance cannot be for a day that has not come. Pick today or an earlier day, then save again."
-            ),
-            Self::Amount {
-                error: ParseMoneyError::Empty,
-                digits,
-            } => write!(
-                f,
-                "The opening balance was not saved because the amount box holds no amount, and an opening balance needs its amount: Nage never guesses it. Type it as {}, then save again.",
-                ParseMoneyError::example(*digits)
-            ),
-            Self::Amount { error, digits } => write!(
-                f,
-                "The opening balance was not saved because {}",
-                error.because(*digits)
-            ),
+            Self::Date(error) => error.to_string(),
+            Self::DateAfterToday { today } => {
+                format!("That is after today, {today}. Pick today or an earlier day.")
+            }
+            Self::Amount { error, digits } => error.line(*digits),
             Self::Decimals {
                 currency,
                 allowed: 0,
-            } => write!(
-                f,
-                "The opening balance was not saved because the amount has decimals, and amounts in {currency} have none: Nage never rounds. Type it without decimals, then save again."
+            } => format!("Amounts in {currency} have no decimals. Type it without them."),
+            Self::Decimals { currency, allowed } => format!(
+                "Amounts in {currency} have {allowed} decimals. Type it with {allowed} at most."
             ),
-            Self::Decimals { currency, allowed } => write!(
-                f,
-                "The opening balance was not saved because the amount has more decimals than amounts in {currency}, which have {allowed}: Nage never rounds. Type it with at most {allowed}, then save again."
-            ),
-            Self::TwoSigns => f.write_str(
-                "The opening balance was not saved because the amount has a minus and the box under it is ticked, and one of the two is enough: each makes the amount less than nothing. Take away the minus or untick the box, then save again.",
-            ),
-            Self::TooLarge { digits } => write!(
-                f,
-                "The opening balance was not saved because the amount is more than Nage takes for one amount: at most {} either way. Check it for a typing mistake, then save again.",
-                Money::largest_taken(*digits).display(*digits)
-            ),
-            Self::Zero => f.write_str(
-                "The opening balance was not saved because the amount is zero, and an account that starts at zero needs no opening balance. There is nothing to enter: leave it without one.",
+            Self::TwoSigns => {
+                String::from("A minus and the tick say the same thing. Use one of them.")
+            }
+            Self::TooLarge { digits } => ParseMoneyError::Overflow.line(*digits),
+            Self::Zero => String::from(
+                "An account that starts at zero needs no opening balance. Type another amount, or press Cancel.",
             ),
         }
+    }
+
+    /// The refusal in two parts: Not saved. and the line.
+    pub fn two_parts(&self) -> TwoParts {
+        TwoParts::new(NotDone::Saved, self.line())
+    }
+}
+
+impl fmt::Display for OpeningBoxRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.two_parts())
     }
 }
 
@@ -1141,8 +1158,8 @@ impl OpeningRefusals {
 /// (decision 144): 409, nothing written, what is saved now carried for the page. Each is judged
 /// against the live opening balance of the account in the address, never against the entry a
 /// form names (the pause's P2): an entry of another account is never shown, changed or removed.
-/// Its sentence stands at the top of the page and names the account by its full place; it ends
-/// after the why, since the page offers the choices (decision 145).
+/// Its sentence stands at the top of the page, says what was not done and what changed
+/// meanwhile, and names no account; the page offers Save mine and Cancel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpeningClash {
     /// A save named an entry, well formed or not, while the account's live opening balance is
@@ -1186,44 +1203,23 @@ impl OpeningClash {
     }
 }
 
-impl fmt::Display for OpeningClash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl OpeningClash {
+    /// The clash in two parts (decision 144 as milestone 3 slice 0 words it): Not saved. or Not
+    /// removed., and what changed meanwhile. The page shows what is saved now in its own block.
+    pub fn two_parts(&self) -> TwoParts {
         match self {
-            Self::Changed {
-                account,
-                saved,
-                digits,
-            } => write!(
-                f,
-                "Your change to the opening balance of {account} was not saved because it was changed while you were working, by another user or in another window: it is now {} on {}.",
-                saved.amount.display(*digits),
-                saved.date
-            ),
-            Self::Removed { account } => write!(
-                f,
-                "Your change to the opening balance of {account} was not saved because it was removed while you were working, by another user or in another window."
-            ),
-            Self::Entered {
-                account,
-                saved,
-                digits,
-            } => write!(
-                f,
-                "Your opening balance for {account} was not saved because one was entered while you were working, by another user or in another window: it is {} on {}.",
-                saved.amount.display(*digits),
-                saved.date
-            ),
-            Self::RemoveChanged {
-                account,
-                saved,
-                digits,
-            } => write!(
-                f,
-                "The opening balance of {account} was not removed because it was changed while you were working, by another user or in another window: it is now {} on {}.",
-                saved.amount.display(*digits),
-                saved.date
-            ),
+            Self::Changed { .. } => TwoParts::new(NotDone::Saved, CHANGED_MEANWHILE),
+            Self::Removed { .. } => TwoParts::new(NotDone::Saved, REMOVED_MEANWHILE),
+            Self::Entered { .. } => TwoParts::new(NotDone::Saved, ENTERED_MEANWHILE),
+            Self::RemoveChanged { .. } => TwoParts::new(NotDone::Removed, REMOVE_CHANGED_MEANWHILE),
         }
+    }
+}
+
+impl fmt::Display for OpeningClash {
+    /// The two parts joined, the line at the top of the clash page.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.two_parts())
     }
 }
 
@@ -1284,7 +1280,7 @@ pub async fn save_opening_balance_form(
     account: AccountId,
     form: &OpeningForm,
 ) -> Result<OpeningSaved, OpeningFormError> {
-    let book = form_account(tx, account).await?;
+    let book = form_account(tx, account, NotDone::Saved).await?;
     let digits = book.digits;
     let live = opening_balance(tx, account)
         .await
@@ -1387,10 +1383,11 @@ struct FormAccount {
 /// a book that is not set up, an account that does not exist or takes no opening balance (a
 /// section, an account outside Assets and Liabilities, a built-in account) is `Failed` with the
 /// core's own refusal; an archived one is `Refused` with [`OpeningBalanceError::ArchivedMeanwhile`]
-/// at the top and no box judged.
+/// at the top, carrying `not_done` (what the save or the removal did not do), and no box judged.
 async fn form_account(
     tx: &mut WriteTransaction,
     id: AccountId,
+    not_done: NotDone,
 ) -> Result<FormAccount, OpeningFormError> {
     let failed = |error: OpeningBalanceError| OpeningFormError::Failed(error);
     let book = book::book(tx)
@@ -1415,7 +1412,10 @@ async fn form_account(
     }
     if account.is_archived() {
         return Err(OpeningFormError::Refused(Box::new(OpeningRefusals {
-            top: Some(OpeningBalanceError::ArchivedMeanwhile { account: name }),
+            top: Some(OpeningBalanceError::ArchivedMeanwhile {
+                account: name,
+                not_done,
+            }),
             ..OpeningRefusals::default()
         })));
     }
@@ -1430,7 +1430,10 @@ async fn form_account(
 /// applied (decision 141, the pause's P3): ticked with a typed minus, wherever the money module
 /// takes one, is `TwoSigns`; ticked, a good amount above zero is that amount below zero; a zero
 /// stays a zero. Too many decimals name the book's `currency`; an amount past 64 bits and one past
-/// [`Money::is_taken`] are `TooLarge` (decision 142).
+/// [`Money::is_taken`] are `TooLarge` (decision 142). A box that is refused and holds no digit at
+/// all is refused as holding no amount (`Empty`), which asks for the amount (milestone 3 slice 0:
+/// empty, or no digit in it); a digit of any script counts, so an amount typed in full-width
+/// digits, which the money module does not read, gets the unreadable line.
 fn form_amount(
     text: &str,
     below_zero: bool,
@@ -1443,6 +1446,10 @@ fn form_amount(
             allowed,
         },
         ParseMoneyError::Overflow => OpeningBoxRefusal::TooLarge { digits },
+        _ if !text.chars().any(char::is_numeric) => OpeningBoxRefusal::Amount {
+            error: ParseMoneyError::Empty,
+            digits,
+        },
         error => OpeningBoxRefusal::Amount { error, digits },
     })?;
     let amount = if below_zero {
@@ -1479,7 +1486,7 @@ pub async fn remove_opening_balance_form(
     account: AccountId,
     named: OpeningNamed,
 ) -> Result<OpeningRemoved, OpeningFormError> {
-    let book = form_account(tx, account).await?;
+    let book = form_account(tx, account, NotDone::Removed).await?;
     let Some(saved) = opening_balance(tx, account)
         .await
         .map_err(OpeningFormError::Failed)?

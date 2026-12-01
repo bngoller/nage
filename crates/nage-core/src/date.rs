@@ -204,8 +204,9 @@ impl Period {
     }
 }
 
-/// Why a date or a period was refused (INV-6, decision 88). Each message says why and what to
-/// do (decisions 102 and 145), written to follow a form's "was not saved because".
+/// Why a date or a period was refused (INV-6, decision 88). The message of a date is the line
+/// under a form's Day box (milestone 3 slice 0, decision 248 as built): what to do, and the
+/// reason only where it is not plain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateError {
     /// A form's date box was left empty ([`Date::from_box`]).
@@ -223,16 +224,10 @@ pub enum DateError {
 impl fmt::Display for DateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Empty => "the date box is empty: Nage never guesses a day. Pick the day, then save again.",
-            Self::Format => {
-                "the date is not written as Nage writes dates, year, month and day, as 2026-09-30. Pick the day in the date box, then save again."
-            }
-            Self::Invalid => {
-                "the date names a day the calendar does not have, such as February 30. Pick a day that exists, then save again."
-            }
-            Self::OutOfRange => {
-                "the date lies outside the years Nage keeps, from 1900-01-01 to 2199-12-31. Pick a day in that range, then save again."
-            }
+            Self::Empty => "Pick the day.",
+            Self::Format => "Type the day as 2026-09-30.",
+            Self::Invalid => "That day does not exist. Pick another.",
+            Self::OutOfRange => "Pick a day from 1900 to 2199.",
             Self::EmptyPeriod => {
                 "the period is empty: its end is not after its start. Choose an end after the start."
             }

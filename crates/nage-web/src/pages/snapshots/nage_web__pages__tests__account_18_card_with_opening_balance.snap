@@ -9,18 +9,16 @@ Trail: Accounts > Travel card
 
 # Travel card
 
-Liabilities:Travel card
+Liabilities › Travel card
 
 Owner: Joint
 Balance: 1,204.80
 Opening balance: 1,204.80 on 2026-09-30
 
-( Change opening balance )
+( Opening balance )
 
 ( Change account )
 
-( New account inside Travel card )
+( Add sub-account )
 
 ( Archive )
-
-Nage never deletes an account. To fix a typo, change its name; to stop using it, archive it. An archived account can be unarchived at any time.

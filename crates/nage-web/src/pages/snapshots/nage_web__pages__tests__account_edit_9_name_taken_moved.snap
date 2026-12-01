@@ -1,0 +1,31 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > Holiday fund > Change
+
+>> Not saved. One box needs a change. <<
+
+# Change account
+
+Assets › Holiday fund
+
+Name
+[ Holiday fund____________ ]
+  ! Savings already has Holiday fund. Pick another name or another place.
+
+Inside
+[ Savings v ]
+  choices: Assets | Cash · Alex | Checking · Sam | Savings | Savings › Emergency fund | Savings › Holiday fund · Alex
+  It stays under Assets. To have it under Liabilities, make a new one there and archive this one.
+
+Owner
+[ Joint v ]
+  choices: Joint | Alex | Sam
+
+( Save )
+
+( Cancel )

@@ -1,6 +1,6 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&edit_page(old_savings_form(true), None))"
+expression: "rendered(&edit_page(old_savings_form(true),\ntyped_from(&old_savings_form(true)), None, AccountProblems::default()))"
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
@@ -9,11 +9,11 @@ Trail: Accounts > Old savings > Change
 
 # Change name
 
-Assets:Old savings
+Assets › Old savings
 
 Name
 [ Old savings_____________ ]
 
-( Save changes )
+( Save )
 
--> Back to Old savings
+( Cancel )

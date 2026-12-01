@@ -642,9 +642,9 @@ async fn the_writes_refuse_a_book_that_is_not_set_up() {
 
 /// In a book whose currency has no minor unit (JPY), the refusals carry that book's digits
 /// and their messages write the amounts without decimals: the difference of an unbalanced
-/// set, the range of amounts the book can hold when the create or the edit is given an amount
-/// too large to store, the existing opening balance a second one is refused with, and the
-/// saved entry of a stale edit and of a stale removal.
+/// set and the most Nage takes when the create or the edit is given an amount too large to
+/// store; the existing opening balance a second one is refused with, and the saved entry of a
+/// stale edit and of a stale removal, are carried with those digits for the page to write.
 ///
 /// Proves: decision 102 (amounts in messages with the book's minor digits), SPEC 6.10 (the
 /// display form).
@@ -716,9 +716,23 @@ async fn refusals_name_amounts_with_the_books_minor_digits() {
     );
     assert_eq!(
         error.to_string(),
-        "The opening balance was not saved because the amount is more than Nage takes for one amount: at most 999,999,999,999 either way. Check it for a typing mistake, then save again.",
+        "Not saved. The most Nage takes is 999,999,999,999. Check for a typing mistake.",
         "the limit is not written in yen"
     );
+    // A clash's sentence names no figure since milestone 3 slice 0: the page shows what is saved
+    // now, written with the digits the refusal carries.
+    let saved_in_yen = |error: &OpeningBalanceError| match error {
+        OpeningBalanceError::AlreadyExists {
+            existing: saved,
+            digits,
+            ..
+        }
+        | OpeningBalanceError::Stale { saved, digits, .. }
+        | OpeningBalanceError::RemoveStale { saved, digits, .. } => {
+            format!("{} on {}", saved.amount.display(*digits), saved.date)
+        }
+        other => panic!("no entry saved now: {other:?}"),
+    };
 
     let entry = open_balance(&mut tx, admin, now(), checking, "2025-12-31", 125_000).await;
     let error = refusal(
@@ -746,9 +760,10 @@ async fn refusals_name_amounts_with_the_books_minor_digits() {
         ),
         "{error:?}"
     );
-    assert!(
-        error.to_string().contains("it is 125,000 on 2025-12-31."),
-        "the existing amount is not written in yen: {error}"
+    assert_eq!(
+        saved_in_yen(&error),
+        "125,000 on 2025-12-31",
+        "the existing amount is not written in yen"
     );
 
     let error = refusal(
@@ -777,11 +792,10 @@ async fn refusals_name_amounts_with_the_books_minor_digits() {
         ),
         "{error:?}"
     );
-    assert!(
-        error
-            .to_string()
-            .contains("it is now 125,000 on 2025-12-31."),
-        "the saved amount is not written in yen: {error}"
+    assert_eq!(
+        saved_in_yen(&error),
+        "125,000 on 2025-12-31",
+        "the saved amount is not written in yen"
     );
     let error = refusal(
         edit_opening_balance(
@@ -812,7 +826,7 @@ async fn refusals_name_amounts_with_the_books_minor_digits() {
     assert!(
         error
             .to_string()
-            .contains("at most 999,999,999,999 either way."),
+            .contains("The most Nage takes is 999,999,999,999."),
         "the limit of an edit is not written in yen: {error}"
     );
     let error = refusal(
@@ -829,11 +843,10 @@ async fn refusals_name_amounts_with_the_books_minor_digits() {
         ),
         "{error:?}"
     );
-    assert!(
-        error
-            .to_string()
-            .contains("it is now 125,000 on 2025-12-31."),
-        "the saved amount of a stale removal is not written in yen: {error}"
+    assert_eq!(
+        saved_in_yen(&error),
+        "125,000 on 2025-12-31",
+        "the saved amount of a stale removal is not written in yen"
     );
     assert_sound(&mut tx, "the yen book").await;
     roll_back(tx, "a yen book").await;

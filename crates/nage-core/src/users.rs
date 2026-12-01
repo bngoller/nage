@@ -266,8 +266,11 @@ pub async fn users(conn: &mut sqlx::SqliteConnection) -> Result<Vec<User>, sqlx:
 }
 
 /// Why a user could not be created (decisions 96 and 114). Each message says what was refused,
-/// why and what to do (decision 102) and can be shown beside a form field (W2) or on a command's
-/// error line as it stands; a database failure is not a refusal and passes its message on.
+/// why and what to do (decision 102) and can be shown beside a form field (W2); a username or a
+/// display name refused by the name rule is the line under its box ([`NameError::line`],
+/// milestone 3 slice 0), the same line every name box shows. A command says each in its own
+/// words ([`UserError::at_the_terminal`]); a database failure is not a refusal and passes its
+/// message on.
 #[derive(Debug)]
 pub enum UserError {
     /// The username is refused by the name rules.
@@ -293,18 +296,7 @@ pub enum UserError {
 impl fmt::Display for UserError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Username(error) => write!(
-                f,
-                "The user was not created because the username {}. {}",
-                name_reason(*error),
-                name_remedy("username", *error)
-            ),
-            Self::DisplayName(error) => write!(
-                f,
-                "The user was not created because the display name {}. {}",
-                name_reason(*error),
-                name_remedy("display name", *error)
-            ),
+            Self::Username(error) | Self::DisplayName(error) => f.write_str(&error.line()),
             Self::PasswordHashEmpty => f.write_str(
                 "The user was not created because no password was given, and every user needs one to sign in. Enter a password, then try again.",
             ),
@@ -332,20 +324,13 @@ impl fmt::Display for UserError {
 impl UserError {
     /// The refusal's three parts (decision 150), which join into the sentence `Display` writes
     /// above (`Display` keeps it as a literal of its own, and the words tests hold the two equal);
-    /// `None` for a database failure, which is not a refusal.
+    /// `None` for a database failure, which is not a refusal, and for a username or a display name
+    /// refused by the name rule, whose sentence is the line under its box since milestone 3 slice
+    /// 0 ([`NameError::line`]).
     pub fn parts(&self) -> Option<Parts> {
         const WHAT: &str = "The user was not created";
         Some(match self {
-            Self::Username(error) => Parts::new(
-                WHAT,
-                format!("the username {}", name_reason(*error)),
-                name_remedy("username", *error),
-            ),
-            Self::DisplayName(error) => Parts::new(
-                WHAT,
-                format!("the display name {}", name_reason(*error)),
-                name_remedy("display name", *error),
-            ),
+            Self::Username(_) | Self::DisplayName(_) => return None,
             Self::PasswordHashEmpty => Parts::new(
                 WHAT,
                 "no password was given, and every user needs one to sign in",
@@ -428,30 +413,12 @@ impl From<sqlx::Error> for UserError {
     }
 }
 
-/// Why a name rule refused a username, a display name or a book name: the middle part of the
-/// message (decision 102), which completes "the username ...". It is `NameError`'s own
-/// wording, which account names share: what is wrong with what was typed (decision 136,
-/// amending 114).
-pub(crate) fn name_reason(error: NameError) -> String {
-    error.to_string()
-}
-
-/// What to do about a `subject` ("username", "display name", "book name") that a name rule
-/// refused: the last part of the message (decision 102), in the words decision 136 gives the
-/// name rules.
-pub(crate) fn name_remedy(subject: &str, error: NameError) -> String {
-    match error {
-        NameError::Empty => format!("Enter a {subject}, then try again."),
-        NameError::TooLong { .. } => format!("Shorten the {subject}, then try again."),
-        NameError::Control => format!("Type the {subject} again on one line, then try again."),
-        NameError::Colon => format!("Remove the colon from the {subject}, then try again."),
-    }
-}
-
 /// A name rule's refusal of a `subject` ("username", "display name", "book name") as a command
 /// says it at the terminal, naming the `option` that gives it ("--username", "--display-name",
-/// "--book-name"): the reason a whole sentence, and what now ending "then run the command again"
-/// (decision 150 as the pause amended it).
+/// "--book-name"): the reason a whole sentence in `NameError`'s own wording, what is wrong with
+/// what was typed (decision 136, amending 114), and what now ending "then run the command again"
+/// (decision 150 as the pause amended it). The angle and the middle dot are named as themselves
+/// (milestone 3 slice 0): The username contains the sign ›.
 pub(crate) fn name_at_the_terminal(subject: &str, option: &str, error: NameError) -> AtTheTerminal {
     let now = match error {
         NameError::Empty => format!("Give a {subject} with {option}, then run the command again."),
@@ -464,8 +431,11 @@ pub(crate) fn name_at_the_terminal(subject: &str, option: &str, error: NameError
         NameError::Colon => format!(
             "Give the {subject} with {option} without the colon, then run the command again."
         ),
+        NameError::Angle | NameError::MiddleDot => format!(
+            "Give the {subject} with {option} without that sign, then run the command again."
+        ),
     };
-    AtTheTerminal::new(format!("The {subject} {}.", name_reason(error)), now)
+    AtTheTerminal::new(format!("The {subject} {error}."), now)
 }
 
 /// Why a password was not changed or reset (decision 112). Each message says what was

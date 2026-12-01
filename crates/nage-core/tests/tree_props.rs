@@ -11,16 +11,23 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nage_core::accounts::{
     self, Account, AccountError, AccountId, Kind, NewAccount, SystemKey, archive_account,
-    create_account, move_account, rename_account, set_owner, unarchive_account,
+    archive_refusal, create_account, move_account, rename_account, set_owner, unarchive_account,
+    unarchive_refusal,
 };
+use nage_core::balances::{self, KindBalance};
+use nage_core::chart::{self, Kept, Place};
+use nage_core::money::Money;
 use nage_core::storage::Storage;
 use nage_core::test_support;
-use nage_core::users::UserId;
+use nage_core::transactions::{self, NewOpeningBalance};
+use nage_core::users::{self, NewUser, UserId};
 use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::TestCaseError;
 
-use common::{begin, block_on, check_report, later, reader, seeded};
+use common::{
+    begin, block_on, check_report, date, later, ledger_rows, new_transaction, reader, seeded, today,
+};
 
 /// One operation on the tree; indices are resolved against the accounts by id at replay time,
 /// so every operation is total and the core does the refusing.
@@ -328,4 +335,657 @@ proptest! {
     fn random_trees_never_violate_inv_8_to_11(ops in prop::collection::vec(op(), 1..=40)) {
         block_on(replay(&ops))?;
     }
+
+    /// Over random trees with random owners, two people with one display name among them and
+    /// accounts named like their sections, no two different places of one pick list, the
+    /// section's own first line included, get the same line: in the create form of each section
+    /// and in the change form of every account.
+    ///
+    /// Proves: SPEC decision 265, first condition, as a property: over random trees and owners, accounts named like their section among them, two different places of one pick list never get the same line, the section's own first line included
+    #[test]
+    fn no_two_places_of_a_pick_list_read_alike(
+        ops in prop::collection::vec(place_op(), 1..=25)
+    ) {
+        block_on(lines_stay_apart(&ops))?;
+    }
+
+    /// Over random trees with random owners, creating another account leaves the line of every
+    /// place already listed as it was, in every create form's list and on every account's page.
+    ///
+    /// Proves: SPEC decision 265, second condition, as a property: creating another account leaves the line of every place already listed as it was
+    #[test]
+    fn no_place_line_changes_when_another_account_is_made(
+        ops in prop::collection::vec(place_op(), 1..=20),
+        parent in any::<Index>(),
+        name in place_name(),
+        owner in proptest::option::of(any::<Index>()),
+    ) {
+        block_on(lines_stay_put(&ops, &parent, &name, owner.as_ref()))?;
+    }
+
+    /// Over random trees of categories under Expenses and Income with random entries against an
+    /// account under Assets, archiving one category with everything inside it leaves every
+    /// account's own amount and roll-up, every section's sum and the count of transactions and
+    /// postings as they were, and nage check reports nothing.
+    ///
+    /// Proves: INV-12 as narrowed and INV-4, as a property: archiving a used category leaves every posting, every balance and every section's sum as it was, and check reports nothing
+    #[test]
+    fn archiving_a_category_changes_no_posting_balance_or_sum(
+        categories in prop::collection::vec((any::<Index>(), any::<bool>()), 1..=8),
+        entries in prop::collection::vec((any::<Index>(), amount()), 0..=12),
+        target in any::<Index>(),
+    ) {
+        block_on(archive_keeps_the_figures(&categories, &entries, &target))?;
+    }
+
+    /// Over random sequences of creations, moves, entries (a posting or an opening balance),
+    /// archives and unarchives, each archive's and each unarchive's look returns nothing exactly
+    /// when its operation then succeeds, and otherwise the very refusal it then returns; at the
+    /// end the same holds for every account of the book.
+    ///
+    /// Proves: Milestone 3 slice 0 item 6, as a property: over random sequences of operations, entries (a posting or an opening balance) among them so that balances differ from zero, each look returns nothing exactly when its operation then succeeds, and otherwise the refusal it then returns
+    #[test]
+    fn the_archive_and_unarchive_looks_agree_with_the_operations(
+        ops in prop::collection::vec(look_op(), 1..=25)
+    ) {
+        block_on(looks_agree(&ops))?;
+    }
+}
+
+/// One operation on a tree with owners; indices are resolved at replay time, and an owner index
+/// picks one of the three people, `None` being joint.
+#[derive(Clone, Debug)]
+enum PlaceOp {
+    Create {
+        parent: Index,
+        name: String,
+        owner: Option<Index>,
+    },
+    Move {
+        account: Index,
+        parent: Index,
+    },
+    SetOwner {
+        account: Index,
+        owner: Option<Index>,
+    },
+    Archive {
+        account: Index,
+    },
+}
+
+/// Names that repeat the sections' names in any case, the people's names, Joint, and a few
+/// plain ones.
+const PLACE_WORDS: &[&str] = &[
+    "Assets",
+    "assets",
+    "ASSETS",
+    "Liabilities",
+    "liabilities",
+    "Income",
+    "Expenses",
+    "Equity",
+    "Cash",
+    "cash",
+    "Wallet",
+    "Coins",
+    "Sam",
+    "Alex",
+    "Joint",
+    "x",
+];
+
+/// A name for a place: a word of [`PLACE_WORDS`] or a short random word.
+fn place_name() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => prop::sample::select(PLACE_WORDS).prop_map(str::to_owned),
+        1 => "[A-Za-z]{1,3}",
+    ]
+}
+
+/// One random operation on a tree with owners, creations most often.
+fn place_op() -> impl Strategy<Value = PlaceOp> {
+    prop_oneof![
+        5 => (any::<Index>(), place_name(), proptest::option::of(any::<Index>()))
+            .prop_map(|(parent, name, owner)| PlaceOp::Create { parent, name, owner }),
+        1 => (any::<Index>(), any::<Index>())
+            .prop_map(|(account, parent)| PlaceOp::Move { account, parent }),
+        1 => (any::<Index>(), proptest::option::of(any::<Index>()))
+            .prop_map(|(account, owner)| PlaceOp::SetOwner { account, owner }),
+        1 => any::<Index>().prop_map(|account| PlaceOp::Archive { account }),
+    ]
+}
+
+/// A fresh book without the starter chart, with three people beside the admin: two whose display
+/// name is Sam and one Alex. Returns the directory, the storage, the admin and the three.
+async fn people_book() -> (test_support::TestDir, Storage, UserId, Vec<UserId>) {
+    let (dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "the people").await;
+    let mut people = Vec::new();
+    for (username, display_name) in [("sam", "Sam"), ("samuel", "Sam"), ("alex", "Alex")] {
+        let user = users::create_user(
+            &mut tx,
+            Some(admin),
+            later(),
+            &NewUser {
+                username: username.to_owned(),
+                display_name: display_name.to_owned(),
+                password_hash: String::from("hash"),
+                is_admin: false,
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("cannot create {username}: {error}"));
+        people.push(user.id);
+    }
+    tx.commit()
+        .await
+        .unwrap_or_else(|error| panic!("cannot commit the people: {error}"));
+    (dir, storage, admin, people)
+}
+
+/// Applies `op` by `admin` in one write transaction, committed on success and dropped on a
+/// refusal; a database error fails the case.
+async fn apply_place(
+    storage: &Storage,
+    admin: UserId,
+    people: &[UserId],
+    op: &PlaceOp,
+) -> Result<(), TestCaseError> {
+    let accounts = load(storage).await?;
+    let pick = |index: &Index| accounts[index.index(accounts.len())].id;
+    let owner_of = |owner: &Option<Index>| {
+        owner
+            .as_ref()
+            .map(|index| people[index.index(people.len())])
+    };
+    let mut tx = begin(storage, "an operation").await;
+    let result = match op {
+        PlaceOp::Create {
+            parent,
+            name,
+            owner,
+        } => {
+            create_account(
+                &mut tx,
+                admin,
+                later(),
+                &NewAccount {
+                    name: name.clone(),
+                    parent: pick(parent),
+                    owner: owner_of(owner),
+                },
+            )
+            .await
+        }
+        PlaceOp::Move { account, parent } => {
+            move_account(&mut tx, admin, later(), pick(account), pick(parent)).await
+        }
+        PlaceOp::SetOwner { account, owner } => {
+            set_owner(&mut tx, admin, later(), pick(account), owner_of(owner)).await
+        }
+        PlaceOp::Archive { account } => {
+            archive_account(&mut tx, admin, later(), pick(account)).await
+        }
+    };
+    match result {
+        Ok(_) => tx
+            .commit()
+            .await
+            .map_err(|error| TestCaseError::fail(format!("cannot commit {op:?}: {error}"))),
+        Err(AccountError::Database(error)) => Err(TestCaseError::fail(format!(
+            "{op:?} was refused by the database: {error}"
+        ))),
+        Err(_) => Ok(()),
+    }
+}
+
+/// The kinds that have a create form on the pages.
+const FORM_KINDS: [Kind; 4] = [Kind::Asset, Kind::Liability, Kind::Income, Kind::Expense];
+
+/// Each list of `lists` (its section's line, then its places) is free of two different places with
+/// the same line.
+fn assert_apart(lists: &[(String, Place, Vec<Place>)]) -> Result<(), TestCaseError> {
+    for (label, section, places) in lists {
+        let mut seen: BTreeMap<&str, AccountId> = BTreeMap::new();
+        for place in std::iter::once(section).chain(places.iter()) {
+            if let Some(other) = seen.insert(place.line.as_str(), place.id) {
+                prop_assert_eq!(
+                    other,
+                    place.id,
+                    "two places of {} read {:?}: {:?}",
+                    label,
+                    place.line,
+                    places
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Replays `ops` on [`people_book`] and checks that no list of a create form or of a change form
+/// holds two places with the same line.
+async fn lines_stay_apart(ops: &[PlaceOp]) -> Result<(), TestCaseError> {
+    let (_dir, storage, admin, people) = people_book().await;
+    for op in ops {
+        apply_place(&storage, admin, &people, op).await?;
+    }
+    let accounts = load(&storage).await?;
+    let mut conn = reader(&storage).await;
+    let mut lists = Vec::new();
+    for kind in FORM_KINDS {
+        let form = chart::new_form(&mut conn, kind, Kept::default())
+            .await
+            .map_err(|error| TestCaseError::fail(format!("the {kind} form: {error}")))?;
+        lists.push((format!("the {kind} form"), form.section, form.places));
+    }
+    for account in accounts.iter().filter(|account| !account.is_root()) {
+        let form = chart::edit_form(&mut conn, account.id, Kept::default())
+            .await
+            .map_err(|error| TestCaseError::fail(format!("the form of {}: {error}", account.id)))?
+            .ok_or_else(|| TestCaseError::fail(format!("{} has no form", account.id)))?;
+        if let Some(places) = form.places {
+            lists.push((format!("the form of {}", account.id), form.section, places));
+        }
+    }
+    drop(conn);
+    assert_apart(&lists)?;
+    storage.close().await;
+    Ok(())
+}
+
+/// Every line a page writes for an account as `storage` holds it now: each place's line in the
+/// create forms' lists, and each account's place line on its page.
+async fn every_line(
+    storage: &Storage,
+) -> Result<BTreeMap<(AccountId, bool), String>, TestCaseError> {
+    let accounts = load(storage).await?;
+    let mut conn = reader(storage).await;
+    let mut lines = BTreeMap::new();
+    for kind in FORM_KINDS {
+        let form = chart::new_form(&mut conn, kind, Kept::default())
+            .await
+            .map_err(|error| TestCaseError::fail(format!("the {kind} form: {error}")))?;
+        for place in std::iter::once(form.section).chain(form.places) {
+            lines.insert((place.id, false), place.line);
+        }
+    }
+    for account in accounts.iter().filter(|account| !account.is_root()) {
+        let view = chart::account_view(&mut conn, today(), account.id)
+            .await
+            .map_err(|error| TestCaseError::fail(format!("the page of {}: {error}", account.id)))?
+            .ok_or_else(|| TestCaseError::fail(format!("{} has no page", account.id)))?;
+        lines.insert((account.id, true), view.place_line);
+    }
+    Ok(lines)
+}
+
+/// Replays `ops` on [`people_book`], reads every line, creates one more account inside the
+/// account `parent` picks, named `name`, for the person `owner` picks, and checks that every line
+/// read before reads the same after.
+async fn lines_stay_put(
+    ops: &[PlaceOp],
+    parent: &Index,
+    name: &str,
+    owner: Option<&Index>,
+) -> Result<(), TestCaseError> {
+    let (_dir, storage, admin, people) = people_book().await;
+    for op in ops {
+        apply_place(&storage, admin, &people, op).await?;
+    }
+    let before = every_line(&storage).await?;
+    let made = PlaceOp::Create {
+        parent: *parent,
+        name: name.to_owned(),
+        owner: owner.copied(),
+    };
+    apply_place(&storage, admin, &people, &made).await?;
+    let after = every_line(&storage).await?;
+    for (key, line) in &before {
+        prop_assert_eq!(
+            after.get(key),
+            Some(line),
+            "the line of {:?} changed when another account was made ({:?})",
+            key,
+            made
+        );
+    }
+    storage.close().await;
+    Ok(())
+}
+
+/// An amount of an entry: a positive or a negative number of minor units, never zero.
+fn amount() -> impl Strategy<Value = i64> {
+    prop_oneof![1_i64..=1_000_000, -1_000_000_i64..=-1]
+}
+
+/// What an archive must leave as it found it: every account's own amount and roll-up over all
+/// dates, the five sections' sums, and how many transactions and postings the book holds.
+type Figures = (Vec<(AccountId, Money, Money)>, Vec<KindBalance>, (i64, i64));
+
+/// The [`Figures`] of the book `storage` holds.
+async fn figures(storage: &Storage) -> Result<Figures, TestCaseError> {
+    let mut conn = reader(storage).await;
+    let all = balances::balances_as_of(&mut conn, date("2199-12-31"))
+        .await
+        .map_err(|error| TestCaseError::fail(format!("cannot read the balances: {error}")))?;
+    let accounts = all
+        .accounts
+        .iter()
+        .map(|balance| (balance.account.id, balance.own, balance.total))
+        .collect();
+    let rows = ledger_rows(&mut conn).await;
+    Ok((accounts, all.kinds, rows))
+}
+
+/// Builds categories under Expenses and Income (each `(parent, income)` of `categories` inside
+/// the section or an earlier category of the same section, the index picking), posts `entries`
+/// (a category and an amount) against an account under Assets, then archives the category
+/// `target` picks with everything inside it, the deepest first, and checks that the figures are
+/// as they were and that nage check reports nothing.
+async fn archive_keeps_the_figures(
+    categories: &[(Index, bool)],
+    entries: &[(Index, i64)],
+    target: &Index,
+) -> Result<(), TestCaseError> {
+    let (_dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "the categories").await;
+    let assets = common::account_named(&mut tx, "Assets").await;
+    let bank = create_account(
+        &mut tx,
+        admin,
+        later(),
+        &NewAccount {
+            name: String::from("Bank"),
+            parent: assets,
+            owner: None,
+        },
+    )
+    .await
+    .map_err(|error| TestCaseError::fail(format!("cannot create Bank: {error}")))?
+    .id;
+    let mut made: Vec<(AccountId, bool)> = Vec::new();
+    for (number, (parent, income)) in categories.iter().enumerate() {
+        let root =
+            common::account_named(&mut tx, if *income { "Income" } else { "Expenses" }).await;
+        let candidates: Vec<AccountId> = std::iter::once(root)
+            .chain(
+                made.iter()
+                    .filter(|(_, other)| other == income)
+                    .map(|(id, _)| *id),
+            )
+            .collect();
+        let created = create_account(
+            &mut tx,
+            admin,
+            later(),
+            &NewAccount {
+                name: format!("C{number}"),
+                parent: candidates[parent.index(candidates.len())],
+                owner: None,
+            },
+        )
+        .await;
+        match created {
+            Ok(account) => made.push((account.id, *income)),
+            Err(AccountError::TooDeep { .. }) => {}
+            Err(error) => return Err(TestCaseError::fail(format!("category {number}: {error}"))),
+        }
+    }
+    for (category, minor) in entries {
+        let (account, _) = made[category.index(made.len())];
+        transactions::create_transaction(
+            &mut tx,
+            admin,
+            later(),
+            &new_transaction("2026-02-01", &[(account, *minor), (bank, -*minor)]),
+        )
+        .await
+        .map_err(|error| TestCaseError::fail(format!("cannot post {minor}: {error}")))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|error| TestCaseError::fail(format!("cannot commit the book: {error}")))?;
+    let before = figures(&storage).await?;
+    let (chosen, _) = made[target.index(made.len())];
+    let accounts = load(&storage).await?;
+    let mut order = vec![chosen];
+    let mut cursor = 0;
+    while cursor < order.len() {
+        let holder = order[cursor];
+        order.extend(
+            accounts
+                .iter()
+                .filter(|account| account.parent_id == Some(holder))
+                .map(|account| account.id),
+        );
+        cursor += 1;
+    }
+    let mut tx = begin(&storage, "the archive").await;
+    for account in order.iter().rev() {
+        archive_account(&mut tx, admin, later(), *account)
+            .await
+            .map_err(|error| TestCaseError::fail(format!("cannot archive {account}: {error}")))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|error| TestCaseError::fail(format!("cannot commit the archive: {error}")))?;
+    let after = figures(&storage).await?;
+    prop_assert_eq!(&after, &before, "the archive changed a figure");
+    let report = check_report(&storage).await;
+    prop_assert!(report.is_sound(), "check: {:?}", report.violations());
+    storage.close().await;
+    Ok(())
+}
+
+/// One operation of the looks' property; indices are resolved at replay time.
+#[derive(Clone, Debug)]
+enum LookOp {
+    Create {
+        parent: Index,
+        name: String,
+    },
+    Move {
+        account: Index,
+        parent: Index,
+    },
+    Post {
+        account: Index,
+        other: Index,
+        minor: i64,
+    },
+    Opening {
+        account: Index,
+        minor: i64,
+    },
+    Archive {
+        account: Index,
+    },
+    Unarchive {
+        account: Index,
+    },
+}
+
+/// The names the looks' property gives new accounts.
+const LOOK_WORDS: &[&str] = &["A", "B", "Cash", "x"];
+
+/// One random operation of the looks' property.
+fn look_op() -> impl Strategy<Value = LookOp> {
+    prop_oneof![
+        4 => (any::<Index>(), prop::sample::select(LOOK_WORDS))
+            .prop_map(|(parent, name)| LookOp::Create { parent, name: name.to_owned() }),
+        1 => (any::<Index>(), any::<Index>())
+            .prop_map(|(account, parent)| LookOp::Move { account, parent }),
+        2 => (any::<Index>(), any::<Index>(), amount())
+            .prop_map(|(account, other, minor)| LookOp::Post { account, other, minor }),
+        1 => (any::<Index>(), amount())
+            .prop_map(|(account, minor)| LookOp::Opening { account, minor }),
+        2 => any::<Index>().prop_map(|account| LookOp::Archive { account }),
+        2 => any::<Index>().prop_map(|account| LookOp::Unarchive { account }),
+    ]
+}
+
+/// Whether a look's answer agrees with what its operation then did: nothing to refuse and a
+/// success, or the very refusal (the same variant and the same sentence) the operation returned.
+fn agrees(
+    look: &Option<AccountError>,
+    done: &Result<Account, AccountError>,
+    label: &str,
+) -> Result<(), TestCaseError> {
+    match (look, done) {
+        (None, Ok(_)) => Ok(()),
+        (Some(said), Err(refused)) => {
+            prop_assert_eq!(
+                std::mem::discriminant(said),
+                std::mem::discriminant(refused),
+                "{}: the look said {:?}, the operation {:?}",
+                label,
+                said,
+                refused
+            );
+            prop_assert_eq!(said.to_string(), refused.to_string(), "{}", label);
+            Ok(())
+        }
+        (look, done) => Err(TestCaseError::fail(format!(
+            "{label}: the look said {look:?}, the operation {done:?}"
+        ))),
+    }
+}
+
+/// Looks at `account`'s archive (`archive`) or unarchive, then does it, in one transaction,
+/// checks that the two agree and that the look wrote nothing, and commits only when `keep` and
+/// the operation succeeded.
+async fn look_then_do(
+    storage: &Storage,
+    admin: UserId,
+    account: AccountId,
+    archive: bool,
+    keep: bool,
+) -> Result<(), TestCaseError> {
+    let label = format!(
+        "the {} of account {account}",
+        if archive { "archive" } else { "unarchive" }
+    );
+    let mut tx = begin(storage, &label).await;
+    let before = accounts::accounts(&mut tx)
+        .await
+        .map_err(|error| TestCaseError::fail(format!("{label}: {error}")))?;
+    let rows = ledger_rows(&mut tx).await;
+    let look = if archive {
+        archive_refusal(&mut tx, account).await
+    } else {
+        unarchive_refusal(&mut tx, account).await
+    }
+    .map_err(|error| TestCaseError::fail(format!("{label}: the look failed: {error}")))?;
+    let after = accounts::accounts(&mut tx)
+        .await
+        .map_err(|error| TestCaseError::fail(format!("{label}: {error}")))?;
+    prop_assert_eq!(&after, &before, "{}: the look wrote", label);
+    prop_assert_eq!(
+        ledger_rows(&mut tx).await,
+        rows,
+        "{}: the look wrote",
+        label
+    );
+    let done = if archive {
+        archive_account(&mut tx, admin, later(), account).await
+    } else {
+        unarchive_account(&mut tx, admin, later(), account).await
+    };
+    agrees(&look, &done, &label)?;
+    if keep && done.is_ok() {
+        tx.commit()
+            .await
+            .map_err(|error| TestCaseError::fail(format!("{label}: cannot commit: {error}")))?;
+    }
+    Ok(())
+}
+
+/// Replays `ops` on a fresh book without the starter chart, each archive and unarchive through
+/// [`look_then_do`], then looks at and tries every account's archive and unarchive without keeping
+/// them.
+async fn looks_agree(ops: &[LookOp]) -> Result<(), TestCaseError> {
+    let (_dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    for op in ops {
+        let accounts = load(&storage).await?;
+        let pick = |index: &Index| accounts[index.index(accounts.len())].id;
+        match op {
+            LookOp::Archive { account } => {
+                look_then_do(&storage, admin, pick(account), true, true).await?;
+            }
+            LookOp::Unarchive { account } => {
+                look_then_do(&storage, admin, pick(account), false, true).await?;
+            }
+            LookOp::Create { parent, name } => {
+                let mut tx = begin(&storage, "a creation").await;
+                let new = NewAccount {
+                    name: name.clone(),
+                    parent: pick(parent),
+                    owner: None,
+                };
+                if create_account(&mut tx, admin, later(), &new).await.is_ok() {
+                    tx.commit()
+                        .await
+                        .map_err(|error| TestCaseError::fail(format!("{op:?}: {error}")))?;
+                }
+            }
+            LookOp::Move { account, parent } => {
+                let mut tx = begin(&storage, "a move").await;
+                if move_account(&mut tx, admin, later(), pick(account), pick(parent))
+                    .await
+                    .is_ok()
+                {
+                    tx.commit()
+                        .await
+                        .map_err(|error| TestCaseError::fail(format!("{op:?}: {error}")))?;
+                }
+            }
+            LookOp::Post {
+                account,
+                other,
+                minor,
+            } => {
+                let mut tx = begin(&storage, "an entry").await;
+                let entry = new_transaction(
+                    "2026-02-01",
+                    &[(pick(account), *minor), (pick(other), -*minor)],
+                );
+                if transactions::create_transaction(&mut tx, admin, later(), &entry)
+                    .await
+                    .is_ok()
+                {
+                    tx.commit()
+                        .await
+                        .map_err(|error| TestCaseError::fail(format!("{op:?}: {error}")))?;
+                }
+            }
+            LookOp::Opening { account, minor } => {
+                let mut tx = begin(&storage, "an opening balance").await;
+                let opening = NewOpeningBalance {
+                    account: pick(account),
+                    date: date("2026-01-01"),
+                    amount: Money::from_minor(*minor),
+                };
+                if transactions::create_opening_balance(&mut tx, admin, later(), today(), &opening)
+                    .await
+                    .is_ok()
+                {
+                    tx.commit()
+                        .await
+                        .map_err(|error| TestCaseError::fail(format!("{op:?}: {error}")))?;
+                }
+            }
+        }
+    }
+    for account in load(&storage).await? {
+        for archive in [true, false] {
+            look_then_do(&storage, admin, account.id, archive, false).await?;
+        }
+    }
+    storage.close().await;
+    Ok(())
 }

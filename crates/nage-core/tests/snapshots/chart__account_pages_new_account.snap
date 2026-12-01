@@ -10,6 +10,7 @@ NewForm {
             1,
         ),
         full_name: "Assets",
+        line: "Assets",
         archived: false,
     },
     places: [
@@ -18,6 +19,7 @@ NewForm {
                 11,
             ),
             full_name: "Assets:Cash",
+            line: "Cash",
             archived: false,
         },
         Place {
@@ -25,6 +27,7 @@ NewForm {
                 9,
             ),
             full_name: "Assets:Checking",
+            line: "Checking · Alex",
             archived: false,
         },
         Place {
@@ -32,6 +35,7 @@ NewForm {
                 10,
             ),
             full_name: "Assets:Savings",
+            line: "Savings",
             archived: false,
         },
         Place {
@@ -39,6 +43,7 @@ NewForm {
                 28,
             ),
             full_name: "Assets:Savings:Emergency fund",
+            line: "Savings › Emergency fund",
             archived: false,
         },
         Place {
@@ -46,6 +51,7 @@ NewForm {
                 29,
             ),
             full_name: "Assets:Savings:Holiday fund",
+            line: "Savings › Holiday fund · Alex",
             archived: false,
         },
     ],

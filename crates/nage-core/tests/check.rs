@@ -10,6 +10,7 @@
 
 mod common;
 
+use nage_core::accounts::{NewAccount, create_account};
 use nage_core::check::{self, Invariant, Outcome, Violation};
 use nage_core::test_support::open_migrated;
 
@@ -497,14 +498,15 @@ async fn inv11_finds_archived_moved_renamed_and_missing_system_accounts() {
     storage.close().await;
 }
 
-/// INV-12: an archived account whose live postings do not sum to zero, a live child of an
-/// archived parent, and a transaction created later than the archive instant that touches the
-/// archived account are each reported, a deleted such transaction too, whose posting stays out
-/// of the archived account's live balance; a transaction created in the same second as the
-/// archive is not.
+/// INV-12: an archived account under Assets whose live postings do not sum to zero, a live child
+/// of an archived parent, and a transaction created later than the archive instant that touches
+/// the archived account are each reported, a deleted such transaction too, whose posting stays
+/// out of the archived account's live balance; a transaction created in the same second as the
+/// archive is not, and neither is an archived category whose live postings do not sum to zero
+/// (INV-12 as milestone 3 slice 0 narrows it).
 ///
-/// Proves: INV-12 (Check half: the balance over live postings, the later touch live or
-/// deleted), decision 97 (the same second passes).
+/// Proves: INV-12 (Check half: the balance over live postings under Assets and Liabilities
+/// only, the later touch live or deleted), decision 97 (the same second passes).
 #[tokio::test]
 async fn inv12_finds_broken_archives() {
     let (dir, storage, initialized) = seeded(true).await;
@@ -514,12 +516,13 @@ async fn inv12_finds_broken_archives() {
     let fees = account_named(&mut tx, "Expenses:Fees").await;
     let travel = account_named(&mut tx, "Expenses:Travel").await;
     let checking = account_named(&mut tx, "Assets:Checking").await;
+    let savings = account_named(&mut tx, "Assets:Savings").await;
     let unbalanced_archive = post(
         &mut tx,
         admin,
         now(),
         "2026-01-01",
-        &[(gifts, 2_500), (checking, -2_500)],
+        &[(gifts, 2_500), (savings, -2_500)],
     )
     .await
     .id;
@@ -555,7 +558,7 @@ async fn inv12_finds_broken_archives() {
         &dir.db_path(),
         false,
         &[
-            &format!("UPDATE accounts SET archived_at = '{NOW_TEXT}' WHERE id IN ({}, {}, {})", gifts.0, fees.0, travel.0),
+            &format!("UPDATE accounts SET archived_at = '{NOW_TEXT}' WHERE id IN ({}, {}, {}, {})", gifts.0, fees.0, travel.0, savings.0),
             "UPDATE accounts SET parent_id = (SELECT id FROM accounts WHERE name = 'Travel') WHERE name = 'Dining'",
         ],
     )
@@ -564,7 +567,7 @@ async fn inv12_finds_broken_archives() {
     assert_violations(
         &report,
         &[
-            ("INV-12", "Gifts"),
+            ("INV-12", "Savings"),
             ("INV-12", "Dining"),
             ("INV-12", &format!("transaction {later_touch}")),
             ("INV-12", &format!("transaction {deleted_touch} touches")),
@@ -595,6 +598,174 @@ async fn inv12_finds_broken_archives() {
             .detail
             .contains(&format!("transaction {unbalanced_archive}"))),
         "the balance violation names the transaction instead of the account"
+    );
+    assert!(
+        !report
+            .violations()
+            .iter()
+            .any(|violation| violation.detail.contains("Gifts")),
+        "an archived category is reported for its sum: {:?}",
+        report.violations()
+    );
+    storage.close().await;
+}
+
+/// INV-12 as milestone 3 slice 0 narrows it: an archived account under Assets and one under
+/// Liabilities whose live postings do not sum to zero, their archive planted, are each reported
+/// with what their postings sum to.
+///
+/// Proves: INV-12 Check half as narrowed: a planted archived account under Assets, and one under Liabilities, whose live entries do not sum to zero are still reported
+#[tokio::test]
+async fn check_reports_an_archived_asset_account_not_at_zero() {
+    let (dir, storage, initialized) = seeded(true).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "accounts not at zero").await;
+    let savings = account_named(&mut tx, "Assets:Savings").await;
+    let card = account_named(&mut tx, "Liabilities:Credit Card").await;
+    let salary = account_named(&mut tx, "Income:Salary").await;
+    let groceries = account_named(&mut tx, "Expenses:Groceries").await;
+    post(
+        &mut tx,
+        admin,
+        now(),
+        "2026-01-01",
+        &[(savings, 2_500), (salary, -2_500)],
+    )
+    .await;
+    post(
+        &mut tx,
+        admin,
+        now(),
+        "2026-01-02",
+        &[(groceries, 700), (card, -700)],
+    )
+    .await;
+    commit(tx, "accounts not at zero").await;
+    corrupt(
+        &dir.db_path(),
+        false,
+        &[&format!(
+            "UPDATE accounts SET archived_at = '{NOW_TEXT}' WHERE id IN ({}, {})",
+            savings.0, card.0
+        )],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_violations(&report, &[("INV-12", "Savings"), ("INV-12", "Credit Card")]);
+    for (violation, total) in report.violations().iter().zip(["2500", "-700"]) {
+        assert!(
+            violation
+                .detail
+                .ends_with(&format!("is archived with a live balance of {total}")),
+            "the sum is not named: {}",
+            violation.detail
+        );
+    }
+    storage.close().await;
+}
+
+/// INV-12 as milestone 3 slice 0 narrows it: an archived category that holds entries and an
+/// account made under Equity through the core with entries on it, their archive planted, are not
+/// reported for what their postings sum to, while a live account inside the archived category
+/// and a transaction created after the archive that touches the Equity account are.
+///
+/// Proves: INV-12 Check half as narrowed: an archived category that holds entries, and an archived account made under Equity through the core with entries on it, are not reported for their sum, while the other two INV-12 lines still hold for them
+#[tokio::test]
+async fn check_reports_an_archived_category_for_a_live_child_or_a_later_entry_but_not_for_its_sum()
+{
+    let (dir, storage, initialized) = seeded(true).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "used categories").await;
+    let gifts = account_named(&mut tx, "Expenses:Gifts").await;
+    let salary = account_named(&mut tx, "Income:Salary").await;
+    let checking = account_named(&mut tx, "Assets:Checking").await;
+    let equity = account_named(&mut tx, "Equity").await;
+    let reserve = create_account(
+        &mut tx,
+        admin,
+        now(),
+        &NewAccount {
+            name: String::from("Reserve"),
+            parent: equity,
+            owner: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|error| panic!("cannot create Reserve under Equity: {error}"))
+    .id;
+    post(
+        &mut tx,
+        admin,
+        now(),
+        "2026-01-01",
+        &[(checking, 10_000), (salary, -10_000)],
+    )
+    .await;
+    post(
+        &mut tx,
+        admin,
+        now(),
+        "2026-01-02",
+        &[(gifts, 2_500), (checking, -2_500)],
+    )
+    .await;
+    post(
+        &mut tx,
+        admin,
+        now(),
+        "2026-01-03",
+        &[(reserve, 1_000), (checking, -1_000)],
+    )
+    .await;
+    commit(tx, "used categories").await;
+    corrupt(
+        &dir.db_path(),
+        false,
+        &[&format!(
+            "UPDATE accounts SET archived_at = '{NOW_TEXT}' WHERE id IN ({}, {}, {})",
+            gifts.0, salary.0, reserve.0
+        )],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_violations(&report, &[]);
+    let mut tx = begin(&storage, "a later entry").await;
+    let later_touch = insert_transaction(
+        &mut tx,
+        "2026-01-04",
+        "manual",
+        false,
+        LATER_TEXT,
+        &[(reserve, 300), (checking, -300)],
+    )
+    .await;
+    commit(tx, "a later entry").await;
+    corrupt(
+        &dir.db_path(),
+        false,
+        &["UPDATE accounts SET parent_id = (SELECT id FROM accounts WHERE name = 'Gifts') WHERE name = 'Dining'"],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_violations(
+        &report,
+        &[
+            ("INV-12", "Dining"),
+            ("INV-12", &format!("transaction {later_touch} touches")),
+        ],
+    );
+    assert!(
+        report.violations()[1].detail.contains("Reserve"),
+        "the later entry's line does not name Reserve: {}",
+        report.violations()[1].detail
+    );
+    assert!(
+        !report
+            .violations()
+            .iter()
+            .any(|violation| violation.detail.contains("live balance")),
+        "an archived category or Equity account is reported for its sum: {:?}",
+        report.violations()
     );
     storage.close().await;
 }

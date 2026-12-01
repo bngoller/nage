@@ -1,6 +1,6 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&new_page(assets_form(), AccountTyped::default(), None, AccountProblems::default()))"
+expression: "rendered(&new_page(assets_form(), AccountTyped::default(), None,\nAccountProblems::default()))"
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
@@ -13,13 +13,13 @@ Name
 [ ________________________ ]
 
 Inside
-[ Directly under Assets v ]
-  choices: Directly under Assets | Assets:Cash | Assets:Checking | Assets:Savings | Assets:Savings:Emergency fund | Assets:Savings:Holiday fund
+[ Assets v ]
+  choices: Assets | Cash · Alex | Checking · Sam | Savings | Savings › Emergency fund | Savings › Holiday fund · Alex
 
 Owner
 [ Joint v ]
   choices: Joint | Alex | Sam
 
-( Create account )
+( Create )
 
--> Back to Accounts
+( Cancel )

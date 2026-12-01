@@ -12,9 +12,9 @@
 <div class="field">
 <label for="inside">Inside</label>
 <select id="inside" name="inside"{% if problems.inside.is_some() %} aria-invalid="true"{% endif %}>
-<option value="{{ form.section.id }}"{% if typed.inside == form.section.id.to_string() %} selected{% endif %}>Directly under {{ form.section.full_name }}</option>
+<option value="{{ form.section.id }}"{% if typed.inside == form.section.id.to_string() %} selected{% endif %}>{{ form.section.line }}</option>
 {% for place in form.places %}
-<option value="{{ place.id }}"{% if typed.inside == place.id.to_string() %} selected{% endif %}>{{ place.full_name }}{% if place.archived %} (archived){% endif %}</option>
+<option value="{{ place.id }}"{% if typed.inside == place.id.to_string() %} selected{% endif %}>{{ place.line }}{% if place.archived %} (archived){% endif %}</option>
 {% endfor %}
 </select>
 {% if let Some(problem) = problems.inside %}
@@ -36,11 +36,11 @@
 </div>
 {% endif %}
 <div class="actions">
-<button type="submit">Create {{ form.word }}</button>
+<button type="submit">Create</button>
 {% if let Some(from) = from %}
-<a class="back" href="/accounts/{{ from.id }}">Back to {{ from.name }}</a>
+<a class="button outline" href="/accounts/{{ from.id }}">Cancel</a>
 {% else %}
-<a class="back" href="/accounts">Back to Accounts</a>
+<a class="button outline" href="/accounts">Cancel</a>
 {% endif %}
 </div>
 </form>

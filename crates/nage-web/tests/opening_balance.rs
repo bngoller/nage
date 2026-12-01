@@ -546,20 +546,25 @@ async fn an_archived_accounts_addresses_lead_to_its_page() {
         form.body
     );
     archive(&app, spare).await;
-    let sentence = OpeningBalanceError::ArchivedMeanwhile {
-        account: String::from("Assets:Spare"),
-    }
-    .to_string();
-    for (what, reply) in [
+    let sentence = |not_done| {
+        OpeningBalanceError::ArchivedMeanwhile {
+            account: String::from("Spare"),
+            not_done,
+        }
+        .to_string()
+    };
+    for (what, reply, sentence) in [
         (
             "the save",
             sam.post(&form_path(spare), &entering("2026-09-30", "12.00"))
                 .await,
+            sentence(nage_core::words::NotDone::Saved),
         ),
         (
             "the removal",
             sam.post(&remove_path(spare), &[("entry", "1"), ("version", "1")])
                 .await,
+            sentence(nage_core::words::NotDone::Removed),
         ),
     ] {
         assert_eq!(
@@ -580,10 +585,11 @@ async fn an_archived_accounts_addresses_lead_to_its_page() {
 }
 
 /// The form that enters an opening balance saves it in one write and answers 303 to the
-/// account's page with the message's code and the account's number; the page shows The opening
-/// balance was saved. once, then the fact with its figure and Change opening balance.
+/// account's page with the message's code and the account's number; the page shows Opening
+/// balance saved. once, then the fact with its figure and Opening balance outlined, no longer
+/// the yellow button (milestone 3 slice 0's words).
 ///
-/// Proves: Decisions 140, 141 and 146 with INV-28: a save is one write and a 303 to the account's page with the message code and the number, shown once; the page then shows the fact and Change opening balance.
+/// Proves: Decisions 140, 141 and 146 with INV-28: a save is one write and a 303 to the account's page with the message code and the number, shown once; the page then shows the fact and Opening balance outlined.
 #[tokio::test]
 async fn the_form_enters_an_opening_balance_and_the_page_says_so_once() {
     let (app, mut sam) = household().await;
@@ -620,9 +626,15 @@ async fn the_form_enters_an_opening_balance_and_the_page_says_so_once() {
     let main = main_of(&page.body);
     assert!(
         main.contains("<dt>Opening balance</dt><dd><span class=\"amount\">2,480.15</span> <span class=\"on\">on 2026-09-30</span></dd>")
-            && main.contains(">Change opening balance</a>")
-            && !main.contains("Enter opening balance"),
-        "the page does not show the fact and Change opening balance:\n{main}"
+            && main.contains(&format!(
+                r#"<a class="button outline" href="{}">Opening balance</a>"#,
+                form_path(checking)
+            ))
+            && !main.contains(&format!(
+                r#"<a class="button" href="{}">"#,
+                form_path(checking)
+            )),
+        "the page does not show the fact and Opening balance outlined:\n{main}"
     );
     let again = sam.get(&page_path(checking)).await;
     assert!(again.notices().is_empty(), "the message shows twice");
@@ -738,7 +750,7 @@ async fn the_stamps_name_the_second_user_who_saves_changes_and_removes() {
 
 /// The change form holds what is saved, an amount below zero without its minus and with the
 /// box ticked, names the entry and the version shown and offers Remove, outlined beside the one
-/// yellow Save, and Back to the account's page; a change raises the version by one and sets its
+/// yellow Save, and Cancel to the account's page; a change raises the version by one and sets its
 /// message; a save of what is saved, even naming a version no longer saved, writes nothing and
 /// sets no message. For a loan under Liabilities inside another account the form, the change
 /// form, the confirmation and a clash page name what holds it in the trail and ask for the
@@ -778,9 +790,9 @@ async fn the_change_form_shows_what_is_saved_and_changes_it() {
         form.body
     );
     assert!(
-        form.shows("Change opening balance")
+        main_of(&form.body).contains("<h1>Opening balance</h1>")
             && main_of(&form.body).contains(&format!(
-                r#"<a class="button outline apart" href="{}">Remove opening balance</a>"#,
+                r#"<a class="button outline apart" href="{}">Remove</a>"#,
                 remove_path(checking)
             )),
         "the change form does not offer Remove outlined, its one yellow button Save:\n{}",
@@ -788,10 +800,10 @@ async fn the_change_form_shows_what_is_saved_and_changes_it() {
     );
     assert!(
         main_of(&form.body).contains(&format!(
-            r#"<a class="back" href="{}">Back to Checking</a>"#,
+            r#"<a class="button outline" href="{}">Cancel</a>"#,
             page_path(checking)
         )),
-        "Back to does not lead to the account's page:\n{}",
+        "Cancel does not lead to the account's page:\n{}",
         form.body
     );
 
@@ -831,8 +843,8 @@ async fn the_change_form_shows_what_is_saved_and_changes_it() {
     let owed = |reply: &Reply, what: &str| {
         assert!(
             reply.shows("Amount owed")
-                && reply.shows("The account was in credit (the amount was owed to you)")
-                && !reply.shows("The account was overdrawn")
+                && reply.shows("It was in credit")
+                && !reply.shows("It was overdrawn")
                 && !main_of(&reply.body).contains(">Balance<"),
             "{what} of a loan is not worded for what is owed:\n{}",
             reply.body
@@ -842,8 +854,9 @@ async fn the_change_form_shows_what_is_saved_and_changes_it() {
     assert_eq!(form.status, StatusCode::OK, "status of the loan's form");
     owed(&form, "the form");
     assert!(
-        form.shows("What the statement says you owed at the end of that day."),
-        "the loan's form does not carry the help line for what is owed:\n{}",
+        form.shows("The day before your first file starts. For a file from 1 Oct: 30 Sep.")
+            && !form.shows("What the statement says you owed at the end of that day."),
+        "the loan's form does not carry the one hint under Day alone:\n{}",
         form.body
     );
     assert_eq!(
@@ -965,7 +978,11 @@ async fn a_refused_form_shows_every_problem_and_writes_nothing() {
         reply.notices(),
         [(
             String::from("alert"),
-            Refusal::OpeningBalanceNotSaved.to_string()
+            Refusal::BoxesNeedAChange {
+                not_done: nage_core::words::NotDone::Saved,
+                boxes: 2
+            }
+            .to_string()
         )],
         "the line at the top"
     );
@@ -979,7 +996,7 @@ async fn a_refused_form_shows_every_problem_and_writes_nothing() {
         assert!(
             main_of(&reply.body).contains(&format!(
                 r#"<small class="problem">{}</small>"#,
-                refusal.to_string().replace('\'', "&#39;")
+                refusal.line().replace('\'', "&#39;")
             )),
             "the problem {refusal:?} is not under its box:\n{}",
             reply.body
@@ -1013,7 +1030,7 @@ async fn a_refused_form_shows_every_problem_and_writes_nothing() {
         reply.body
     );
     assert!(
-        reply.shows(&OpeningBoxRefusal::TwoSigns.to_string()),
+        reply.shows(&OpeningBoxRefusal::TwoSigns.line()),
         "two signs are not refused under the amount box:\n{}",
         reply.body
     );
@@ -1047,11 +1064,9 @@ async fn a_refused_form_shows_every_problem_and_writes_nothing() {
         reply.body
     );
     assert!(
-        main_of(&reply.body).contains("<h1>Change opening balance</h1>")
-            && main_of(&reply.body).contains(&format!(
-                r#"href="{}">Remove opening balance</a>"#,
-                remove_path(cash)
-            )),
+        main_of(&reply.body).contains("<h1>Opening balance</h1>")
+            && main_of(&reply.body)
+                .contains(&format!(r#"href="{}">Remove</a>"#, remove_path(cash))),
         "the refused change form does not come back as the change form:\n{}",
         reply.body
     );
@@ -1087,6 +1102,114 @@ async fn a_refused_form_shows_every_problem_and_writes_nothing() {
     );
 }
 
+/// The box called `name` of the form in the main content of `reply`: whether it is marked, and
+/// the line under it, unescaped, when it has one.
+fn box_state(reply: &Reply, name: &str) -> (bool, Option<String>) {
+    let main = main_of(&reply.body);
+    let needle = format!(r#"name="{name}""#);
+    let field = main
+        .split(r#"<div class="field">"#)
+        .skip(1)
+        .map(|chunk| chunk.split("</div>").next().unwrap_or_default())
+        .find(|chunk| chunk.contains(&needle))
+        .unwrap_or_else(|| panic!("no box called {name}:\n{main}"));
+    let marked = field
+        .split('<')
+        .map(|tag| tag.split('>').next().unwrap_or_default())
+        .any(|tag| {
+            tag.starts_with("input ") && tag.contains(&needle) && tag.contains("aria-invalid")
+        });
+    let open = r#"<small class="problem">"#;
+    let line = field.find(open).and_then(|at| {
+        let start = at + open.len();
+        field[start..]
+            .find("</small>")
+            .map(|end| common::app::unescape(&field[start..start + end]))
+    });
+    (marked, line)
+}
+
+/// The opening balance form refused under Day alone answers 422 with Not saved. One box needs a
+/// change. at the top and Pick the day. under Day alone; refused under Day and Balance, with Not
+/// saved. Two boxes need a change. and each box's line under it; refused under Balance alone,
+/// with Not saved. One box needs a change. and the Day box unmarked. What was typed and the tick
+/// are kept; nothing is written and no message is set.
+///
+/// Proves: SPEC decision 248 as milestone 3 slice 0 builds it with INV-28: the opening balance form refused under Day alone, and under Day and Balance, answers 422 with Not saved. One box needs a change. and Not saved. Two boxes need a change., each refused box marked with its line alone, what was typed and the tick kept, nothing written
+#[tokio::test]
+async fn the_opening_balance_form_counts_the_refused_boxes_at_the_top() {
+    let (app, mut sam) = household().await;
+    let checking = app.account("Assets:Checking").await;
+    let cases = [
+        (
+            "",
+            "12.00",
+            "Not saved. One box needs a change.",
+            Some("Pick the day."),
+            None,
+        ),
+        (
+            "",
+            "1.234,56",
+            "Not saved. Two boxes need a change.",
+            Some("Pick the day."),
+            Some("Nage cannot read that as an amount. Type it as 1,234.56."),
+        ),
+        (
+            "2025-12-31",
+            "1.234,56",
+            "Not saved. One box needs a change.",
+            None,
+            Some("Nage cannot read that as an amount. Type it as 1,234.56."),
+        ),
+    ];
+    for (date, amount, top, date_line, amount_line) in cases {
+        let what = format!("the form refused with the day {date:?} and the amount {amount}");
+        let reply = sam
+            .post(
+                &form_path(checking),
+                &[("date", date), ("amount", amount), ("below_zero", "1")],
+            )
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of {what}:\n{}",
+            reply.body
+        );
+        assert_eq!(
+            reply.notices(),
+            [(String::from("alert"), String::from(top))],
+            "the top of {what}"
+        );
+        assert_eq!(
+            box_state(&reply, "date"),
+            (date_line.is_some(), date_line.map(str::to_owned)),
+            "the Day box of {what}"
+        );
+        assert_eq!(
+            box_state(&reply, "amount"),
+            (amount_line.is_some(), amount_line.map(str::to_owned)),
+            "the amount box of {what}"
+        );
+        assert_eq!(
+            (
+                box_value(&reply, "date"),
+                box_value(&reply, "amount"),
+                ticked(&reply)
+            ),
+            (Some(String::from(date)), Some(String::from(amount)), true),
+            "what {what} keeps"
+        );
+        assert_no_message(&reply, &what);
+    }
+    assert_eq!(
+        live(&app, checking).await,
+        None,
+        "an opening balance after the refusals"
+    );
+}
+
 /// Save with an amount of 0 on an account that has an opening balance answers the Remove
 /// confirmation with the line You typed 0, writing nothing, also with an empty date box; its
 /// Remove then removes the opening balance. On an account without one, a zero is refused under
@@ -1100,7 +1223,7 @@ async fn a_typed_zero_asks_to_remove_it() {
     app.open_balance(checking, "2026-09-30", 248_015).await;
     let saved = entered(&app, checking).await;
     let entry = saved.id.to_string();
-    let typed_zero = "You typed 0: an account that starts at zero needs no opening balance.";
+    let typed_zero = "You typed 0. An account that starts at zero needs none.";
     let mut confirmation = None;
     for on in ["2026-09-30", ""] {
         let reply = sam
@@ -1157,7 +1280,7 @@ async fn a_typed_zero_asks_to_remove_it() {
         reply.body
     );
     assert!(
-        reply.shows(&OpeningBoxRefusal::Zero.to_string()),
+        reply.shows(&OpeningBoxRefusal::Zero.line()),
         "a zero is not refused under the amount box:\n{}",
         reply.body
     );
@@ -1166,11 +1289,11 @@ async fn a_typed_zero_asks_to_remove_it() {
 }
 
 /// Changed, removed and entered meanwhile each answer 409 with the sentence, what is saved now
-/// and the boxes and the tick as sent, nothing written, Keep what is saved and Keep it removed
-/// outlined and leading to the account's page; Save mine and Save as a new opening balance, sent
-/// from those pages, then save.
+/// and the boxes and the tick as sent, nothing written, Cancel outlined and leading to the
+/// account's page; Save mine, sent from each of those pages, then saves (milestone 3 slice 0
+/// gave the three pages the one pair Save mine and Cancel).
 ///
-/// Proves: Decision 144 with INV-28: changed, removed and entered meanwhile each answer 409 with what is saved now and the boxes and the tick as sent, nothing written; Save mine and Save as a new opening balance then save.
+/// Proves: Decision 144 with INV-28: changed, removed and entered meanwhile each answer 409 with what is saved now and the boxes and the tick as sent, nothing written; Save mine then saves.
 #[tokio::test]
 async fn the_three_clashes_answer_409_with_what_is_saved() {
     let (app, mut sam) = household().await;
@@ -1215,10 +1338,10 @@ async fn the_three_clashes_answer_409_with_what_is_saved() {
     );
     assert!(
         main_of(&reply.body).contains(&format!(
-            r#"<a class="button outline" href="{}">Keep what is saved</a>"#,
+            r#"<a class="button outline" href="{}">Cancel</a>"#,
             page_path(checking)
         )),
-        "Keep what is saved is not outlined or does not lead to the account's page:\n{}",
+        "Cancel is not outlined or does not lead to the account's page:\n{}",
         reply.body
     );
     assert_eq!(
@@ -1283,23 +1406,23 @@ async fn the_three_clashes_answer_409_with_what_is_saved() {
         "the sentence of removed meanwhile"
     );
     assert!(
-        reply.shows("No opening balance") && reply.shows("Save as a new opening balance"),
+        reply.shows("No opening balance") && reply.shows("Save mine"),
         "removed meanwhile does not say there is none:\n{}",
         reply.body
     );
     assert!(
         main_of(&reply.body).contains(&format!(
-            r#"<a class="button outline" href="{}">Keep it removed</a>"#,
+            r#"<a class="button outline" href="{}">Cancel</a>"#,
             page_path(cash)
         )),
-        "Keep it removed is not outlined or does not lead to the account's page:\n{}",
+        "Cancel is not outlined or does not lead to the account's page:\n{}",
         reply.body
     );
     assert_no_message(&reply, "removed meanwhile");
     assert_eq!(live(&app, cash).await, None, "after removed meanwhile");
     let anew = fields(&reply, &form_path(cash));
     let reply = sam.post(&form_path(cash), &pairs(&anew)).await;
-    assert_see_other(&reply, &page_path(cash), "Save as a new opening balance");
+    assert_see_other(&reply, &page_path(cash), "Save mine after a removal");
     let saved = entered(&app, cash).await;
     assert_eq!(
         (saved.amount, saved.version),
@@ -1613,7 +1736,7 @@ async fn the_opening_balance_pages_answer_while_the_totals_do_not_fit() {
     );
 }
 
-/// GET of the confirmation shows the figure and changes nothing, Keep it outlined and leading to
+/// GET of the confirmation shows the figure and changes nothing, Cancel outlined and leading to
 /// the account's page, and for an account without an opening balance answers 303 to its page; a
 /// POST whose entry or version is missing or not written as Nage prints a number (a sign, a
 /// leading zero) answers 409 with the confirmation again and removes nothing; the POST that
@@ -1636,17 +1759,17 @@ async fn remove_asks_first_and_a_second_remove_finds_nothing() {
     );
     assert!(
         confirm.shows("Remove the opening balance?")
-            && confirm.shows("Assets:Checking: 2,480.15 on 2026-09-30.")
+            && confirm.shows("2,480.15 on 2026-09-30")
             && !confirm.shows("You typed 0"),
         "the confirmation does not show the figure:\n{}",
         confirm.body
     );
     assert!(
         main_of(&confirm.body).contains(&format!(
-            r#"<a class="button outline" href="{}">Keep it</a>"#,
+            r#"<a class="button outline" href="{}">Cancel</a>"#,
             page_path(checking)
         )),
-        "Keep it is not outlined or does not lead to the account's page:\n{}",
+        "Cancel is not outlined or does not lead to the account's page:\n{}",
         confirm.body
     );
     assert_eq!(
@@ -1693,8 +1816,7 @@ async fn remove_asks_first_and_a_second_remove_finds_nothing() {
             reply.body
         );
         assert!(
-            reply.shows("Remove the opening balance?")
-                && reply.shows("Assets:Checking: 2,480.15 on 2026-09-30."),
+            reply.shows("Remove the opening balance?") && reply.shows("2,480.15 on 2026-09-30"),
             "a removal naming {what} does not show the confirmation again:\n{}",
             reply.body
         );
@@ -1725,8 +1847,12 @@ async fn remove_asks_first_and_a_second_remove_finds_nothing() {
         "the page after the removal"
     );
     assert!(
-        page.shows("None yet") && page.shows("Enter opening balance"),
-        "the page after the removal does not offer Enter opening balance:\n{}",
+        page.shows("None yet")
+            && main_of(&page.body).contains(&format!(
+                r#"<a class="button" href="{}">Opening balance</a>"#,
+                form_path(checking)
+            )),
+        "the page after the removal does not offer the yellow Opening balance:\n{}",
         page.body
     );
     let again = sam.post(&remove_path(checking), &pairs(&sent)).await;
@@ -1773,7 +1899,7 @@ async fn a_remove_that_meets_a_change_shows_the_new_figure() {
         "the sentence of the removal that met a change"
     );
     assert!(
-        reply.shows("Assets:Checking: 2,500.00 on 2026-09-30.") && !reply.shows("You typed 0"),
+        reply.shows("2,500.00 on 2026-09-30") && !reply.shows("You typed 0"),
         "the confirmation does not show the figure as it is now, or claims a typed zero:\n{}",
         reply.body
     );
@@ -1856,11 +1982,12 @@ async fn every_opening_balance_post_answers_busy_and_leaves_no_trace() {
     );
 }
 
-/// Today is the server's day in the configured zone at the clock's instant: the help line and
-/// the date box's hint name it, a date after it is refused by the server whatever the browser
-/// allowed, and today itself is taken.
+/// Today is the server's day in the configured zone at the clock's instant: the date box's limit
+/// names it, a date after it is refused by the server whatever the browser allowed with a line
+/// that names it, and today itself is taken. The help line that named it left the form in
+/// milestone 3 slice 0 (words.md section 9).
 ///
-/// Proves: A8 and decision 120: the help line and the date box's hint name today in the configured zone at the clock's instant, and a date after it is refused by the server whatever the browser allowed.
+/// Proves: A8 and decision 120: the date box's limit names today in the configured zone at the clock's instant, and a date after it is refused by the server whatever the browser allowed, its line naming today.
 #[tokio::test]
 async fn today_is_the_servers_day_in_the_configured_zone() {
     let (app, mut sam) = household_with(Options {
@@ -1879,7 +2006,7 @@ async fn today_is_the_servers_day_in_the_configured_zone() {
     );
     let main = main_of(&form.body);
     assert!(
-        form.shows("Not after today, 2027-01-15.") && main.contains(r#"max="2027-01-15""#),
+        main.contains(r#"max="2027-01-15""#),
         "the form does not name today in Toronto:\n{main}"
     );
     let reply = sam
@@ -1896,7 +2023,7 @@ async fn today_is_the_servers_day_in_the_configured_zone() {
             &OpeningBoxRefusal::DateAfterToday {
                 today: date("2027-01-15")
             }
-            .to_string()
+            .line()
         ),
         "a date after today is not refused in Nage's words:\n{}",
         reply.body
@@ -1967,7 +2094,7 @@ async fn the_largest_amounts_keep_home_the_list_and_the_page_answering() {
             &OpeningBoxRefusal::TooLarge {
                 digits: MinorDigits::TWO
             }
-            .to_string()
+            .line()
         ),
         "one minor unit more is not refused:\n{}",
         reply.body

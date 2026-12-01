@@ -1,32 +1,27 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&opening_page(checking_account(), Some(checking_entry()), typed, OpeningProblems::default()))"
+expression: "rendered(&opening_page(checking_account(), None, Some(checking_entry()),\nopening_typed(\"2026-09-30\", \"2,480.15\", false), OpeningProblems::default()))"
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
 
 Trail: Accounts > Checking > Opening balance
 
-# Change opening balance
+# Opening balance
 
-Assets:Checking
+Assets › Checking · Sam
 
-Enter the balance at the end of the day before the first transaction you will import. Imported rows dated on or before this date would be counted twice.
-
-For example: if the first statement you will import starts on 2026-10-01, enter the balance at the end of 2026-09-30.
-
-Date
+Day
 [ 2026-09-30______________ ]
-  Not after today, 2026-11-16.
+  The day before your first file starts. For a file from 1 Oct: 30 Sep.
 
 Balance
 [ 2,480.15________________ ]
-  What the account held at the end of that day.
 
-[ ] The account was overdrawn (it held less than nothing)
+[ ] It was overdrawn
 
-( Save opening balance )
+( Save )
 
--> Back to Checking
+( Cancel )
 
-( Remove opening balance )
+( Remove )

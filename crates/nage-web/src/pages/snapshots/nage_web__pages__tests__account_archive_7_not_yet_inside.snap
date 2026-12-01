@@ -1,0 +1,16 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > Savings > Archive
+
+# Archive Savings?
+
+Assets › Savings
+
+Not yet. Emergency fund · Sam inside it is not archived. Archive that one first.
+
+( Back )

@@ -388,7 +388,7 @@ main.content>p>a:only-child{display:inline-flex;align-items:center;min-height:va
 /* ======== A place (SPEC decision 130): the pattern every place of Nage copies, Accounts first.
  * The same HTML, a phone design first and a computer design from 48rem on, never one stretched.
  * The HTML is in the computer's order; the phone design moves a section's New line to its
- * panel's last line and a confirmation's main button last, nearest the thumb. Its parts:
+ * panel's last line and keeps a page's buttons in that order, Cancel always the last. Its parts:
  *   nav.trail          the trail at the top of a page (ol > li > a, the page itself aria-current)
  *   header.head        a page's title: h1, p.place (where a thing sits) and its .tag;
  *                      header.head.split a title with the page's one button beside it
@@ -519,11 +519,17 @@ main :is(a.button,button).outline{background:transparent;border-color:var(--n-ed
 main :is(a.button,button).outline:hover{background:var(--n-raised)}
 main :is(a.button,button).outline:active{box-shadow:0 0 0 var(--n-shadow)}
 
-/* ---- A page's buttons. Phone: one column, full width, 48 px tall; in a confirmation the main
- * one comes last, nearest the thumb. */
+/* ---- A page's buttons. Phone: one column, full width, 48 px tall, in the order of the HTML: the
+ * yellow one first and Cancel always the last, on a form and on a page that asks alike (SPEC
+ * decision 275). The row that holds a button standing apart (the opening balance form's Remove)
+ * shows the yellow one across the width and, under it on one line, Remove at the left and Cancel
+ * at the right, each half the width (decision 276). */
 .actions{display:flex;flex-direction:column;align-items:stretch;gap:.875rem;margin-top:1.5rem}
 .actions>:is(button,a.button){width:calc(100% - var(--n-press));min-width:0;min-height:3rem;margin:0 var(--n-press) var(--n-press) 0;overflow-wrap:anywhere}
-.actions.choice>:is(button[type="submit"]:not(.outline),a.button:not(.outline)){order:1}
+.actions:has(>.apart){flex-direction:row;flex-wrap:wrap}
+.actions:has(>.apart)>button[type="submit"]{flex:1 1 100%}
+.actions:has(>.apart)>a.button{flex:1 1 0;width:auto;order:2}
+.actions:has(>.apart)>a.button.apart{order:1}
 a.back{display:flex;align-items:center;justify-content:center;min-height:var(--n-tap);font-weight:600;overflow-wrap:anywhere}
 /* the way back comes last, after a button that stands apart (the form's Remove) */
 .actions>a.back{order:1}
@@ -630,7 +636,9 @@ ul.choose strong{font-size:1.125rem}
 /* buttons: compact, in a row, the main one first */
 .actions{flex-direction:row;flex-wrap:wrap;align-items:center;gap:.75rem 1rem;margin-top:1.75rem}
 .actions>:is(button,a.button){width:auto;min-height:2.5rem}
-.actions.choice>:is(button[type="submit"]:not(.outline),a.button:not(.outline)){order:0}
+/* the row that holds a button standing apart is a row like any other: the phone's split line
+ * undone, each button as wide as its words, in the order of the HTML */
+.actions:has(>.apart)>:is(button[type="submit"],a.button,a.button.apart){flex:0 1 auto;order:0}
 a.back{min-height:2.5rem;padding:0 .5rem;font-weight:400}
 /* the way back beside the main button; a button that stands apart (the form's Remove) at the
  * row's far right, its selector weighing more than the phone's margin of a page's buttons

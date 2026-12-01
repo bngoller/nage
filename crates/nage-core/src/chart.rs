@@ -22,15 +22,18 @@
 //! - **An owner** is named by display name with one of six colours, given by the order the
 //!   users were created: the first user the first colour, the seventh the first again
 //!   (decision 138). Nothing is stored.
-//! - **An account's page** holds its name, its full place, the trail of the accounts that hold
-//!   it, whether it is built in or archived, its owner and balance under Assets and
+//! - **An account's page** holds its name, its full name with colons (for the terminal and the
+//!   logs), its place line with the section in front ([`write_place`]), the trail of the accounts
+//!   that hold it, whether it is built in or archived, its owner and balance under Assets and
 //!   Liabilities, and the accounts directly inside it, archived ones included and marked, with
 //!   the Other line of its own amount (decision 133); an account under Assets or Liabilities
 //!   that is neither built in nor archived also its opening balance or none yet, read from the
 //!   opening-balance read and never from the roll-up (decision 141, A7).
-//! - **The pick lists** (the pause's P5) offer, after the section itself, the places of one
-//!   section in the order of the list page (the tree, by the fold at every level), each written
-//!   in full, and only places where the thing can go: never an archived place, never a
+//! - **The pick lists** (the pause's P5) offer, after the section itself (its line the section's
+//!   own name), the places of one section in the order of the list page (the tree, by the fold at
+//!   every level), each with its line as the pages write it ([`write_place`], without the section
+//!   but for a place named like it), and only places where the thing can go: never an archived
+//!   place, never a
 //!   built-in account (nothing goes inside one); the create form also leaves out the places at
 //!   the sixth level; the change form also leaves out the account itself, everything inside
 //!   it, and every place where it, with what is inside it, would pass six levels. The owners
@@ -40,8 +43,8 @@
 //!   archived or deactivated; the create form leaves a built-in account out even then; the
 //!   change form keeps its place whatever the reason its list leaves it out (an archived place,
 //!   the archived account that holds an archived one, a built-in account, a place too deep, the
-//!   account itself or a place inside it), so that a browser never sends Directly under the
-//!   section for a place nobody chose; a place that is not archived is kept unmarked, its
+//!   account itself or a place inside it), so that a browser never sends the section's own line
+//!   for a place nobody chose; a place that is not archived is kept unmarked, its
 //!   problem under the box. The clash page's form
 //!   ([`clash_form`]) keeps an archived account's Inside and Owner when the save changed them. The same function judges what a list offers and what a form
 //!   sends ([`crate::accounts::create_from_form`], [`crate::accounts::change_account`]), so the
@@ -171,8 +174,12 @@ pub struct AccountView {
     pub minor_digits: MinorDigits,
     pub id: AccountId,
     pub name: String,
-    /// The full place, such as `Assets:Savings:Holiday fund`.
+    /// The full name with its colons, such as `Assets:Savings:Holiday fund`, for the terminal's
+    /// and the logs' use only; a page prints `place_line`.
     pub place: String,
+    /// The place line under the heading ([`write_place`] with the section in front), such as
+    /// `Assets › Savings › Holiday fund`.
+    pub place_line: String,
     pub kind: Kind,
     pub word: Word,
     /// The accounts that hold it, the top-level one first; its section is not a step.
@@ -250,8 +257,12 @@ fn opening_read_error(error: transactions::OpeningBalanceError) -> ChartError {
 pub struct OpeningBalanceAccount {
     pub id: AccountId,
     pub name: String,
-    /// The full place, such as `Assets:Checking`.
+    /// The full name with its colons, such as `Assets:Checking`, for the terminal's and the logs'
+    /// use only; a page prints `place_line`.
     pub place: String,
+    /// The place line under the heading ([`write_place`] with the section in front), such as
+    /// `Assets › Checking`.
+    pub place_line: String,
     /// The accounts that hold it, the top-level one first; its section is not a step.
     pub trail: Vec<TrailStep>,
     /// Its section's kind, which words the amount box and the tick box.
@@ -277,6 +288,7 @@ pub async fn opening_balance_account(
 ) -> Result<Option<OpeningBalanceAccount>, ChartError> {
     let minor_digits = book_digits(conn).await?;
     let tree = Tree::load(conn).await?;
+    let users = users::users(conn).await?;
     let Some(account) = tree.get(id).filter(|account| !account.is_root()) else {
         return Ok(None);
     };
@@ -292,6 +304,7 @@ pub async fn opening_balance_account(
         id,
         name: account.name.clone(),
         place: tree.full(id),
+        place_line: place_line(&tree, &users, id),
         trail: trail(&tree, id),
         kind: account.kind,
         minor_digits,
@@ -301,11 +314,148 @@ pub async fn opening_balance_account(
     }))
 }
 
-/// A place a pick list offers: an account by its full place.
+/// Who a part of a place belongs to, as a page writes it (SPEC decision 265 as milestone 3 slice
+/// 0 settles its open point).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PartOwner {
+    /// A category or an account under Equity: no owner, always bare.
+    Unowned,
+    /// An account under Assets or Liabilities with no owner: written Joint where it differs
+    /// from the part before it, bare when it is the first part.
+    Joint,
+    /// An account under Assets or Liabilities owned by a user: who the person is (`id`), by
+    /// which two owners are compared, and the display name a page writes. Two people with one
+    /// display name are two owners.
+    Person { id: UserId, display_name: String },
+}
+
+/// One part of a place as a page writes it: an account's name as stored and its owner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacePart {
+    pub name: String,
+    pub owner: PartOwner,
+}
+
+/// A place as a page writes it (SPEC decisions 265 and 273, milestone 3 slice 0): the parts from
+/// the one directly under the section down to the account itself, an angle with a space on each
+/// side between them, the name of `section` in front where `section_leads`, that is where the
+/// page does not already say it (the place line under a heading:
+/// `Assets › Savings › Emergency fund · Sam`; never in a pick list's line, the clash page's
+/// Inside or a sentence). Where the section does not lead, a place whose first part has its
+/// section's name (compared as the name rule compares names, by the fold) is written with the
+/// section in front all the same (`Assets › Assets`, `Assets › Assets › Coins`), so that a
+/// list's first line, the section's own name, is never the line of an account (the pause's P2).
+/// Going from the first part to the last, a part carries its owner after a middle dot with a
+/// space on each side only where the owner differs from the part before it: a person's display
+/// name, or Joint; a first part that is joint and every unowned part stand bare. Whether an owner
+/// differs is judged by who the person is (`PartOwner::Person`'s `id`), never by the display
+/// name: two people with one display name are two owners, and each is written. No colon is
+/// written. Two different places of one list never get the same line, the section's own line
+/// included, and a line does not change because another account was made. The terminal,
+/// `nage check` and every file keep the full name with its colons.
+pub fn write_place(section: &str, section_leads: bool, parts: &[PlacePart]) -> String {
+    let named_like_section = parts
+        .first()
+        .is_some_and(|first| fold(&first.name) == fold(section));
+    let mut written: Vec<String> = Vec::with_capacity(parts.len().saturating_add(1));
+    if section_leads || named_like_section {
+        written.push(section.to_owned());
+    }
+    let mut before = &PartOwner::Joint;
+    for part in parts {
+        let shown = match &part.owner {
+            PartOwner::Unowned => None,
+            PartOwner::Joint if matches!(before, PartOwner::Joint) => None,
+            PartOwner::Joint => Some(JOINT),
+            PartOwner::Person { id, display_name } => match before {
+                PartOwner::Person { id: earlier, .. } if earlier == id => None,
+                _ => Some(display_name.as_str()),
+            },
+        };
+        written.push(match shown {
+            Some(owner) => format!("{}{PERSON}{owner}", part.name),
+            None => part.name.clone(),
+        });
+        if !matches!(part.owner, PartOwner::Unowned) {
+            before = &part.owner;
+        }
+    }
+    written.join(BETWEEN)
+}
+
+/// What a page writes between two parts of a place: the angle with a space on each side.
+const BETWEEN: &str = " \u{203A} ";
+
+/// What a page writes before a person: the middle dot with a space on each side.
+const PERSON: &str = " \u{00B7} ";
+
+/// The word a page writes for a joint part inside a person's.
+const JOINT: &str = "Joint";
+
+/// An account named in a sentence (milestone 3 slice 0): its own name, then its person after a
+/// middle dot with a space on each side when it has one (`Emergency fund · Sam`); a joint or
+/// an unowned one stands bare.
+pub fn name_with_person(part: &PlacePart) -> String {
+    match &part.owner {
+        PartOwner::Person { display_name, .. } => format!("{}{PERSON}{display_name}", part.name),
+        PartOwner::Joint | PartOwner::Unowned => part.name.clone(),
+    }
+}
+
+/// The parts of the place of `id` for [`write_place`]: the accounts from the one directly under
+/// its section down to `id`, each with its owner as `users` names it (an account under Assets
+/// or Liabilities is a person's or joint, every other is unowned); empty for a section, an
+/// unknown id or a broken chain. The last part is `id`'s own, for [`name_with_person`].
+pub(crate) fn place_parts(tree: &Tree, users: &[User], id: AccountId) -> Vec<PlacePart> {
+    let chain = tree.chain(id).unwrap_or_default();
+    chain
+        .iter()
+        .rev()
+        .skip(1)
+        .filter_map(|part| tree.get(*part))
+        .map(|account| PlacePart {
+            name: account.name.clone(),
+            owner: if account.kind.allows_owner() {
+                account
+                    .owner_user_id
+                    .and_then(|owner| users.iter().find(|user| user.id == owner))
+                    .map_or(PartOwner::Joint, |user| PartOwner::Person {
+                        id: user.id,
+                        display_name: user.display_name.clone(),
+                    })
+            } else {
+                PartOwner::Unowned
+            },
+        })
+        .collect()
+}
+
+/// The name of the section that holds `id`; empty for an unknown id or a broken chain.
+fn section_name(tree: &Tree, id: AccountId) -> String {
+    tree.chain(id)
+        .and_then(|chain| chain.last().copied())
+        .and_then(|root| tree.get(root))
+        .map(|root| root.name.clone())
+        .unwrap_or_default()
+}
+
+/// The place line under a page's heading for `id`: its section's name in front, then its
+/// parts ([`write_place`]).
+fn place_line(tree: &Tree, users: &[User], id: AccountId) -> String {
+    write_place(&section_name(tree, id), true, &place_parts(tree, users, id))
+}
+
+/// A place a pick list offers: an account by its id, its full name with colons and the line the
+/// page shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub id: AccountId,
     pub full_name: String,
+    /// The line the page shows for it ([`write_place`] without the section, but for a place whose
+    /// first part has its section's name, written with the section in front: `Assets › Assets`):
+    /// the section's own name for the section itself, which stands for directly under it, and
+    /// never the line of an account.
+    pub line: String,
     /// Only on the one extra choice a returned form keeps (the pause's P5): the place was
     /// archived meanwhile, and the list marks it "(archived)".
     pub archived: bool,
@@ -335,10 +485,11 @@ pub struct OwnerChoice {
 pub struct NewForm {
     pub kind: Kind,
     pub word: Word,
-    /// The section itself: "Directly under Assets".
+    /// The section itself, its line the section's own name (`Assets`), which stands for directly
+    /// under it.
     pub section: Place,
-    /// The other places in the order of the list page, each in full: archived places,
-    /// built-in accounts and places at the sixth level left out (the pause's P5).
+    /// The other places in the order of the list page, each with its line ([`Place::line`]):
+    /// archived places, built-in accounts and places at the sixth level left out (the pause's P5).
     pub places: Vec<Place>,
     /// Under Assets and Liabilities: the active users, by the fold of the display name.
     pub owners: Option<Vec<OwnerChoice>>,
@@ -349,7 +500,10 @@ pub struct NewForm {
 pub struct EditForm {
     pub id: AccountId,
     pub name: String,
+    /// The full place with its colons, for the terminal's and the logs' use only.
     pub place: String,
+    /// The place line under the heading ([`write_place`] with the section in front).
+    pub place_line: String,
     pub kind: Kind,
     pub word: Word,
     pub trail: Vec<TrailStep>,
@@ -358,7 +512,8 @@ pub struct EditForm {
     /// Whether the account is archived: its form, like a built-in account's, is headed Change
     /// name and holds the name alone (the pause's P4).
     pub archived: bool,
-    /// The section itself: "Directly under Expenses".
+    /// The section itself, its line the section's own name (`Expenses`), which stands for
+    /// directly under it.
     pub section: Place,
     /// The other places of the same section in the order of the list page, the account
     /// itself, what is inside it, archived places, built-in accounts and every place where it
@@ -372,6 +527,9 @@ pub struct EditForm {
     pub owners: Option<Vec<OwnerChoice>>,
     /// What is saved now, which a fresh form shows and sends back as what it showed.
     pub saved: AccountBoxes,
+    /// The place that holds it now as a pick list writes its line (the section's own name for
+    /// directly under it): the clash page's fact Inside under Saved now.
+    pub parent_line: String,
 }
 
 /// The list as of `today` (decision 131), read through `conn` in the caller's read transaction;
@@ -458,6 +616,7 @@ pub async fn account_view(
         id,
         name: account.name.clone(),
         place: read.tree.full(id),
+        place_line: place_line(&read.tree, &read.users, id),
         kind,
         word: Word::of(kind),
         trail: trail(&read.tree, id),
@@ -488,22 +647,22 @@ pub async fn new_form(
     let root = root_of(&tree, kind)?;
     let refused = Refused {
         word: Word::of(kind),
-        place: None,
+        name: None,
         action: Action::Created,
     };
     let places = tree
         .walk(root.id)
         .into_iter()
         .filter(|(account, _)| {
-            accounts::create_place_refusal(&tree, kind, account.id, &refused).is_none()
+            accounts::create_place_refusal(&tree, &users, kind, account.id, &refused).is_none()
                 || (kept.place == Some(account.id) && !account.is_system())
         })
-        .map(|(account, _)| place(&tree, account))
+        .map(|(account, _)| place(&tree, &users, account))
         .collect();
     Ok(NewForm {
         kind,
         word: Word::of(kind),
-        section: place(&tree, root),
+        section: place(&tree, &users, root),
         places,
         owners: kind
             .allows_owner()
@@ -561,22 +720,23 @@ async fn change_form(
             .filter(|(place, _)| {
                 // The kept place stays whatever the reason the list leaves it out (decision 148,
                 // leftover N6): archived, the account itself or inside it, built in, too deep now.
-                accounts::move_place_refusal(&tree, account, place.id, &refused).is_none()
+                accounts::move_place_refusal(&tree, &users, account, place.id, &refused).is_none()
                     || kept.place == Some(place.id)
             })
-            .map(|(place_account, _)| place(&tree, place_account))
+            .map(|(place_account, _)| place(&tree, &users, place_account))
             .collect()
     });
     Ok(Some(EditForm {
         id,
         name: account.name.clone(),
         place: tree.full(id),
+        place_line: place_line(&tree, &users, id),
         kind,
         word: Word::of(kind),
         trail: trail(&tree, id),
         built_in: account.system_key,
         archived: account.is_archived(),
-        section: place(&tree, root),
+        section: place(&tree, &users, root),
         places,
         owners: (kind.allows_owner() && !name_only)
             .then(|| owner_choices(&users, account.owner_user_id, kept.owner)),
@@ -585,6 +745,11 @@ async fn change_form(
             parent: account.parent_id,
             owner: account.owner_user_id,
         },
+        parent_line: account
+            .parent_id
+            .and_then(|parent| tree.get(parent))
+            .map(|parent| place(&tree, &users, parent).line)
+            .unwrap_or_default(),
     }))
 }
 
@@ -756,12 +921,26 @@ fn owner_choices(
         .collect()
 }
 
-/// The place `account` in a pick list: its full name, marked when it is archived (only a
-/// choice a returned form keeps can be).
-fn place(tree: &Tree, account: &Account) -> Place {
+/// The place `account` in a pick list: its full name with colons and its line as the page writes
+/// it, marked when it is archived (only a choice a returned form keeps can be). The line is the
+/// section's own
+/// name for a section, which stands for directly under it; for an account it is [`write_place`]
+/// without the section in front, except that a place whose first part has its section's name is
+/// written with the section in front (`Assets › Assets`), so the section's own line is never the
+/// line of an account (the pause's P2).
+fn place(tree: &Tree, users: &[User], account: &Account) -> Place {
     Place {
         id: account.id,
         full_name: tree.full(account.id),
+        line: if account.is_root() {
+            account.name.clone()
+        } else {
+            write_place(
+                &section_name(tree, account.id),
+                false,
+                &place_parts(tree, users, account.id),
+            )
+        },
         archived: account.is_archived(),
     }
 }

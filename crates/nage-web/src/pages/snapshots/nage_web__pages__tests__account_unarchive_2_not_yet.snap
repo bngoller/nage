@@ -1,0 +1,16 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > Old savings > Jar > Unarchive
+
+# Unarchive Jar?
+
+Assets › Old savings › Jar
+
+Not yet. Old savings, which holds it, is archived. Unarchive that one first.
+
+( Back )

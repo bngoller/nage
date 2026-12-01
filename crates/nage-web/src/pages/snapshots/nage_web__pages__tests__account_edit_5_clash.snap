@@ -1,17 +1,17 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&clash_page(savings_form_saved_now(), clash, typed))"
+expression: rendered(&clash_on_the_name())
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
 
 Trail: Accounts > Savings (joint) > Change
 
->> Your change to Assets:Savings (joint) was not saved because its name was changed while you were working, by another user or in another window. <<
+>> Not saved. Its name was changed while you were working. <<
 
 # Change account
 
-Assets:Savings (joint)
+Assets › Savings (joint)
 
 ## Saved now
 Name: Savings (joint)
@@ -22,9 +22,8 @@ Name
 [ Savings (house)_________ ]
 
 Inside
-[ Directly under Assets v ]
-  choices: Directly under Assets | Assets:Cash | Assets:Checking
-  Only places under Assets: an account stays in its section. To move it to Liabilities, make a new one there and archive this one.
+[ Assets v ]
+  choices: Assets | Cash · Alex | Checking · Sam
 
 Owner
 [ Joint v ]
@@ -32,4 +31,4 @@ Owner
 
 ( Save mine )
 
-( Keep what is saved )
+( Cancel )

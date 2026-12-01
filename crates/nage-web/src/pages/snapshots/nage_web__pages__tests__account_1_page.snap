@@ -9,23 +9,21 @@ Trail: Accounts > Savings
 
 # Savings
 
-Assets:Savings
+Assets › Savings
 
 Owner: Joint
 Balance: 9,350.00
 Opening balance: 250.00 on 2026-09-30
 
-## Inside it
+## Sub-accounts
   -> Emergency fund                   1,500.00
   -> Holiday fund                     7,600.00
   Other                                 250.00
 
-( Change opening balance )
+( Opening balance )
 
 ( Change account )
 
-( New account inside Savings )
+( Add sub-account )
 
 ( Archive )
-
-Nage never deletes an account. To fix a typo, change its name; to stop using it, archive it. An archived account can be unarchived at any time.

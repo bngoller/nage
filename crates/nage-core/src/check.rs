@@ -416,7 +416,9 @@ fn inv9(rows: &[Row], violations: &mut Vec<Violation>) {
 }
 
 /// INV-10: no colon in a name (as stored or after NFKC), every stored fold equal to the fold
-/// recomputed now, and no two siblings or roots whose recomputed folds collide.
+/// recomputed now, and no two siblings or roots whose recomputed folds collide. The angle and the
+/// middle dot are refused only in a name typed or changed: a name stored before that rule keeps
+/// its sign and is not reported (SPEC decision 272).
 fn inv10(rows: &[Row], violations: &mut Vec<Violation>) {
     for row in rows {
         let folded = fold(&row.name);
@@ -550,8 +552,10 @@ fn inv11(rows: &[Row], violations: &mut Vec<Violation>) {
     }
 }
 
-/// INV-12: an archived account's live postings sum to zero, every child of an archived account is
-/// archived, and no transaction touching an archived account was created after its archive time.
+/// INV-12: an archived account under Assets or Liabilities has live postings that sum to zero
+/// (an archived category or Equity account is reported for no sum,
+/// [`Kind::archive_needs_zero`]), every child of an archived account is archived, and no
+/// transaction touching an archived account was created after its archive time.
 async fn inv12(
     conn: &mut sqlx::SqliteConnection,
     rows: &[Row],
@@ -563,6 +567,13 @@ async fn inv12(
     .fetch_all(&mut *conn)
     .await?;
     for row in balances {
+        let kind = rows
+            .iter()
+            .find(|account| account.id == row.id)
+            .map(|account| account.kind);
+        if kind.is_some_and(|kind| !kind.archive_needs_zero()) {
+            continue;
+        }
         report(
             violations,
             Invariant::Inv12,

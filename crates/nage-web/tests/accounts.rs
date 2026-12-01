@@ -10,15 +10,18 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use nage_core::accounts::{self, Account, AccountError, AccountId, Action, Kind, Refused, Word};
+use nage_core::balances::{self, KindBalance};
 use nage_core::fold::NameError;
-use nage_core::money::{MinorDigits, Money};
+use nage_core::money::Money;
 use nage_core::storage::StorageOptions;
+use nage_core::transactions::{self, NewPosting, NewTransaction, Transaction, TransactionId};
 use nage_core::users::UserId;
+use nage_core::words::NotDone;
 use nage_web::messages::{Notice, Refusal};
 
 use common::app::{
     ADMIN, App, Client, Options, PASSWORD, Reply, Req, assert_security_headers, attribute, control,
-    main_of,
+    main_of, unescape,
 };
 
 /// A book set up with the starter accounts, and Sam, its admin, signed in.
@@ -224,20 +227,28 @@ fn value_of(reply: &Reply, name: &str) -> String {
     attribute(control(main_of(&reply.body), name), "value").unwrap_or_default()
 }
 
-/// The first part of a refusal of a new account.
+/// What a refusal of a new account needs of it.
 fn new_account() -> Refused {
     Refused {
         word: Word::Account,
-        place: None,
+        name: None,
         action: Action::Created,
     }
 }
 
-/// The first part of a refusal of `action` on the account at `place`.
-fn refused_on(place: &str, action: Action) -> Refused {
+/// The line `refusal` shows under its box or after Not yet.: the reason and what to do alone
+/// (decision 248 as milestone 3 slice 0 builds it).
+fn line_of(refusal: &AccountError) -> String {
+    refusal
+        .line()
+        .unwrap_or_else(|| panic!("{refusal:?} has no line"))
+}
+
+/// What a refusal of `action` on the account named `name` needs of it.
+fn refused_on(name: &str, action: Action) -> Refused {
     Refused {
         word: Word::Account,
-        place: Some(place.to_owned()),
+        name: Some(name.to_owned()),
         action,
     }
 }
@@ -401,7 +412,7 @@ async fn the_create_pages_answer_by_section() {
     for (what, expected) in [
         (
             "Savings chosen",
-            format!(r#"<option value="{savings}" selected>Assets:Savings</option>"#),
+            format!(r#"<option value="{savings}" selected>Savings</option>"#),
         ),
         (
             "the trail through Savings",
@@ -409,7 +420,7 @@ async fn the_create_pages_answer_by_section() {
         ),
         (
             "the way back to Savings",
-            format!(r#"<a class="back" href="/accounts/{savings}">Back to Savings</a>"#),
+            format!(r#"<a class="button outline" href="/accounts/{savings}">Cancel</a>"#),
         ),
         (
             "the form's address keeping inside",
@@ -433,7 +444,7 @@ async fn the_create_pages_answer_by_section() {
     assert_eq!(reply.status, StatusCode::OK, "status of {uri}");
     assert!(
         main_of(&reply.body).contains(&format!(
-            r#"<option value="{assets}" selected>Directly under Assets</option>"#
+            r#"<option value="{assets}" selected>Assets</option>"#
         )),
         "{uri} does not choose Directly under Assets:\n{}",
         reply.body
@@ -503,7 +514,7 @@ async fn a_create_lands_on_the_new_accounts_page_with_its_message() {
         [(
             String::from("status"),
             Notice::AccountCreated {
-                word: Word::Account
+                name: String::from("Holiday fund")
             }
             .to_string()
         )],
@@ -533,7 +544,7 @@ async fn a_create_lands_on_the_new_accounts_page_with_its_message() {
         [(
             String::from("status"),
             Notice::AccountCreated {
-                word: Word::Category
+                name: String::from("Pets")
             }
             .to_string()
         )],
@@ -653,8 +664,9 @@ async fn a_refused_create_keeps_what_was_typed_and_writes_nothing() {
         reply.notices(),
         [(
             String::from("alert"),
-            Refusal::AccountNotCreated {
-                word: Word::Account
+            Refusal::BoxesNeedAChange {
+                not_done: NotDone::Created,
+                boxes: 1
             }
             .to_string()
         )],
@@ -665,7 +677,7 @@ async fn a_refused_create_keeps_what_was_typed_and_writes_nothing() {
         error: NameError::Colon,
     };
     assert!(
-        reply.shows(&colon.to_string()),
+        reply.shows(&line_of(&colon)),
         "the refused form does not say why:\n{}",
         reply.body
     );
@@ -673,7 +685,7 @@ async fn a_refused_create_keeps_what_was_typed_and_writes_nothing() {
     let main = main_of(&reply.body);
     assert!(
         main.contains(&format!(
-            r#"<option value="{savings}" selected>Assets:Savings</option>"#
+            r#"<option value="{savings}" selected>Savings</option>"#
         )) && main.contains(&format!(
             r#"<option value="{sam_id}" selected>Sam</option>"#
         )),
@@ -708,7 +720,7 @@ async fn a_refused_create_keeps_what_was_typed_and_writes_nothing() {
         ),
         (
             "the way back to Savings",
-            format!(r#"<a class="back" href="/accounts/{savings}">Back to Savings</a>"#),
+            format!(r#"<a class="button outline" href="/accounts/{savings}">Cancel</a>"#),
         ),
         (
             "the form's address keeping inside",
@@ -734,8 +746,9 @@ async fn a_refused_create_keeps_what_was_typed_and_writes_nothing() {
         reply.notices(),
         [(
             String::from("alert"),
-            Refusal::AccountNotCreated {
-                word: Word::Category
+            Refusal::BoxesNeedAChange {
+                not_done: NotDone::Created,
+                boxes: 1
             }
             .to_string()
         )],
@@ -744,7 +757,7 @@ async fn a_refused_create_keeps_what_was_typed_and_writes_nothing() {
     let main = main_of(&reply.body);
     assert!(
         !main.contains(&format!(r#"<a href="/accounts/{built_in}">"#))
-            && !main.contains("Back to Uncategorized")
+            && !main.contains(&format!(r#"href="/accounts/{built_in}">Cancel</a>"#))
             && !main.contains(&format!("inside={built_in}")),
         "a refused create sent with a built-in account as inside is shown as opened inside it:\n{main}"
     );
@@ -761,7 +774,7 @@ async fn a_refused_create_keeps_what_was_typed_and_writes_nothing() {
         error: NameError::Empty,
     };
     assert!(
-        reply.shows(&empty.to_string()),
+        reply.shows(&line_of(&empty)),
         "the empty form is not refused for its empty name:\n{}",
         reply.body
     );
@@ -796,7 +809,7 @@ async fn a_refused_create_keeps_what_was_typed_and_writes_nothing() {
         },
     ] {
         assert!(
-            reply.shows(&refusal.to_string()),
+            reply.shows(&line_of(&refusal)),
             "the malformed form does not say {refusal}:\n{}",
             reply.body
         );
@@ -839,11 +852,11 @@ async fn a_form_refused_in_two_boxes_shows_both_and_writes_nothing() {
         },
         AccountError::ParentArchived {
             refused: new_account(),
-            parent: String::from("Assets:Old savings"),
+            parent: String::from("Old savings"),
         },
     ] {
         assert!(
-            reply.shows(&refusal.to_string()),
+            reply.shows(&line_of(&refusal)),
             "the form does not say {refusal}:\n{}",
             reply.body
         );
@@ -859,7 +872,7 @@ async fn a_form_refused_in_two_boxes_shows_both_and_writes_nothing() {
     );
     assert!(
         main_of(&reply.body).contains(&format!(
-            r#"<option value="{old}" selected>Assets:Old savings (archived)</option>"#
+            r#"<option value="{old}" selected>Old savings (archived)</option>"#
         )),
         "the archived place chosen is not kept:\n{}",
         reply.body
@@ -905,12 +918,9 @@ async fn crafted_fields_are_refused_or_not_read() {
             "status of a create inside {what}"
         );
         assert!(
-            reply.shows(
-                &AccountError::PlaceNotListed {
-                    refused: new_account()
-                }
-                .to_string()
-            ) && invalid(&reply, "inside"),
+            reply.shows(&line_of(&AccountError::PlaceNotListed {
+                refused: new_account()
+            })) && invalid(&reply, "inside"),
             "a create inside {what} is not refused under Inside:\n{}",
             reply.body
         );
@@ -927,12 +937,9 @@ async fn crafted_fields_are_refused_or_not_read() {
         "status of a create for a deactivated owner"
     );
     assert!(
-        reply.shows(
-            &AccountError::OwnerNotListed {
-                refused: new_account()
-            }
-            .to_string()
-        ) && invalid(&reply, "owner"),
+        reply.shows(&line_of(&AccountError::OwnerNotListed {
+            refused: new_account()
+        })) && invalid(&reply, "owner"),
         "a create for a deactivated owner is not refused under Owner:\n{}",
         reply.body
     );
@@ -1127,8 +1134,8 @@ async fn an_unknown_or_malformed_account_number_gets_the_page_for_an_unknown_add
     assert_eq!(rows(&app).await, before, "the accounts after the requests");
 }
 
-/// The change form shows what is saved: for Checking its name, Directly under Assets and
-/// Joint, and sends them back as what it showed; a category has Name and Inside; a built-in
+/// The change form shows what is saved: for Checking its name, the list's line Assets (directly
+/// under the section) and Joint, and sends them back as what it showed; a category has Name and Inside; a built-in
 /// account and an archived one have the name alone, headed Change name; a section's address
 /// gets the page for an unknown address.
 ///
@@ -1162,7 +1169,7 @@ async fn the_change_form_shows_what_is_saved() {
     let main = main_of(&reply.body);
     assert!(
         main.contains(&format!(
-            r#"<option value="{assets}" selected>Directly under Assets</option>"#
+            r#"<option value="{assets}" selected>Assets</option>"#
         )) && main.contains(r#"<option value="" selected>Joint</option>"#),
         "the change form does not show the place and the owner saved:\n{main}"
     );
@@ -1233,7 +1240,7 @@ async fn a_change_saves_only_the_changed_boxes_and_says_so_once() {
         [(
             String::from("status"),
             Notice::AccountChanged {
-                word: Word::Account
+                name: String::from("Everyday")
             }
             .to_string()
         )],
@@ -1299,9 +1306,7 @@ async fn a_clashing_change_answers_409_with_what_is_saved() {
     assert_no_message(&reply, "the clash");
     assert_eq!(rows(&app).await, before, "the accounts after the clash");
     assert!(
-        reply.shows(
-            "Your change to Assets:Main was not saved because its name was changed while you were working, by another user or in another window."
-        ),
+        reply.shows("Not saved. Its name was changed while you were working."),
         "the clash's sentence:\n{}",
         reply.body
     );
@@ -1368,7 +1373,7 @@ async fn save_mine_writes_only_the_persons_own_boxes() {
     );
     assert!(
         main_of(&reply.body).contains(&format!(
-            r#"<option value="{savings}" selected>Assets:Savings</option>"#
+            r#"<option value="{savings}" selected>Savings</option>"#
         )),
         "the clash page does not hold the place saved now:\n{}",
         reply.body
@@ -1472,7 +1477,7 @@ async fn save_mine_writes_only_the_persons_own_boxes() {
     );
     assert!(
         main_of(&reply.body).contains(&format!(
-            r#"<option value="{tin}" selected>Assets:Tin (archived)</option>"#
+            r#"<option value="{tin}" selected>Tin (archived)</option>"#
         )),
         "the clash page does not keep the archived place that holds the account, chosen:\n{}",
         reply.body
@@ -1526,8 +1531,9 @@ async fn a_refused_change_answers_422_with_the_form_as_typed() {
         reply.notices(),
         [(
             String::from("alert"),
-            Refusal::AccountNotSaved {
-                word: Word::Account
+            Refusal::BoxesNeedAChange {
+                not_done: NotDone::Saved,
+                boxes: 2
             }
             .to_string()
         )],
@@ -1535,16 +1541,16 @@ async fn a_refused_change_answers_422_with_the_form_as_typed() {
     );
     for refusal in [
         AccountError::Name {
-            refused: refused_on("Assets:Checking", Action::Renamed),
+            refused: refused_on("Checking", Action::Renamed),
             error: NameError::Colon,
         },
         AccountError::ParentArchived {
-            refused: refused_on("Assets:Checking", Action::Moved),
-            parent: String::from("Assets:Old savings"),
+            refused: refused_on("Checking", Action::Moved),
+            parent: String::from("Old savings"),
         },
     ] {
         assert!(
-            reply.shows(&refusal.to_string()),
+            reply.shows(&line_of(&refusal)),
             "the refused change does not say {refusal}:\n{}",
             reply.body
         );
@@ -1561,7 +1567,7 @@ async fn a_refused_change_answers_422_with_the_form_as_typed() {
     assert_eq!(value_of(&reply, "name"), "Checking: joint", "the name kept");
     assert!(
         main_of(&reply.body).contains(&format!(
-            r#"<option value="{old}" selected>Assets:Old savings (archived)</option>"#
+            r#"<option value="{old}" selected>Old savings (archived)</option>"#
         )),
         "the archived place chosen is not kept:\n{}",
         reply.body
@@ -1590,7 +1596,7 @@ async fn a_refused_change_answers_422_with_the_form_as_typed() {
     );
     assert!(
         main_of(&reply.body).contains(&format!(
-            r#"<option value="{cash}" selected>Assets:Savings:Cash</option>"#
+            r#"<option value="{cash}" selected>Savings › Cash</option>"#
         )),
         "the place chosen is not kept:\n{}",
         reply.body
@@ -1672,7 +1678,7 @@ async fn a_refused_change_sent_again_does_not_undo_another_save() {
     let main = main_of(&reply.body);
     assert!(
         main.contains(&format!(
-            r#"<option value="{savings}" selected>Assets:Savings</option>"#
+            r#"<option value="{savings}" selected>Savings</option>"#
         )) && main.contains(&format!(
             r#"<option value="{}" selected>Alex</option>"#,
             alex.id
@@ -1741,11 +1747,7 @@ async fn an_archived_account_takes_a_new_name_alone() {
         reply.notices(),
         [(
             String::from("alert"),
-            AccountError::ArchivedMeanwhile {
-                account: String::from("Assets:Old savings"),
-                kind: Kind::Asset,
-            }
-            .to_string()
+            AccountError::ArchivedMeanwhile { kind: Kind::Asset }.to_string()
         )],
         "the sentence at the top"
     );
@@ -1790,11 +1792,7 @@ async fn an_archived_account_takes_a_new_name_alone() {
         reply.notices(),
         [(
             String::from("alert"),
-            AccountError::ArchivedMeanwhile {
-                account: String::from("Assets:Drawer"),
-                kind: Kind::Asset,
-            }
-            .to_string()
+            AccountError::ArchivedMeanwhile { kind: Kind::Asset }.to_string()
         )],
         "the sentence at the top of a change of owner after the archive"
     );
@@ -1822,8 +1820,8 @@ async fn an_archived_account_takes_a_new_name_alone() {
     let main = main_of(&reply.body);
     assert!(
         main.contains(&format!(
-            r#"<option value="{checking}" selected>Assets:Checking</option>"#
-        )) && main.contains("<dt>Inside</dt><dd>Assets:Savings</dd>"),
+            r#"<option value="{checking}" selected>Checking</option>"#
+        )) && main.contains("<dt>Inside</dt><dd>Savings</dd>"),
         "the clash page does not hold the place chosen beside the place saved now:\n{main}"
     );
     let mine = sam.post(&shelf_edit, &pairs(&fields(&reply))).await;
@@ -1837,11 +1835,7 @@ async fn an_archived_account_takes_a_new_name_alone() {
         mine.notices(),
         [(
             String::from("alert"),
-            AccountError::ArchivedMeanwhile {
-                account: String::from("Assets:Savings:Shelf"),
-                kind: Kind::Asset,
-            }
-            .to_string()
+            AccountError::ArchivedMeanwhile { kind: Kind::Asset }.to_string()
         )],
         "the sentence at the top of Save mine"
     );
@@ -1924,14 +1918,14 @@ async fn archive_and_unarchive_act_and_a_second_counts_as_done() {
             "archive",
             true,
             Notice::AccountArchived {
-                word: Word::Account,
+                name: String::from("Old savings"),
             },
         ),
         (
             "unarchive",
             false,
             Notice::AccountUnarchived {
-                word: Word::Account,
+                name: String::from("Old savings"),
             },
         ),
     ] {
@@ -1968,74 +1962,6 @@ async fn archive_and_unarchive_act_and_a_second_counts_as_done() {
             "the accounts after a second {action}"
         );
     }
-}
-
-/// Archive of Checking, which holds 2,480.15, of Savings, which holds an account that is not
-/// archived, and Unarchive of a Jar inside an archived account are each refused at the top of
-/// the account's page with 422 in the core's words; nothing is written and no message set.
-///
-/// Proves: Decision 136 with INV-12 and INV-28: a refused archive or unarchive shows the refusal at the top of the account's page, 422, nothing written.
-#[tokio::test]
-async fn a_refused_archive_answers_422_on_the_accounts_page() {
-    let (app, mut sam) = household().await;
-    let checking = app.account("Assets:Checking").await;
-    let savings = app.account("Assets:Savings").await;
-    app.open_balance(checking, "2027-01-01", 248_015).await;
-    app.add_account("Assets:Savings", "Emergency fund", None)
-        .await;
-    let old = app.add_account("Assets", "Old savings", None).await;
-    let jar = app.add_account("Assets:Old savings", "Jar", None).await;
-    archive(&app, jar).await;
-    archive(&app, old).await;
-    let before = rows(&app).await;
-    for (uri, heading, refusal) in [
-        (
-            format!("/accounts/{checking}/archive"),
-            "<h1>Checking</h1>",
-            AccountError::BalanceNotZero {
-                kind: Kind::Asset,
-                account: String::from("Assets:Checking"),
-                balance: Money::from_minor(248_015),
-                digits: MinorDigits::TWO,
-            },
-        ),
-        (
-            format!("/accounts/{savings}/archive"),
-            "<h1>Savings</h1>",
-            AccountError::ChildrenNotArchived {
-                account: String::from("Assets:Savings"),
-                child: String::from("Assets:Savings:Emergency fund"),
-            },
-        ),
-        (
-            format!("/accounts/{jar}/unarchive"),
-            "<h1>Jar</h1>",
-            AccountError::ParentArchivedUnarchiveFirst {
-                account: String::from("Assets:Old savings:Jar"),
-                parent: String::from("Assets:Old savings"),
-            },
-        ),
-    ] {
-        let reply = sam.post(&uri, &[]).await;
-        assert_eq!(
-            reply.status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "status of POST {uri}:\n{}",
-            reply.body
-        );
-        assert_eq!(
-            reply.notices(),
-            [(String::from("alert"), refusal.to_string())],
-            "the refusal at the top of POST {uri}"
-        );
-        assert!(
-            main_of(&reply.body).contains(heading),
-            "POST {uri} is not the account's page:\n{}",
-            reply.body
-        );
-        assert_no_message(&reply, &format!("POST {uri}"));
-    }
-    assert_eq!(rows(&app).await, before, "the accounts after the refusals");
 }
 
 /// Each account form, posted from another site, is refused with 403 and writes nothing; the
@@ -2535,4 +2461,974 @@ async fn an_accounts_page_shows_an_older_message_and_clears_it() {
             "web: an account's page shows an older message: {code} is not cleared"
         );
     }
+}
+
+/// Records through the core's `create_transaction` an entry dated 2026-10-01 that moves `minor`
+/// minor units, in stored sign, out of `from` and into `to`, by the admin at the clock's instant.
+async fn entry(app: &App, from: AccountId, to: AccountId, minor: i64) -> TransactionId {
+    let by = admin(app).await;
+    let mut tx = app.write().await;
+    let made = transactions::create_transaction(
+        &mut tx,
+        by,
+        app.clock.now(),
+        &NewTransaction {
+            date: "2026-10-01"
+                .parse()
+                .unwrap_or_else(|error| panic!("2026-10-01 is no date: {error}")),
+            postings: vec![
+                NewPosting {
+                    account: from,
+                    amount: Money::from_minor(-minor),
+                },
+                NewPosting {
+                    account: to,
+                    amount: Money::from_minor(minor),
+                },
+            ],
+        },
+    )
+    .await
+    .unwrap_or_else(|error| panic!("cannot record the entry: {error}"));
+    tx.commit()
+        .await
+        .unwrap_or_else(|error| panic!("cannot commit the entry: {error}"));
+    made.id
+}
+
+/// The transaction `id` with its postings, as stored.
+async fn stored_entry(app: &App, id: TransactionId) -> Transaction {
+    let mut read = app.read().await;
+    transactions::transaction(&mut read, id)
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the entry {id}: {error}"))
+        .unwrap_or_else(|| panic!("no entry {id}"))
+}
+
+/// Every account's own and rolled-up balance as of today, by id, and the five sections' sums.
+async fn sums(app: &App) -> (Vec<(AccountId, Money, Money)>, Vec<KindBalance>) {
+    let mut read = app.read().await;
+    let all = balances::balances_as_of(&mut read, app.today())
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the balances: {error}"));
+    (
+        all.accounts
+            .iter()
+            .map(|balance| (balance.account.id, balance.own, balance.total))
+            .collect(),
+        all.kinds,
+    )
+}
+
+/// The line under the box `name` of the page's form, unescaped, when the box has one.
+fn problem_under(reply: &Reply, name: &str) -> Option<String> {
+    let main = main_of(&reply.body);
+    let needle = format!(r#"name="{name}""#);
+    let field = main
+        .split(r#"<div class="field">"#)
+        .skip(1)
+        .map(|chunk| chunk.split("</div>").next().unwrap_or_default())
+        .find(|chunk| chunk.contains(&needle))?;
+    let open = r#"<small class="problem">"#;
+    let start = field.find(open)? + open.len();
+    let end = field[start..].find("</small>")? + start;
+    Some(unescape(&field[start..end]))
+}
+
+/// Asserts that exactly the boxes `expected` names with a line are marked, each with that line
+/// alone under it, and that every other box of the three is neither marked nor given a line.
+fn assert_boxes(reply: &Reply, expected: [(&str, Option<&str>); 3], what: &str) {
+    let main = main_of(&reply.body);
+    for (name, line) in expected {
+        if !main.contains(&format!(r#"name="{name}""#)) {
+            assert!(line.is_none(), "{what}: the box {name} is not on the form");
+            continue;
+        }
+        assert_eq!(
+            (invalid(reply, name), problem_under(reply, name)),
+            (line.is_some(), line.map(str::to_owned)),
+            "{what}: the box {name}:\n{main}"
+        );
+    }
+}
+
+/// The value the list or box `name` sends from the page's form.
+fn sent_value(reply: &Reply, name: &str) -> Option<String> {
+    fields(reply)
+        .into_iter()
+        .find(|(field, _)| field == name)
+        .map(|(_, value)| value)
+}
+
+/// Asserts that `reply` is the page of Archive or Unarchive of `id` that can do it: 200, its
+/// heading `heading`, the sentences `says`, and the button `button` with Cancel, posting to its
+/// address `action`.
+fn assert_can_do(reply: &Reply, id: AccountId, heading: &str, says: &str, button: &str) {
+    let action = if button == "Archive" {
+        "archive"
+    } else {
+        "unarchive"
+    };
+    assert_eq!(
+        reply.status,
+        StatusCode::OK,
+        "status of {heading}:\n{}",
+        reply.body
+    );
+    let main = main_of(&reply.body);
+    assert!(
+        reply.shows(heading)
+            && reply.shows(says)
+            && main.contains(&format!(r#"action="/accounts/{id}/{action}""#))
+            && main.contains(&format!(">{button}</button>"))
+            && main.contains(&format!(r#"href="/accounts/{id}">Cancel</a>"#))
+            && !reply.shows("Not yet.")
+            && !main.contains(">Back</a>"),
+        "{heading} does not offer {button} and Cancel with its sentences:\n{main}"
+    );
+}
+
+/// Asserts that `reply` is the page of Archive or Unarchive of `id` that cannot do it yet: the
+/// status `status`, its heading `heading`, Not yet. and `line`, the one button Back, no form that
+/// posts, the Appearance switch returning to the page's own address (the archive address for a
+/// heading that begins Archive, else the unarchive address) and no message cookie.
+fn assert_not_yet(reply: &Reply, id: AccountId, status: StatusCode, heading: &str, line: &str) {
+    assert_eq!(reply.status, status, "status of {heading}:\n{}", reply.body);
+    let action = if heading.starts_with("Archive") {
+        "archive"
+    } else {
+        "unarchive"
+    };
+    let back = format!(r#"<input type="hidden" name="back" value="/accounts/{id}/{action}">"#);
+    assert_eq!(
+        reply.body.matches(&back).count(),
+        2,
+        "the Appearance switches of {heading} do not return to its own address:\n{}",
+        reply.body
+    );
+    let main = main_of(&reply.body);
+    assert!(
+        reply.shows(heading)
+            && reply.shows(&format!("Not yet. {line}"))
+            && main.contains(&format!(r#"href="/accounts/{id}">Back</a>"#))
+            && !main.contains(r#"method="post""#)
+            && !main.contains("</button>")
+            && !main.contains(">Cancel</a>"),
+        "{heading} does not say Not yet. {line} with Back alone:\n{main}"
+    );
+    assert_no_message(reply, heading);
+}
+
+/// GET of the archive page asks the core first and writes nothing, whatever it then shows: an
+/// account at zero and a category that holds entries are offered Archive and Cancel, posting to
+/// the archive address, with their sentences; an account under Assets that holds money, one
+/// holding a sub-account that is not archived and a category holding a sub-category that is not
+/// archived say Not yet. with the line and the one button Back, and offer no Archive.
+///
+/// Proves: Milestone 3 slice 0 item 6 with D4 and D5: GET of the archive page answers 200 and writes nothing in each state, an account at zero and a category that holds entries with Archive and Cancel posting to the archive address, an account under Assets not at zero and one holding a sub-account that is not archived with Not yet. and its line, the one button Back and no Archive button
+#[tokio::test]
+async fn the_archive_page_looks_first_and_writes_nothing() {
+    let (app, mut sam) = household().await;
+    let sam_id = admin(&app).await;
+    let checking = app.account("Assets:Checking").await;
+    let spare = app.add_account("Assets", "Spare", None).await;
+    let hobbies = app.add_account("Expenses", "Hobbies", None).await;
+    entry(&app, checking, hobbies, 2_500).await;
+    let till = app.add_account("Assets", "Till", None).await;
+    app.open_balance(till, "2026-09-30", 245_000).await;
+    let jars = app.add_account("Assets", "Jars", None).await;
+    app.add_account("Assets:Jars", "Emergency fund", Some(sam_id))
+        .await;
+    let crafts = app.add_account("Expenses", "Crafts", None).await;
+    app.add_account("Expenses:Crafts", "Yarn", None).await;
+    let before = (rows(&app).await, sums(&app).await);
+
+    let reply = sam.get(&format!("/accounts/{spare}/archive")).await;
+    assert_can_do(
+        &reply,
+        spare,
+        "Archive Spare?",
+        "It leaves the lists and takes no new entries. Nothing is deleted; you can bring it back.",
+        "Archive",
+    );
+    let reply = sam.get(&format!("/accounts/{hobbies}/archive")).await;
+    assert_can_do(
+        &reply,
+        hobbies,
+        "Archive Hobbies?",
+        "It leaves the lists and takes no new entries. Its entries stay in every report. Nothing is deleted; you can bring it back.",
+        "Archive",
+    );
+    let reply = sam.get(&format!("/accounts/{till}/archive")).await;
+    assert_not_yet(
+        &reply,
+        till,
+        StatusCode::OK,
+        "Archive Till?",
+        "It holds 2,450.00, and only an account at zero can be archived.",
+    );
+    let reply = sam.get(&format!("/accounts/{jars}/archive")).await;
+    assert_not_yet(
+        &reply,
+        jars,
+        StatusCode::OK,
+        "Archive Jars?",
+        "Emergency fund · Sam inside it is not archived. Archive that one first.",
+    );
+    let reply = sam.get(&format!("/accounts/{crafts}/archive")).await;
+    assert_not_yet(
+        &reply,
+        crafts,
+        StatusCode::OK,
+        "Archive Crafts?",
+        "Yarn inside it is not archived. Archive that one first.",
+    );
+    assert_eq!(
+        (rows(&app).await, sums(&app).await),
+        before,
+        "the accounts and the balances after the five archive pages"
+    );
+}
+
+/// GET of the unarchive page asks the core first and writes nothing: an archived account whose
+/// holder is not archived is offered Unarchive and Cancel with its sentence; Jar inside the
+/// archived Old savings says Not yet. with the line and Back, and offers no Unarchive.
+///
+/// Proves: Milestone 3 slice 0 item 6 and assumption 6: GET of the unarchive page answers 200 and writes nothing in both states, Unarchive and Cancel for an archived account whose holder is not archived, Not yet. with Back and no Unarchive button for Jar inside the archived Old savings
+#[tokio::test]
+async fn the_unarchive_page_looks_first_and_writes_nothing() {
+    let (app, mut sam) = household().await;
+    let old = app.add_account("Assets", "Old savings", None).await;
+    let jar = app.add_account("Assets:Old savings", "Jar", None).await;
+    archive(&app, jar).await;
+    archive(&app, old).await;
+    let before = rows(&app).await;
+
+    let reply = sam.get(&format!("/accounts/{old}/unarchive")).await;
+    assert_can_do(
+        &reply,
+        old,
+        "Unarchive Old savings?",
+        "It returns to the lists and takes new entries again.",
+        "Unarchive",
+    );
+    let reply = sam.get(&format!("/accounts/{jar}/unarchive")).await;
+    assert_not_yet(
+        &reply,
+        jar,
+        StatusCode::OK,
+        "Unarchive Jar?",
+        "Old savings, which holds it, is archived. Unarchive that one first.",
+    );
+    assert_eq!(
+        rows(&app).await,
+        before,
+        "the accounts after the two unarchive pages"
+    );
+}
+
+/// The archive page of Spare, opened at zero, offers Archive; an entry made through the core
+/// before the POST makes the POST answer 422 with the archive page saying Not yet. and the line
+/// of what it holds, with Back; the same for Drawer, opened empty, when a live sub-account is made
+/// inside it meanwhile. Nothing is written and no message is set; the account's page is never
+/// the answer.
+///
+/// Proves: Milestone 3 slice 0 item 6 with INV-12 and INV-28: the archive page opened first offers Archive; an entry, and in a second case a live sub-account, made through core operations before the POST makes it answer 422 with the archive page, Not yet. and the core's line and Back, never the account's page, nothing written and no message cookie
+#[tokio::test]
+async fn an_archive_refused_after_the_look_answers_422_with_the_same_page() {
+    let (app, mut sam) = household().await;
+    let checking = app.account("Assets:Checking").await;
+    let spare = app.add_account("Assets", "Spare", None).await;
+    let drawer = app.add_account("Assets", "Drawer", None).await;
+    let says =
+        "It leaves the lists and takes no new entries. Nothing is deleted; you can bring it back.";
+
+    let page = sam.get(&format!("/accounts/{spare}/archive")).await;
+    assert_can_do(&page, spare, "Archive Spare?", says, "Archive");
+    entry(&app, checking, spare, 1_000).await;
+    let before = (rows(&app).await, sums(&app).await);
+    let reply = sam.post(&format!("/accounts/{spare}/archive"), &[]).await;
+    assert_not_yet(
+        &reply,
+        spare,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Archive Spare?",
+        "It holds 10.00, and only an account at zero can be archived.",
+    );
+    assert_eq!(
+        (rows(&app).await, sums(&app).await),
+        before,
+        "the accounts after the refused archive of Spare"
+    );
+
+    let page = sam.get(&format!("/accounts/{drawer}/archive")).await;
+    assert_can_do(&page, drawer, "Archive Drawer?", says, "Archive");
+    app.add_account("Assets:Drawer", "Coins", None).await;
+    let before = rows(&app).await;
+    let reply = sam.post(&format!("/accounts/{drawer}/archive"), &[]).await;
+    assert_not_yet(
+        &reply,
+        drawer,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Archive Drawer?",
+        "Coins inside it is not archived. Archive that one first.",
+    );
+    assert_eq!(
+        rows(&app).await,
+        before,
+        "the accounts after the refused archive of Drawer"
+    );
+}
+
+/// The unarchive page of Jar, opened while Old savings that holds it is live, offers Unarchive;
+/// Old savings archived through the core before the POST makes the POST answer 422 with the
+/// unarchive page saying Not yet. and its line, with Back; nothing is written and no message is
+/// set.
+///
+/// Proves: Milestone 3 slice 0 item 6 with INV-12 and INV-28: the unarchive page of Jar opened first offers Unarchive; Old savings, which holds it, archived through the core before the POST makes it answer 422 with the unarchive page, Not yet. and its line and Back, nothing written and no message cookie
+#[tokio::test]
+async fn an_unarchive_refused_after_the_look_answers_422_with_the_same_page() {
+    let (app, mut sam) = household().await;
+    let old = app.add_account("Assets", "Old savings", None).await;
+    let jar = app.add_account("Assets:Old savings", "Jar", None).await;
+    archive(&app, jar).await;
+    let page = sam.get(&format!("/accounts/{jar}/unarchive")).await;
+    assert_can_do(
+        &page,
+        jar,
+        "Unarchive Jar?",
+        "It returns to the lists and takes new entries again.",
+        "Unarchive",
+    );
+    archive(&app, old).await;
+    let before = rows(&app).await;
+    let reply = sam.post(&format!("/accounts/{jar}/unarchive"), &[]).await;
+    assert_not_yet(
+        &reply,
+        jar,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Unarchive Jar?",
+        "Old savings, which holds it, is archived. Unarchive that one first.",
+    );
+    assert_eq!(
+        rows(&app).await,
+        before,
+        "the accounts after the refused unarchive"
+    );
+}
+
+/// A category under Expenses that holds entries, made through the core, is offered Archive by
+/// its page and archived by the POST in one write, a 303 to its page with its message; every
+/// entry, every balance and every section's sum reads the same before and after, and the page
+/// then says Hobbies archived.
+///
+/// Proves: INV-12 as narrowed and INV-4 with decision 135: a category under Expenses with entries made through core operations, its archive page opened first and then posted, is archived in one write with a 303 and its message, and every posting, every balance and every section's sum reads the same before and after
+#[tokio::test]
+async fn a_category_that_holds_entries_is_archived_through_its_page_and_keeps_every_entry() {
+    let (app, mut sam) = household().await;
+    let checking = app.account("Assets:Checking").await;
+    let hobbies = app.add_account("Expenses", "Hobbies", None).await;
+    let first = entry(&app, checking, hobbies, 2_500).await;
+    let second = entry(&app, checking, hobbies, 1_240).await;
+    let page = sam.get(&format!("/accounts/{hobbies}/archive")).await;
+    assert_can_do(
+        &page,
+        hobbies,
+        "Archive Hobbies?",
+        "It leaves the lists and takes no new entries. Its entries stay in every report. Nothing is deleted; you can bring it back.",
+        "Archive",
+    );
+    let entries = (
+        stored_entry(&app, first).await,
+        stored_entry(&app, second).await,
+    );
+    let before_sums = sums(&app).await;
+    let before = rows(&app).await;
+
+    app.clock.advance(60);
+    let reply = sam.post(&format!("/accounts/{hobbies}/archive"), &[]).await;
+    assert_see_other(&reply, &format!("/accounts/{hobbies}"), "the archive");
+    assert_eq!(
+        reply.message_cookie().map(|(value, _)| value),
+        Some(format!("account-archived.{hobbies}")),
+        "the one-time message of the archive"
+    );
+    let after = rows(&app).await;
+    let archived = row(&app, hobbies).await;
+    assert_eq!(
+        (archived.archived_at, archived.updated_at),
+        (Some(app.clock.now()), app.clock.now()),
+        "Hobbies after the archive"
+    );
+    assert_eq!(
+        after
+            .iter()
+            .filter(|account| account.id != hobbies)
+            .collect::<Vec<_>>(),
+        before
+            .iter()
+            .filter(|account| account.id != hobbies)
+            .collect::<Vec<_>>(),
+        "the other accounts after the archive"
+    );
+    assert_eq!(
+        (
+            stored_entry(&app, first).await,
+            stored_entry(&app, second).await
+        ),
+        entries,
+        "the entries after the archive"
+    );
+    assert_eq!(
+        sums(&app).await,
+        before_sums,
+        "the balances and the sections' sums after the archive"
+    );
+    let shown = sam.get(&format!("/accounts/{hobbies}")).await;
+    assert_eq!(
+        shown.notices(),
+        [(String::from("status"), String::from("Hobbies archived."))],
+        "the page after the archive"
+    );
+}
+
+/// The archive page of Checking with an opening balance says Not yet. with what it holds and
+/// Back; a POST of Archive anyway answers 422 with that same page, nothing written, no message
+/// set, the opening balance still there.
+///
+/// Proves: INV-12 Core half through the pages: the archive page of Checking with an opening balance says Not yet. with what it holds and Back, and a POST of Archive anyway answers 422 with that same page, nothing written and no message cookie
+#[tokio::test]
+async fn an_asset_account_not_at_zero_is_refused_through_its_page() {
+    let (app, mut sam) = household().await;
+    let checking = app.account("Assets:Checking").await;
+    app.open_balance(checking, "2026-09-30", 245_000).await;
+    let line = "It holds 2,450.00, and only an account at zero can be archived.";
+    let page = sam.get(&format!("/accounts/{checking}/archive")).await;
+    assert_not_yet(&page, checking, StatusCode::OK, "Archive Checking?", line);
+    let before = (rows(&app).await, sums(&app).await);
+    let reply = sam
+        .post(&format!("/accounts/{checking}/archive"), &[])
+        .await;
+    assert_not_yet(
+        &reply,
+        checking,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Archive Checking?",
+        line,
+    );
+    assert_eq!(
+        (rows(&app).await, sums(&app).await),
+        before,
+        "the accounts and the balances after the refused archive"
+    );
+}
+
+/// The lines of the refused boxes on an account form: a colon in the name, the archived Old
+/// savings under Inside, a deactivated person under Owner.
+const COLON_LINE: &str = "A name cannot hold a colon (:). Use a dash.";
+const ARCHIVED_PLACE_LINE: &str =
+    "Old savings is archived. Pick another place, or unarchive that one first.";
+const OWNER_LINE: &str = "Pick Joint or a name from the list.";
+
+/// The create form refused in one box (a colon in the name), in two (and the archived Old
+/// savings under Inside) and in three (and a deactivated person under Owner) answers 422 with
+/// Not created. and the count of exactly those boxes as a word at the top, each refused box
+/// marked with its line alone and no other box marked, what was typed kept; nothing is written.
+///
+/// Proves: SPEC decision 248 as milestone 3 slice 0 builds it with INV-28: a create refused in one, two and three boxes answers 422 with Not created. and the count of exactly those boxes as a word at the top, each refused box marked with its line alone, no other box marked, what was typed kept, nothing written
+#[tokio::test]
+async fn the_create_form_counts_the_refused_boxes_at_the_top() {
+    let (app, mut sam) = household().await;
+    let assets = app.account("Assets").await.to_string();
+    let old = app.add_account("Assets", "Old savings", None).await;
+    archive(&app, old).await;
+    let old = old.to_string();
+    let lee = app.add_named_user("lee", "Lee").await;
+    app.deactivate(lee.id).await;
+    let lee = lee.id.to_string();
+    let (assets, old, lee) = (assets.as_str(), old.as_str(), lee.as_str());
+    let before = rows(&app).await;
+    let cases = [
+        (
+            "One",
+            [("name", "Rainy: day"), ("inside", assets), ("owner", "")],
+            [
+                ("name", Some(COLON_LINE)),
+                ("inside", None),
+                ("owner", None),
+            ],
+        ),
+        (
+            "Two",
+            [("name", "Rainy: day"), ("inside", old), ("owner", "")],
+            [
+                ("name", Some(COLON_LINE)),
+                ("inside", Some(ARCHIVED_PLACE_LINE)),
+                ("owner", None),
+            ],
+        ),
+        (
+            "Three",
+            [("name", "Rainy: day"), ("inside", old), ("owner", lee)],
+            [
+                ("name", Some(COLON_LINE)),
+                ("inside", Some(ARCHIVED_PLACE_LINE)),
+                ("owner", Some(OWNER_LINE)),
+            ],
+        ),
+    ];
+    for (count, form, expected) in cases {
+        let what = format!("the create form refused in {count}");
+        let reply = sam.post("/accounts/new?under=assets", &form).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of {what}:\n{}",
+            reply.body
+        );
+        let boxes = if count == "One" {
+            "box needs"
+        } else {
+            "boxes need"
+        };
+        assert_eq!(
+            reply.notices(),
+            [(
+                String::from("alert"),
+                format!("Not created. {count} {boxes} a change.")
+            )],
+            "the top of {what}"
+        );
+        assert_boxes(&reply, expected, &what);
+        for (name, typed) in form {
+            assert_eq!(
+                sent_value(&reply, name).as_deref(),
+                Some(typed),
+                "{what} keeps what was typed in {name}"
+            );
+        }
+        assert_no_message(&reply, &what);
+    }
+    assert_eq!(
+        rows(&app).await,
+        before,
+        "the accounts after the refused creates"
+    );
+}
+
+/// The change form of Spare refused in one box (a colon in the name), in two (and the archived
+/// Old savings under Inside) and in three (and a deactivated person under Owner) answers 422
+/// with Not saved. and the count of exactly those boxes as a word at the top, each refused box
+/// marked with its line alone, what was typed kept; nothing is written.
+///
+/// Proves: SPEC decision 248 as milestone 3 slice 0 builds it with INV-28: a change refused in one, two and three boxes answers 422 with Not saved. and the count of exactly those boxes as a word at the top, each refused box marked with its line alone, what was typed kept, nothing written
+#[tokio::test]
+async fn the_change_form_counts_the_refused_boxes_at_the_top() {
+    let (app, mut sam) = household().await;
+    let spare = app.add_account("Assets", "Spare", None).await;
+    let old = app.add_account("Assets", "Old savings", None).await;
+    archive(&app, old).await;
+    let old = old.to_string();
+    let piggy = app
+        .add_account("Assets", "Piggy bank", Some(admin(&app).await))
+        .await;
+    archive(&app, piggy).await;
+    let piggy = piggy.to_string();
+    let lee = app.add_named_user("lee", "Lee").await;
+    app.deactivate(lee.id).await;
+    let lee = lee.id.to_string();
+    let edit = format!("/accounts/{spare}/edit");
+    let shown = fields(&sam.get(&edit).await);
+    let assets = app.account("Assets").await.to_string();
+    let (assets, old, piggy, lee) = (assets.as_str(), old.as_str(), piggy.as_str(), lee.as_str());
+    let before = rows(&app).await;
+    let cases = [
+        (
+            "One",
+            [("name", "Rainy: day"), ("inside", assets), ("owner", "")],
+            [
+                ("name", Some(COLON_LINE)),
+                ("inside", None),
+                ("owner", None),
+            ],
+        ),
+        (
+            "Two",
+            [("name", "Rainy: day"), ("inside", old), ("owner", "")],
+            [
+                ("name", Some(COLON_LINE)),
+                ("inside", Some(ARCHIVED_PLACE_LINE)),
+                ("owner", None),
+            ],
+        ),
+        (
+            "Three",
+            [("name", "Rainy: day"), ("inside", old), ("owner", lee)],
+            [
+                ("name", Some(COLON_LINE)),
+                ("inside", Some(ARCHIVED_PLACE_LINE)),
+                ("owner", Some(OWNER_LINE)),
+            ],
+        ),
+        (
+            "One",
+            [("name", "Spare"), ("inside", piggy), ("owner", "")],
+            [
+                ("name", None),
+                (
+                    "inside",
+                    Some(
+                        "Piggy bank · Sam is archived. Pick another place, or unarchive that one first.",
+                    ),
+                ),
+                ("owner", None),
+            ],
+        ),
+    ];
+    for (count, form, expected) in cases {
+        let what = format!("the change form refused in {count}");
+        let mut sent = shown.clone();
+        for (name, value) in form {
+            set(&mut sent, name, value);
+        }
+        let reply = sam.post(&edit, &pairs(&sent)).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of {what}:\n{}",
+            reply.body
+        );
+        let boxes = if count == "One" {
+            "box needs"
+        } else {
+            "boxes need"
+        };
+        assert_eq!(
+            reply.notices(),
+            [(
+                String::from("alert"),
+                format!("Not saved. {count} {boxes} a change.")
+            )],
+            "the top of {what}"
+        );
+        assert_boxes(&reply, expected, &what);
+        for (name, typed) in form {
+            assert_eq!(
+                sent_value(&reply, name).as_deref(),
+                Some(typed),
+                "{what} keeps what was typed in {name}"
+            );
+        }
+        assert_no_message(&reply, &what);
+    }
+    assert_eq!(
+        rows(&app).await,
+        before,
+        "the accounts after the refused changes"
+    );
+}
+
+/// A full change form of Shelf, sent after another save archived it, that moves it and empties
+/// its name answers 422 with the archived-meanwhile refusal alone at the top and no count; the
+/// form comes back with the Name box alone, which still shows its own line; nothing is written.
+///
+/// Proves: Words.md section 1 item 6 with decision 134 and the pause's P4: a full change form that moves an account archived meanwhile, its name emptied too, answers 422 with the archived-meanwhile refusal alone at the top and no count, the form coming back with the Name box alone, which still shows its own line; nothing written
+#[tokio::test]
+async fn a_refusal_that_belongs_to_no_box_stands_at_the_top_alone() {
+    let (app, mut sam) = household().await;
+    let jars = app.add_account("Assets", "Jars", None).await;
+    let shelf = app.add_account("Assets", "Shelf", None).await;
+    let edit = format!("/accounts/{shelf}/edit");
+    let mut sent = fields(&sam.get(&edit).await);
+    archive(&app, shelf).await;
+    set(&mut sent, "inside", &jars.to_string());
+    set(&mut sent, "name", "");
+    let before = rows(&app).await;
+    let reply = sam.post(&edit, &pairs(&sent)).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "status:\n{}",
+        reply.body
+    );
+    assert_eq!(
+        reply.notices(),
+        [(
+            String::from("alert"),
+            String::from(
+                "Not saved. This account was archived while you were working, so only its name can change now. Unarchive it first to move it or change its owner."
+            )
+        )],
+        "the top alone"
+    );
+    let main = main_of(&reply.body);
+    assert!(
+        main.contains(r#"name="name""#)
+            && !main.contains(r#"name="inside""#)
+            && !main.contains(r#"name="owner""#),
+        "the form is not the name-only form:\n{main}"
+    );
+    assert_eq!(
+        (invalid(&reply, "name"), problem_under(&reply, "name")),
+        (true, Some(String::from("Type a name."))),
+        "the Name box's own line:\n{main}"
+    );
+    assert_no_message(&reply, "the refusal at the top");
+    assert_eq!(rows(&app).await, before, "the accounts after the refusal");
+}
+
+/// A create whose name holds the angle, and one whose name holds the middle dot, answers 422
+/// with Not created. One box needs a change. at the top and the line naming that sign under Name
+/// alone, the name kept; nothing is written.
+///
+/// Proves: INV-10 as amended through the pages: a create whose name holds the angle, and one whose name holds the middle dot, answers 422 with Not created. One box needs a change. at the top and the line naming that sign under Name alone, the name kept, nothing written
+#[tokio::test]
+async fn a_name_with_either_new_sign_is_refused_under_the_name_box() {
+    let (app, mut sam) = household().await;
+    let before = rows(&app).await;
+    for (name, sign) in [("Rainy › day", '›'), ("Rainy · day", '·')] {
+        let reply = sam
+            .post(
+                "/accounts/new?under=assets",
+                &[("name", name), ("inside", ""), ("owner", "")],
+            )
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of {name}:\n{}",
+            reply.body
+        );
+        assert_eq!(
+            reply.notices(),
+            [(
+                String::from("alert"),
+                String::from("Not created. One box needs a change.")
+            )],
+            "the top of {name}"
+        );
+        let line = format!("A name cannot hold the sign {sign}. Use a dash.");
+        assert_boxes(
+            &reply,
+            [
+                ("name", Some(line.as_str())),
+                ("inside", None),
+                ("owner", None),
+            ],
+            name,
+        );
+        assert_eq!(value_of(&reply, "name"), name, "{name} kept");
+        assert_no_message(&reply, name);
+    }
+    assert_eq!(
+        rows(&app).await,
+        before,
+        "the accounts after the two refusals"
+    );
+}
+
+/// Names that hold markup are written as text: in the Not yet. line of an archive page, in the
+/// line after an archive, and, for a person whose display name holds markup, in a place line, in
+/// a pick list's line and in a sentence that names the holder, under Name on the create form and
+/// on the change form; no tag of them reaches a page.
+///
+/// Proves: Milestone 3 slice 0 web rule 4: an account holding a sub-account whose name holds markup shows that name escaped in the Not yet. line of its archive page, and an account whose name holds markup, archived through its page, is named escaped in the line after the change, and a person whose display name holds markup is written escaped in a place line, in a pick list's line and in a sentence that names a holder; no tag of any of these names reaches the page as markup
+#[tokio::test]
+async fn a_name_with_markup_is_written_as_text_in_a_line_and_in_a_notice() {
+    let (app, mut sam) = household().await;
+    let tags = ["<b>Tin</b>", "<i>Jar</i>", "<u>Kim</u>"];
+    let no_tag = |reply: &Reply, what: &str| {
+        for tag in tags {
+            assert!(
+                !reply.body.contains(tag),
+                "{what} writes {tag} as markup:\n{}",
+                reply.body
+            );
+        }
+    };
+
+    let tin_box = app.add_account("Assets", "Box", None).await;
+    app.add_account("Assets:Box", "<b>Tin</b>", None).await;
+    let reply = sam.get(&format!("/accounts/{tin_box}/archive")).await;
+    assert_not_yet(
+        &reply,
+        tin_box,
+        StatusCode::OK,
+        "Archive Box?",
+        "<b>Tin</b> inside it is not archived. Archive that one first.",
+    );
+    no_tag(&reply, "the archive page of Box");
+
+    let jar = app.add_account("Assets", "<i>Jar</i>", None).await;
+    let reply = sam.post(&format!("/accounts/{jar}/archive"), &[]).await;
+    assert_see_other(
+        &reply,
+        &format!("/accounts/{jar}"),
+        "the archive of the jar",
+    );
+    let page = sam.get(&format!("/accounts/{jar}")).await;
+    assert_eq!(
+        page.notices(),
+        [(String::from("status"), String::from("<i>Jar</i> archived."))],
+        "the line after the archive"
+    );
+    no_tag(&page, "the jar's page after its archive");
+
+    let kim = app.add_named_user("kim", "<u>Kim</u>").await;
+    let purse = app.add_account("Assets", "Purse", Some(kim.id)).await;
+    let coins = app.add_account("Assets:Purse", "Coins", Some(kim.id)).await;
+    let page = sam.get(&format!("/accounts/{coins}")).await;
+    assert!(
+        page.shows("Assets › Purse · <u>Kim</u> › Coins"),
+        "the place line of Coins:\n{}",
+        page.body
+    );
+    no_tag(&page, "the page of Coins");
+
+    let form = sam.get("/accounts/new?under=assets").await;
+    let line = option(&form, "inside", &purse.to_string()).unwrap_or_default();
+    assert!(
+        unescape(&line).ends_with(">Purse · <u>Kim</u>"),
+        "the pick list's line of Purse: {line:?}"
+    );
+    no_tag(&form, "the create form");
+
+    let inside = purse.to_string();
+    let reply = sam
+        .post(
+            "/accounts/new?under=assets",
+            &[
+                ("name", "Coins"),
+                ("inside", inside.as_str()),
+                ("owner", ""),
+            ],
+        )
+        .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "status of the name in use:\n{}",
+        reply.body
+    );
+    assert_eq!(
+        problem_under(&reply, "name").as_deref(),
+        Some("Purse · <u>Kim</u> already has Coins. Pick another name."),
+        "the sentence that names the holder"
+    );
+    no_tag(&reply, "the refused create");
+
+    let spare = app.add_account("Assets:Purse", "Spare", None).await;
+    let edit = format!("/accounts/{spare}/edit");
+    let mut sent = fields(&sam.get(&edit).await);
+    set(&mut sent, "name", "Coins");
+    let reply = sam.post(&edit, &pairs(&sent)).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "status of the change to a name in use:\n{}",
+        reply.body
+    );
+    assert_eq!(
+        problem_under(&reply, "name").as_deref(),
+        Some("Purse · <u>Kim</u> already has Coins. Pick another name."),
+        "the change form's line under Name that names the holder"
+    );
+    no_tag(&reply, "the refused change");
+
+    let pouch = app.add_account("Assets", "Pouch", Some(kim.id)).await;
+    let pouch_line = "Assets › Pouch · <u>Kim</u>";
+    let reply = sam.get(&format!("/accounts/{pouch}/archive")).await;
+    assert_can_do(
+        &reply,
+        pouch,
+        "Archive Pouch?",
+        "It leaves the lists and takes no new entries. Nothing is deleted; you can bring it back.",
+        "Archive",
+    );
+    assert!(
+        reply.shows(pouch_line),
+        "the place line of the archive page of Pouch:\n{}",
+        reply.body
+    );
+    no_tag(&reply, "the archive page of Pouch");
+    archive(&app, pouch).await;
+    let reply = sam.get(&format!("/accounts/{pouch}/unarchive")).await;
+    assert_can_do(
+        &reply,
+        pouch,
+        "Unarchive Pouch?",
+        "It returns to the lists and takes new entries again.",
+        "Unarchive",
+    );
+    assert!(
+        reply.shows(pouch_line),
+        "the place line of the unarchive page of Pouch:\n{}",
+        reply.body
+    );
+    no_tag(&reply, "the unarchive page of Pouch");
+    unarchive(&app, pouch).await;
+
+    let checking = app.account("Assets:Checking").await;
+    let drawer = app.add_account("Assets", "Drawer", None).await;
+    let edit = format!("/accounts/{drawer}/edit");
+    let mut sent = fields(&sam.get(&edit).await);
+    rename(&app, drawer, "<b>Tin</b> tray").await;
+    move_into(&app, drawer, purse).await;
+    give(&app, drawer, Some(kim.id)).await;
+    let sam_id = admin(&app).await;
+    set(&mut sent, "name", "Tray");
+    set(&mut sent, "inside", &checking.to_string());
+    set(&mut sent, "owner", &sam_id.to_string());
+    let reply = sam.post(&edit, &pairs(&sent)).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::CONFLICT,
+        "status of the change after another save changed every box:\n{}",
+        reply.body
+    );
+    for fact in [
+        "Saved now",
+        "<b>Tin</b> tray",
+        "Purse · <u>Kim</u>",
+        "<u>Kim</u>",
+    ] {
+        assert!(
+            reply.shows(fact),
+            "the clash page does not show {fact}:\n{}",
+            reply.body
+        );
+    }
+    no_tag(&reply, "the clash page of the drawer");
+
+    let opening = format!("/accounts/{pouch}/opening-balance");
+    let reply = sam.get(&opening).await;
+    assert!(
+        reply.shows(pouch_line),
+        "the place line of the opening balance form of Pouch:\n{}",
+        reply.body
+    );
+    no_tag(&reply, "the opening balance form of Pouch");
+    app.open_balance(pouch, "2026-09-30", 1_000).await;
+    let reply = sam
+        .post(&opening, &[("date", "2026-09-30"), ("amount", "20.00")])
+        .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::CONFLICT,
+        "status of the opening balance entered meanwhile:\n{}",
+        reply.body
+    );
+    assert!(
+        reply.shows(pouch_line) && reply.shows("Save mine"),
+        "the place line of the opening balance's clash page of Pouch:\n{}",
+        reply.body
+    );
+    no_tag(&reply, "the opening balance's clash page of Pouch");
+    let reply = sam.get(&format!("{opening}/remove")).await;
+    assert!(
+        reply.shows("Remove the opening balance?") && reply.shows(pouch_line),
+        "the place line of the Remove page of Pouch:\n{}",
+        reply.body
+    );
+    no_tag(&reply, "the Remove page of Pouch");
 }

@@ -122,17 +122,19 @@ impl Flash {
     }
 
     /// The message as the page of the account `id` shows it (decision 137, the pause's P7),
-    /// worded for an account or a category by `word`: only an account message whose number is
-    /// `id`; `None` for any other, which the page clears unseen.
-    pub(crate) fn shown_on_account(self, id: AccountId, word: Word) -> Option<Message> {
+    /// naming the account by `name`, the name it has now (milestone 3 slice 0): only an account
+    /// message whose number is `id`; `None` for any other, which the page clears unseen. The
+    /// cookie never carries the name: the page that shows the message reads it.
+    pub(crate) fn shown_on_account(self, id: AccountId, name: &str) -> Option<Message> {
         if self.account() != Some(id) {
             return None;
         }
+        let name = name.to_owned();
         let notice = match self {
-            Flash::AccountCreated(_) => Notice::AccountCreated { word },
-            Flash::AccountChanged(_) => Notice::AccountChanged { word },
-            Flash::AccountArchived(_) => Notice::AccountArchived { word },
-            Flash::AccountUnarchived(_) => Notice::AccountUnarchived { word },
+            Flash::AccountCreated(_) => Notice::AccountCreated { name },
+            Flash::AccountChanged(_) => Notice::AccountChanged { name },
+            Flash::AccountArchived(_) => Notice::AccountArchived { name },
+            Flash::AccountUnarchived(_) => Notice::AccountUnarchived { name },
             Flash::OpeningBalanceSaved(_) => Notice::OpeningBalanceSaved,
             Flash::OpeningBalanceRemoved(_) => Notice::OpeningBalanceRemoved,
             Flash::PasswordChanged | Flash::SignedOut | Flash::PasswordChangedElsewhere => {
@@ -255,7 +257,7 @@ pub(crate) fn clear(secure: bool) -> HeaderValue {
 
 use axum::http::header;
 use axum::response::Response;
-use nage_core::accounts::{AccountId, Word};
+use nage_core::accounts::AccountId;
 
 use crate::MESSAGE_COOKIE;
 use crate::accounts::well_formed_number;
@@ -268,14 +270,14 @@ impl Pending {
         self.flash.and_then(|flash| flash.shown(signed_in))
     }
 
-    /// The message the page of the account `id` shows: an account message, worded by `word`,
-    /// only when it is about that account (`Flash::shown_on_account`); a message of the three
-    /// older codes as every other page with a signed-in user shows it (`Flash::shown`), since
-    /// only the six account codes are tied to an account's number (decisions 137 and 146).
-    pub(crate) fn account_message(self, id: AccountId, word: Word) -> Option<Message> {
+    /// The message the page of the account `id` shows: an account message, naming the account
+    /// by `name`, only when it is about that account (`Flash::shown_on_account`); a message of
+    /// the three older codes as every other page with a signed-in user shows it (`Flash::shown`),
+    /// since only the six account codes are tied to an account's number (decisions 137 and 146).
+    pub(crate) fn account_message(self, id: AccountId, name: &str) -> Option<Message> {
         self.flash.and_then(|flash| {
             flash
-                .shown_on_account(id, word)
+                .shown_on_account(id, name)
                 .or_else(|| flash.shown(true))
         })
     }

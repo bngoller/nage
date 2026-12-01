@@ -9,12 +9,14 @@ Trail: Accounts > Cash > Remove opening balance
 
 # Remove the opening balance?
 
-You typed 0: an account that starts at zero needs no opening balance.
+Assets › Cash
 
-Assets:Cash: 40.00 on 2026-09-30.
+You typed 0. An account that starts at zero needs none.
 
-Removing it takes its amount out of every balance. You can then enter a new one. A removed opening balance cannot be brought back yet: note the amount and the date if you may need them.
+40.00 on 2026-09-30
 
-( Remove opening balance )
+This takes the amount out of every balance. It cannot be brought back; note the amount and the day if you may need them.
 
-( Keep it )
+( Remove )
+
+( Cancel )

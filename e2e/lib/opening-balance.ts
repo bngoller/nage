@@ -1,46 +1,41 @@
 // The opening balance's pages as the e2e suite drives them (PLAN M2 slice 7a, decisions 140 to
-// 146): the form an account's page leads to, its two boxes and its tick box, the fact on the
-// account's page, and the day the form names as today. Every test enters opening balances on
-// accounts of its own (lib/accounts.ts), so that no figure another test can change is read.
+// 146, in the words of SPEC decisions 274 and 276): the form an account's page leads to, its two
+// boxes and its tick box, the fact on the account's page, and the day the form names as today.
+// Every test enters opening balances on accounts of its own (lib/accounts.ts), so that no figure
+// another test can change is read.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { send } from './accounts';
 
-/** The two sentences of SPEC 6.6 the form shows as one block, word for word (decision 141). */
-export const WARNING =
-    'Enter the balance at the end of the day before the first transaction you will import. Imported rows dated on or before this date would be counted twice.';
+/** The form's one hint, under Day (SPEC decision 276). */
+export const DAY_HINT = 'The day before your first file starts. For a file from 1 Oct: 30 Sep.';
 
-/** The example line under them (decision 141). */
-export const EXAMPLE =
-    'For example: if the first statement you will import starts on 2026-10-01, enter the balance at the end of 2026-09-30.';
-
-/** The line at the top of a refused form (decision 145). */
-export const REFUSED =
-    'The opening balance was not saved, because some of the boxes below need a change. Each one says what to change; then send the form again.';
-
-/** The sentence under an empty date box (decision 145). */
-export const EMPTY_DATE =
-    'The opening balance was not saved because the date box is empty, and an opening balance needs the day it is for: Nage never guesses it. Pick the day, then save again.';
-
-/** The sentence under an amount whose comma is out of place, in a book of two decimals (decision 145). */
-export const COMMA_OUT_OF_PLACE =
-    'The opening balance was not saved because the comma in the amount is out of place: Nage writes amounts as 1,234.56, with commas between thousands and a point before the cents. Type it that way, then save again.';
-
-/** The sentence under a date after today, `today` being the day the form names (decision 145). */
-export function afterToday(today: string): string {
-    return `The opening balance was not saved because the date is after today, ${today}, and an opening balance cannot be for a day that has not come. Pick today or an earlier day, then save again.`;
+/** The line at the top of a refused form, `boxes` the count of boxes that need a change (decision 274). */
+export function refused(boxes: 'One box needs a change.' | 'Two boxes need a change.'): string {
+    return `Not saved. ${boxes}`;
 }
 
-/** The line of the confirmation that a typed zero leads to (decision 143). */
-export const TYPED_ZERO = 'You typed 0: an account that starts at zero needs no opening balance.';
+/** The line under an empty Day box (decision 274). */
+export const EMPTY_DATE = 'Pick the day.';
 
-/** What the confirmation says a removal does (decision 143). */
+/** The line under an amount Nage cannot read, such as one whose comma is out of place, in a book of two decimals (decision 274). */
+export const COMMA_OUT_OF_PLACE = 'Nage cannot read that as an amount. Type it as 1,234.56.';
+
+/** The line under a day after today, `today` being the day the form names (decision 274). */
+export function afterToday(today: string): string {
+    return `That is after today, ${today}. Pick today or an earlier day.`;
+}
+
+/** The line of the Remove page that a typed zero leads to (decision 276). */
+export const TYPED_ZERO = 'You typed 0. An account that starts at zero needs none.';
+
+/** What the Remove page says a removal does (decision 276). */
 export const REMOVING =
-    'Removing it takes its amount out of every balance. You can then enter a new one. A removed opening balance cannot be brought back yet: note the amount and the date if you may need them.';
+    'This takes the amount out of every balance. It cannot be brought back; note the amount and the day if you may need them.';
 
-/** The tick box's words under Assets and under Liabilities (decision 141). */
+/** The tick box's words under Assets and under Liabilities (decision 276). */
 export const TICK = {
-    assets: 'The account was overdrawn (it held less than nothing)',
-    liabilities: 'The account was in credit (the amount was owed to you)',
+    assets: 'It was overdrawn',
+    liabilities: 'It was in credit',
 } as const;
 
 /** The largest amount a form takes at two decimals (decision 142). */
@@ -56,9 +51,9 @@ export function longName(words: string): string {
     return name;
 }
 
-/** The date box of the form in view, or of `scope`. */
+/** The Day box of the form in view, or of `scope`. */
 export function dateBox(scope: Page | Locator): Locator {
-    return scope.getByLabel('Date', { exact: true });
+    return scope.getByLabel('Day', { exact: true });
 }
 
 /** The amount box of the form in view, or of `scope`: Balance under Assets, Amount owed under Liabilities. */
@@ -86,12 +81,13 @@ export function yellowAction(page: Page): Locator {
     return page.locator('.doing .actions > a.button:not(.outline)');
 }
 
-/** The day the form in view names as today, read from the date box's help line. */
+/**
+ * The day the form in view takes as today, read from the Day box's latest day: since SPEC decision
+ * 276 no help line names it.
+ */
 export async function today(page: Page): Promise<string> {
-    const help = page.locator('.field small.help').filter({ hasText: /^Not after today, / });
-    await expect(help).toHaveText(/^Not after today, \d{4}-\d{2}-\d{2}\.$/);
-    const text = (await help.textContent()) ?? '';
-    return /(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? '';
+    await expect(dateBox(page)).toHaveAttribute('max', /^\d{4}-\d{2}-\d{2}$/);
+    return (await dateBox(page).getAttribute('max')) ?? '';
 }
 
 /** The day after `day`, both written as 2026-09-30. */
@@ -122,10 +118,10 @@ export async function fill(scope: Page | Locator, figure: Figure): Promise<void>
 export async function enter(page: Page, path: string, figure: Figure): Promise<void> {
     await page.goto(`${path}/opening-balance`);
     await fill(page, figure);
-    const status = await send(page, page.getByRole('button', { name: 'Save opening balance', exact: true }));
+    const status = await send(page, page.getByRole('button', { name: 'Save', exact: true }));
     expect(status, 'the save answers with the way to the account page').toBe(303);
     // The notice is waited for first: in WebKit the address can still be the form's for a moment
     // after the answer to the POST, until the account's page has replaced it.
-    await expect(page.locator('main p.notice')).toHaveText('The opening balance was saved.');
+    await expect(page.locator('main p.notice')).toHaveText('Opening balance saved.');
     expect(new URL(page.url()).pathname).toBe(path);
 }

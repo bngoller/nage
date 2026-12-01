@@ -1,33 +1,28 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&opening_page(savings_account(), alert(Refusal::OpeningBalanceNotSaved), typed, problems))"
+expression: "rendered(&opening_page(savings_account(), refused(), None,\nopening_typed(\"2026-09-30\", \"50,000,000,000,000,000.00\", false),\nOpeningProblems\n{\n    date: None, amount:\n    problem(OpeningBoxRefusal::TooLarge { digits: MinorDigits::TWO }),\n}))"
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
 
 Trail: Accounts > Savings > Opening balance
 
->> The opening balance was not saved, because some of the boxes below need a change. Each one says what to change; then send the form again. <<
+>> Not saved. One box needs a change. <<
 
 # Opening balance
 
-Assets:Savings
+Assets › Savings
 
-Enter the balance at the end of the day before the first transaction you will import. Imported rows dated on or before this date would be counted twice.
-
-For example: if the first statement you will import starts on 2026-10-01, enter the balance at the end of 2026-09-30.
-
-Date
+Day
 [ 2026-09-30______________ ]
-  Not after today, 2026-11-16.
+  The day before your first file starts. For a file from 1 Oct: 30 Sep.
 
 Balance
 [ 50,000,000,000,000,000.00__ ]
-  What the account held at the end of that day.
-  ! The opening balance was not saved because the amount is more than Nage takes for one amount: at most 999,999,999,999.99 either way. Check it for a typing mistake, then save again.
+  ! The most Nage takes is 999,999,999,999.99. Check for a typing mistake.
 
-[ ] The account was overdrawn (it held less than nothing)
+[ ] It was overdrawn
 
-( Save opening balance )
+( Save )
 
--> Back to Savings
+( Cancel )
