@@ -53,9 +53,10 @@ use nage_core::money::Money;
 use nage_core::sessions::SignedIn;
 use nage_core::storage::{self, WriteTransaction};
 use nage_core::transactions::{
-    self, OpeningBalance, OpeningBalanceError, OpeningForm, OpeningFormError, OpeningNamed,
-    OpeningRemoved, OpeningSaved, TransactionId,
+    self, OpeningBalance, OpeningBalanceError, OpeningBoxRefusal, OpeningForm, OpeningFormError,
+    OpeningNamed, OpeningRemoved, OpeningSaved, TransactionId,
 };
+use nage_core::words::NotDone;
 use serde::Deserialize;
 
 use crate::accounts::{
@@ -218,16 +219,9 @@ pub(crate) async fn post_form(
                 return archived_meanwhile(&ctx, &signed_in, tx, id, &top, method, headers).await;
             }
             drop(tx);
-            let problems = OpeningProblems {
-                date: refusals.date.as_ref().map(ToString::to_string),
-                amount: refusals.amount.as_ref().map(ToString::to_string),
-            };
+            let (problems, top) = refused_lines(refusals.date.as_ref(), refusals.amount.as_ref());
             let page = OpeningBalancePage::new(
-                layout(
-                    &signed_in,
-                    form_address(id),
-                    alert(Refusal::OpeningBalanceNotSaved.to_string()),
-                ),
+                layout(&signed_in, form_address(id), alert(top)),
                 page_account(&account),
                 account
                     .opening_balance
@@ -381,6 +375,32 @@ pub(crate) fn core_form(form: OpeningBalanceForm) -> OpeningForm {
     }
 }
 
+/// The lines of a form refused in its boxes (decision 248 as milestone 3 slice 0 builds it,
+/// words.md section 9): under Day and under Balance (Amount owed) each refused box's line alone
+/// (`OpeningBoxRefusal::line`), a box that is not refused none, so only the refused boxes are
+/// marked; and the line at the top, Not saved. and how many boxes need a change, the count of
+/// exactly the refused boxes as a word (`Refusal::BoxesNeedAChange` with `NotDone::Saved`): Not
+/// saved. One box needs a change.
+fn refused_lines(
+    date: Option<&OpeningBoxRefusal>,
+    amount: Option<&OpeningBoxRefusal>,
+) -> (OpeningProblems, String) {
+    let problems = OpeningProblems {
+        date: date.map(OpeningBoxRefusal::line),
+        amount: amount.map(OpeningBoxRefusal::line),
+    };
+    let boxes = [date.is_some(), amount.is_some()]
+        .into_iter()
+        .filter(|refused| *refused)
+        .count();
+    let top = Refusal::BoxesNeedAChange {
+        not_done: NotDone::Saved,
+        boxes,
+    }
+    .to_string();
+    (problems, top)
+}
+
 /// `found`, the account as the opening-balance pages read it (`chart::opening_balance_account`),
 /// when it takes an opening balance by the core's own rule; `None` for an unknown number, a
 /// section, a built-in account and every account outside Assets and Liabilities.
@@ -393,7 +413,7 @@ fn page_account(account: &OpeningBalanceAccount) -> OpeningAccount {
     OpeningAccount {
         id: account.id,
         name: account.name.clone(),
-        place: account.place.clone(),
+        place_line: account.place_line.clone(),
         kind: account.kind,
         trail: account.trail.clone(),
         minor_digits: account.minor_digits,

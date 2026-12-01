@@ -1,17 +1,17 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&account_page(old_savings(true), status(Notice::AccountArchived { word: Word::Account })))"
+expression: "rendered(&account_page(old_savings(true),\nstatus(Notice::AccountArchived { name: String::from(\"Old savings\") })))"
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
 
 Trail: Accounts > Old savings
 
->> This account was archived. <<
+>> Old savings archived. <<
 
 # Old savings
 
-Assets:Old savings [archived]
+Assets › Old savings [archived]
 
 This account is archived: it is hidden from the lists and takes no new entries.
 

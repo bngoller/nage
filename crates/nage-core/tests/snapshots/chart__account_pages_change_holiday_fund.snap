@@ -9,6 +9,7 @@ Some(
         ),
         name: "Holiday fund",
         place: "Assets:Savings:Holiday fund",
+        place_line: "Assets › Savings › Holiday fund · Alex",
         kind: Asset,
         word: Account,
         trail: [
@@ -26,6 +27,7 @@ Some(
                 1,
             ),
             full_name: "Assets",
+            line: "Assets",
             archived: false,
         },
         places: Some(
@@ -35,6 +37,7 @@ Some(
                         11,
                     ),
                     full_name: "Assets:Cash",
+                    line: "Cash",
                     archived: false,
                 },
                 Place {
@@ -42,6 +45,7 @@ Some(
                         9,
                     ),
                     full_name: "Assets:Checking",
+                    line: "Checking · Alex",
                     archived: false,
                 },
                 Place {
@@ -49,6 +53,7 @@ Some(
                         10,
                     ),
                     full_name: "Assets:Savings",
+                    line: "Savings",
                     archived: false,
                 },
                 Place {
@@ -56,6 +61,7 @@ Some(
                         28,
                     ),
                     full_name: "Assets:Savings:Emergency fund",
+                    line: "Savings › Emergency fund",
                     archived: false,
                 },
             ],
@@ -98,5 +104,6 @@ Some(
                 ),
             ),
         },
+        parent_line: "Savings",
     },
 )

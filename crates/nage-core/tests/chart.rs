@@ -13,7 +13,7 @@ use nage_core::accounts::{
 };
 use nage_core::chart::{
     self, AccountView, ChartLine, Kept, OWNER_COLOURS, OpeningBalanceAccount, OpeningFact, Owner,
-    OwnerTag, Place, TrailStep,
+    OwnerTag, PartOwner, Place, PlacePart, TrailStep, name_with_person, write_place,
 };
 use nage_core::home;
 use nage_core::money::{MinorDigits, Money};
@@ -619,6 +619,7 @@ async fn an_accounts_page_holds_its_trail_owner_balance_and_inside() {
             id: h.savings,
             name: String::from("Savings"),
             place: String::from("Assets:Savings"),
+            place_line: String::from("Assets › Savings"),
             kind: Kind::Asset,
             word: Word::Account,
             trail: Vec::new(),
@@ -811,6 +812,7 @@ async fn the_pick_lists_offer_the_places_and_the_owners() {
         Place {
             id: h.expenses,
             full_name: String::from("Expenses"),
+            line: String::from("Expenses"),
             archived: false,
         }
     );
@@ -1375,6 +1377,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
             id: fresh,
             name: String::from("Cash"),
             place: String::from("Assets:Cash"),
+            place_line: String::from("Assets › Cash"),
             trail: Vec::new(),
             kind: Kind::Asset,
             minor_digits: MinorDigits::TWO,
@@ -1407,6 +1410,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
             id: h.checking,
             name: String::from("Checking"),
             place: String::from("Assets:Checking"),
+            place_line: String::from("Assets › Checking · Alex"),
             trail: Vec::new(),
             kind: Kind::Asset,
             minor_digits: MinorDigits::TWO,
@@ -1418,6 +1422,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
             id: h.card,
             name: String::from("Credit Card"),
             place: String::from("Liabilities:Credit Card"),
+            place_line: String::from("Liabilities › Credit Card"),
             trail: Vec::new(),
             kind: Kind::Liability,
             minor_digits: MinorDigits::TWO,
@@ -1429,6 +1434,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
             id: h.holiday,
             name: String::from("Holiday fund"),
             place: String::from("Assets:Savings:Holiday fund"),
+            place_line: String::from("Assets › Savings › Holiday fund · Alex"),
             trail: vec![savings.clone()],
             kind: Kind::Asset,
             minor_digits: MinorDigits::TWO,
@@ -1440,6 +1446,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
             id: old,
             name: String::from("Old jar"),
             place: String::from("Assets:Savings:Old jar"),
+            place_line: String::from("Assets › Savings › Old jar"),
             trail: vec![savings],
             kind: Kind::Asset,
             minor_digits: MinorDigits::TWO,
@@ -1451,6 +1458,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
             id: h.groceries,
             name: String::from("Groceries"),
             place: String::from("Expenses:Groceries"),
+            place_line: String::from("Expenses › Groceries"),
             trail: Vec::new(),
             kind: Kind::Expense,
             minor_digits: MinorDigits::TWO,
@@ -1462,6 +1470,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
             id: h.opening,
             name: String::from("Opening Balances"),
             place: String::from("Equity:Opening Balances"),
+            place_line: String::from("Equity › Opening Balances"),
             trail: Vec::new(),
             kind: Kind::Equity,
             minor_digits: MinorDigits::TWO,
@@ -1632,5 +1641,432 @@ async fn a_returned_change_form_keeps_a_place_too_deep_now_or_built_in() {
     );
     drop(conn);
     assert_checked(&storage, "the moved place").await;
+    storage.close().await;
+}
+
+/// A part of a place: `name` with `owner`.
+fn part(name: &str, owner: PartOwner) -> PlacePart {
+    PlacePart {
+        name: name.to_owned(),
+        owner,
+    }
+}
+
+/// The owner `display_name`, who is the user `id`.
+fn person(id: i64, display_name: &str) -> PartOwner {
+    PartOwner::Person {
+        id: UserId(id),
+        display_name: display_name.to_owned(),
+    }
+}
+
+/// The place writer writes every line of words.md section 2: the angle with a space on each side
+/// between the parts, the section in front only where asked, and a person after a middle dot only
+/// where the part's owner differs from the part before it: a first part that is a person's
+/// carries the person, a first joint part stands bare, Joint is written for a joint part inside a
+/// person's, a joint part after a joint part stands bare, a person after a joint part is written
+/// again, and categories and the accounts under Equity always stand bare. Two people with one
+/// display name are two owners and each is written; the same person twice is written once. A
+/// place whose first part has its section's name, by the fold, is written with the section in
+/// front even where the section does not lead, and once where it does. No line holds a colon.
+///
+/// Proves: SPEC decision 265 as milestone 3 slice 0 settles it: every line of words.md section 2, the section in front or not, a person only where it differs from the part before, judged by who the person is so that two people with one display name are each written, Joint inside a person's, an account named like its section written with the section in front where the section does not lead (Assets › Assets, Assets › Assets › Coins), no colon
+#[test]
+fn write_place_writes_every_case_of_a_place_and_a_person() {
+    let sam = || person(2, "Sam");
+    let alex = || person(3, "Alex");
+    let other_sam = || person(4, "Sam");
+    let joint = || PartOwner::Joint;
+    let bare = || PartOwner::Unowned;
+    let cases: Vec<(&str, bool, Vec<PlacePart>, &str)> = vec![
+        ("Assets", false, vec![part("Chequing", joint())], "Chequing"),
+        (
+            "Assets",
+            false,
+            vec![part("Savings", joint()), part("Emergency fund", sam())],
+            "Savings \u{203A} Emergency fund \u{00B7} Sam",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("Savings", joint()), part("Holiday fund", joint())],
+            "Savings \u{203A} Holiday fund",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("Wallet", alex())],
+            "Wallet \u{00B7} Alex",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("Wallet", alex()), part("Coins", alex())],
+            "Wallet \u{00B7} Alex \u{203A} Coins",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("Wallet", alex()), part("Trip kitty", joint())],
+            "Wallet \u{00B7} Alex \u{203A} Trip kitty \u{00B7} Joint",
+        ),
+        (
+            "Assets",
+            true,
+            vec![part("Savings", joint()), part("Emergency fund", sam())],
+            "Assets \u{203A} Savings \u{203A} Emergency fund \u{00B7} Sam",
+        ),
+        (
+            "Assets",
+            true,
+            vec![part("Chequing", joint())],
+            "Assets \u{203A} Chequing",
+        ),
+        (
+            "Assets",
+            true,
+            vec![part("Wallet", alex()), part("Trip kitty", joint())],
+            "Assets \u{203A} Wallet \u{00B7} Alex \u{203A} Trip kitty \u{00B7} Joint",
+        ),
+        (
+            "Assets",
+            false,
+            vec![
+                part("Wallet", alex()),
+                part("Kitty", joint()),
+                part("Jar", joint()),
+            ],
+            "Wallet \u{00B7} Alex \u{203A} Kitty \u{00B7} Joint \u{203A} Jar",
+        ),
+        (
+            "Assets",
+            false,
+            vec![
+                part("Wallet", alex()),
+                part("Kitty", joint()),
+                part("Coins", alex()),
+            ],
+            "Wallet \u{00B7} Alex \u{203A} Kitty \u{00B7} Joint \u{203A} Coins \u{00B7} Alex",
+        ),
+        (
+            "Assets",
+            false,
+            vec![
+                part("Savings", joint()),
+                part("Emergency fund", sam()),
+                part("Spare", sam()),
+            ],
+            "Savings \u{203A} Emergency fund \u{00B7} Sam \u{203A} Spare",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("Wallet", sam()), part("Purse", other_sam())],
+            "Wallet \u{00B7} Sam \u{203A} Purse \u{00B7} Sam",
+        ),
+        (
+            "Liabilities",
+            false,
+            vec![part("Card", sam()), part("Points", alex())],
+            "Card \u{00B7} Sam \u{203A} Points \u{00B7} Alex",
+        ),
+        (
+            "Expenses",
+            false,
+            vec![part("Food", bare()), part("Groceries", bare())],
+            "Food \u{203A} Groceries",
+        ),
+        (
+            "Expenses",
+            true,
+            vec![part("Food", bare()), part("Groceries", bare())],
+            "Expenses \u{203A} Food \u{203A} Groceries",
+        ),
+        ("Equity", false, vec![part("Reserve", bare())], "Reserve"),
+        (
+            "Equity",
+            true,
+            vec![part("Opening Balances", bare())],
+            "Equity \u{203A} Opening Balances",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("Assets", joint())],
+            "Assets \u{203A} Assets",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("Assets", joint()), part("Coins", joint())],
+            "Assets \u{203A} Assets \u{203A} Coins",
+        ),
+        (
+            "Assets",
+            true,
+            vec![part("Assets", joint()), part("Coins", joint())],
+            "Assets \u{203A} Assets \u{203A} Coins",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("ASSETS", sam())],
+            "Assets \u{203A} ASSETS \u{00B7} Sam",
+        ),
+        (
+            "Expenses",
+            false,
+            vec![part("expenses", bare()), part("Food", bare())],
+            "Expenses \u{203A} expenses \u{203A} Food",
+        ),
+        (
+            "Assets",
+            false,
+            vec![part("Savings", joint()), part("Assets", joint())],
+            "Savings \u{203A} Assets",
+        ),
+    ];
+    for (section, leads, parts, expected) in cases {
+        let line = write_place(section, leads, &parts);
+        assert_eq!(
+            line, expected,
+            "write_place({section:?}, {leads}, {parts:?})"
+        );
+        assert!(!line.contains(':'), "a colon in {line:?}");
+    }
+}
+
+/// A name in a sentence carries its person after the middle dot, and a joint account or a
+/// category stands bare.
+///
+/// Proves: Milestone 3 slice 0, words.md section 2 item 4: a name in a sentence carries its person after the middle dot, and a joint account or a category stands bare
+#[test]
+fn name_with_person_names_a_person_and_leaves_joint_and_unowned_bare() {
+    for (named, expected) in [
+        (
+            part("Emergency fund", person(2, "Sam")),
+            "Emergency fund \u{00B7} Sam",
+        ),
+        (part("Wallet", person(3, "Alex")), "Wallet \u{00B7} Alex"),
+        (part("Holiday fund", PartOwner::Joint), "Holiday fund"),
+        (part("Groceries", PartOwner::Unowned), "Groceries"),
+        (part("Reserve", PartOwner::Unowned), "Reserve"),
+    ] {
+        assert_eq!(name_with_person(&named), expected, "{named:?}");
+    }
+}
+
+/// The made-up household of words.md written onto the starter chart, committed: Sam and Alex;
+/// Emergency fund (Sam's) and Holiday fund (joint) inside Savings; Wallet (Alex's) holding Coins
+/// (Alex's) and Trip kitty (joint); an account named Assets directly under Assets, holding Coins;
+/// the category Food holding Snacks.
+struct WordsHousehold {
+    assets: AccountId,
+    savings: AccountId,
+    emergency: AccountId,
+    holiday: AccountId,
+    wallet: AccountId,
+    coins: AccountId,
+    kitty: AccountId,
+    named_assets: AccountId,
+    named_coins: AccountId,
+    food: AccountId,
+    snacks: AccountId,
+    groceries: AccountId,
+    opening: AccountId,
+}
+
+/// Builds and commits the [`WordsHousehold`] on the standard setup of `storage`, `admin` acting.
+async fn places_household(storage: &Storage, admin: UserId) -> WordsHousehold {
+    let mut tx = begin(storage, "the places").await;
+    let sam = user(&mut tx, admin, "sam", "Sam").await;
+    let alex = user(&mut tx, admin, "alex", "Alex").await;
+    let assets = account_named(&mut tx, "Assets").await;
+    let expenses = account_named(&mut tx, "Expenses").await;
+    let savings = account_named(&mut tx, "Assets:Savings").await;
+    let groceries = account_named(&mut tx, "Expenses:Groceries").await;
+    let opening = account_named(&mut tx, "Equity:Opening Balances").await;
+    let emergency = create(&mut tx, admin, "Emergency fund", savings, Some(sam)).await;
+    let holiday = create(&mut tx, admin, "Holiday fund", savings, None).await;
+    let wallet = create(&mut tx, admin, "Wallet", assets, Some(alex)).await;
+    let coins = create(&mut tx, admin, "Coins", wallet, Some(alex)).await;
+    let kitty = create(&mut tx, admin, "Trip kitty", wallet, None).await;
+    let named_assets = create(&mut tx, admin, "Assets", assets, None).await;
+    let named_coins = create(&mut tx, admin, "Coins", named_assets, None).await;
+    let food = create(&mut tx, admin, "Food", expenses, None).await;
+    let snacks = create(&mut tx, admin, "Snacks", food, None).await;
+    commit(tx, "the places").await;
+    WordsHousehold {
+        assets,
+        savings,
+        emergency,
+        holiday,
+        wallet,
+        coins,
+        kitty,
+        named_assets,
+        named_coins,
+        food,
+        snacks,
+        groceries,
+        opening,
+    }
+}
+
+/// The lines of a form's list: the section's own line first, then each place's.
+fn lines(section: &Place, places: &[Place]) -> Vec<String> {
+    std::iter::once(section.line.clone())
+        .chain(places.iter().map(|place| place.line.clone()))
+        .collect()
+}
+
+/// The create forms' lists give the section's own name first, then every place's line without
+/// the section, with the persons of words.md section 2 and an account named like its section
+/// written with the section in front; the change form's list writes its places the same way, and
+/// its fact Inside is the line of the place that holds the account, the section's own name for
+/// directly under it.
+///
+/// Proves: SPEC decision 265 and the pause's P5: the create and change forms' lists give the section's own name first, then every place's line without the section, for a household built through core operations
+#[tokio::test]
+async fn pick_lists_carry_each_place_line_as_the_pages_write_it() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let h = places_household(&storage, initialized.admin.id).await;
+    let mut conn = reader(&storage).await;
+    let assets = chart::new_form(&mut conn, Kind::Asset, Kept::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the Assets form: {error}"));
+    assert_eq!(
+        lines(&assets.section, &assets.places),
+        [
+            "Assets",
+            "Assets \u{203A} Assets",
+            "Assets \u{203A} Assets \u{203A} Coins",
+            "Cash",
+            "Checking",
+            "Savings",
+            "Savings \u{203A} Emergency fund \u{00B7} Sam",
+            "Savings \u{203A} Holiday fund",
+            "Wallet \u{00B7} Alex",
+            "Wallet \u{00B7} Alex \u{203A} Coins",
+            "Wallet \u{00B7} Alex \u{203A} Trip kitty \u{00B7} Joint",
+        ]
+    );
+    let liabilities = chart::new_form(&mut conn, Kind::Liability, Kept::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the Liabilities form: {error}"));
+    assert_eq!(
+        lines(&liabilities.section, &liabilities.places),
+        ["Liabilities", "Credit Card"]
+    );
+    let expenses = chart::new_form(&mut conn, Kind::Expense, Kept::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the Expenses form: {error}"));
+    let expense_lines = lines(&expenses.section, &expenses.places);
+    assert_eq!(expense_lines[0], "Expenses");
+    for line in ["Food", "Food \u{203A} Snacks", "Groceries"] {
+        assert!(
+            expense_lines.contains(&String::from(line)),
+            "{line:?} is not in {expense_lines:?}"
+        );
+    }
+    let holiday = chart::edit_form(&mut conn, h.holiday, Kept::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the form of Holiday fund: {error}"))
+        .unwrap_or_else(|| panic!("Holiday fund has no form"));
+    assert_eq!(
+        lines(
+            &holiday.section,
+            holiday.places.as_deref().unwrap_or_default()
+        ),
+        [
+            "Assets",
+            "Assets \u{203A} Assets",
+            "Assets \u{203A} Assets \u{203A} Coins",
+            "Cash",
+            "Checking",
+            "Savings",
+            "Savings \u{203A} Emergency fund \u{00B7} Sam",
+            "Wallet \u{00B7} Alex",
+            "Wallet \u{00B7} Alex \u{203A} Coins",
+            "Wallet \u{00B7} Alex \u{203A} Trip kitty \u{00B7} Joint",
+        ]
+    );
+    for (id, parent_line, label) in [
+        (h.holiday, "Savings", "Holiday fund"),
+        (h.savings, "Assets", "Savings"),
+        (h.coins, "Wallet \u{00B7} Alex", "Coins in Wallet"),
+        (h.named_coins, "Assets \u{203A} Assets", "Coins in Assets"),
+        (h.snacks, "Food", "Snacks"),
+        (h.food, "Expenses", "Food"),
+    ] {
+        let form = chart::edit_form(&mut conn, id, Kept::default())
+            .await
+            .unwrap_or_else(|error| panic!("cannot read the form of {label}: {error}"))
+            .unwrap_or_else(|| panic!("{label} has no form"));
+        assert_eq!(form.parent_line, parent_line, "{label}");
+    }
+    drop(conn);
+    assert_checked(&storage, "the places").await;
+    storage.close().await;
+}
+
+/// An account's page, its change form and its opening balance pages carry the place line with the
+/// section in front and the persons of words.md section 2.
+///
+/// Proves: SPEC decision 265: an account's page, its change form and its opening balance pages carry the place line with the section in front and the persons of words.md section 2
+#[tokio::test]
+async fn account_pages_carry_the_place_line_with_the_section() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let h = places_household(&storage, initialized.admin.id).await;
+    let mut conn = reader(&storage).await;
+    for (id, expected) in [
+        (h.savings, "Assets \u{203A} Savings"),
+        (
+            h.emergency,
+            "Assets \u{203A} Savings \u{203A} Emergency fund \u{00B7} Sam",
+        ),
+        (h.holiday, "Assets \u{203A} Savings \u{203A} Holiday fund"),
+        (h.wallet, "Assets \u{203A} Wallet \u{00B7} Alex"),
+        (
+            h.coins,
+            "Assets \u{203A} Wallet \u{00B7} Alex \u{203A} Coins",
+        ),
+        (
+            h.kitty,
+            "Assets \u{203A} Wallet \u{00B7} Alex \u{203A} Trip kitty \u{00B7} Joint",
+        ),
+        (h.named_assets, "Assets \u{203A} Assets"),
+        (h.named_coins, "Assets \u{203A} Assets \u{203A} Coins"),
+        (h.groceries, "Expenses \u{203A} Groceries"),
+        (h.snacks, "Expenses \u{203A} Food \u{203A} Snacks"),
+        (h.opening, "Equity \u{203A} Opening Balances"),
+    ] {
+        let view = chart::account_view(&mut conn, today(), id)
+            .await
+            .unwrap_or_else(|error| panic!("cannot read the page of {expected}: {error}"))
+            .unwrap_or_else(|| panic!("{expected} has no page"));
+        assert_eq!(view.place_line, expected, "the account's page");
+        let form = chart::edit_form(&mut conn, id, Kept::default())
+            .await
+            .unwrap_or_else(|error| panic!("cannot read the form of {expected}: {error}"))
+            .unwrap_or_else(|| panic!("{expected} has no form"));
+        assert_eq!(form.place_line, expected, "the change form");
+        let opening = chart::opening_balance_account(&mut conn, id)
+            .await
+            .unwrap_or_else(|error| {
+                panic!("cannot read the opening balance of {expected}: {error}")
+            })
+            .unwrap_or_else(|| panic!("{expected} has no opening balance read"));
+        assert_eq!(opening.place_line, expected, "the opening balance pages");
+    }
+    assert_eq!(
+        chart::account_view(&mut conn, today(), h.assets)
+            .await
+            .unwrap_or_else(|error| panic!("cannot look Assets up: {error}")),
+        None,
+        "a section has no page"
+    );
+    drop(conn);
+    assert_checked(&storage, "the places").await;
     storage.close().await;
 }

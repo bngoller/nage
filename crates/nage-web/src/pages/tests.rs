@@ -1,7 +1,7 @@
 //! Every page of milestone 2 slices 5, 6, 6a, 7 and 7a in every state, rendered
 //! from its template with made-up details and written out in plain text in the HTML's order,
 //! which is the computer's order and the order a keyboard meets (decision 130, the pause's P10;
-//! a phone's design moves a section's New line and a confirmation's main button in the style
+//! a phone's design moves a section's New line and the opening balance's Remove in the style
 //! file, which the browser suite proves): Nage's name, with the Menu button on a page that has
 //! one, then the heading and each label, help line, box and button in order, and on the home
 //! page each balance line with its amount at the right, the width a phone's. The menu is also
@@ -33,6 +33,7 @@ use nage_core::transactions::{
     OpeningBalance, OpeningBalanceError, OpeningBoxRefusal, OpeningClash, TransactionId,
 };
 use nage_core::users::{UserError, UserId};
+use nage_core::words::NotDone;
 
 use super::{
     AccountClashPage, AccountConfirmPage, AccountEditPage, AccountNewPage, AccountPage,
@@ -2055,6 +2056,7 @@ fn view(id: i64, name: &str, place: &str, kind: Kind) -> AccountView {
         id: AccountId(id),
         name: name.to_owned(),
         place: place.to_owned(),
+        place_line: place.replace(':', " › "),
         kind,
         word: Word::of(kind),
         trail: Vec::new(),
@@ -2106,12 +2108,13 @@ fn savings_with_an_archived_jar() -> AccountView {
     }
 }
 
-/// Holiday fund inside Savings, Alex's, at zero.
+/// Holiday fund inside the joint Savings, Alex's, at zero: its place line names Alex after it.
 fn holiday_fund() -> AccountView {
     AccountView {
         trail: vec![step(12, "Savings")],
         owner: Some(Owner::User(alex())),
         opening_balance: Some(OpeningFact::NoneYet),
+        place_line: String::from("Assets › Savings › Holiday fund · Alex"),
         ..view(
             14,
             "Holiday fund",
@@ -2125,6 +2128,7 @@ fn holiday_fund() -> AccountView {
 fn checking() -> AccountView {
     AccountView {
         owner: Some(Owner::User(sam())),
+        place_line: String::from("Assets › Checking · Sam"),
         balance: Some(Money::from_minor(248_015)),
         opening_balance: opening_fact(248_015),
         ..view(11, "Checking", "Assets:Checking", Kind::Asset)
@@ -2146,16 +2150,6 @@ fn old_savings(archived: bool) -> AccountView {
         can_hold: !archived,
         opening_balance: (!archived).then_some(OpeningFact::NoneYet),
         ..view(17, "Old savings", "Assets:Old savings", Kind::Asset)
-    }
-}
-
-/// Jar, archived inside the archived Old savings.
-fn jar() -> AccountView {
-    AccountView {
-        trail: vec![step(17, "Old savings")],
-        archived: true,
-        can_hold: false,
-        ..view(18, "Jar", "Assets:Old savings:Jar", Kind::Asset)
     }
 }
 
@@ -2193,18 +2187,49 @@ fn account_page(view: AccountView, message: Option<Message>) -> AccountPage {
     AccountPage::new(accounts_layout(message), view)
 }
 
-/// The confirmation of Archive (`archive`) or Unarchive of `view`.
+/// The confirmation of Archive (`archive`) or Unarchive of `view`, which can be done.
 fn confirm_page(view: AccountView, archive: bool) -> AccountConfirmPage {
-    AccountConfirmPage::new(accounts_layout(None), view, archive)
+    AccountConfirmPage::new(accounts_layout(None), view, archive, None)
 }
 
-/// A place a pick list offers.
+/// A place a pick list offers, every part of it joint or unowned: its line is the full place
+/// without the section, an angle between the parts.
 fn place(id: i64, full_name: &str) -> Place {
+    let line = full_name
+        .split_once(':')
+        .map_or(full_name, |(_, below)| below)
+        .replace(':', " › ");
+    place_as(id, full_name, &line)
+}
+
+/// A place a pick list offers with `line` as the core writes it, its persons included
+/// (`Savings › Holiday fund · Alex`).
+fn place_as(id: i64, full_name: &str, line: &str) -> Place {
     Place {
         id: AccountId(id),
         full_name: full_name.to_owned(),
+        line: line.to_owned(),
         archived: false,
     }
+}
+
+/// Cash, Alex's, as a pick list offers it.
+fn cash_place() -> Place {
+    place_as(10, "Assets:Cash", "Cash · Alex")
+}
+
+/// Checking, Sam's, as a pick list offers it.
+fn checking_place() -> Place {
+    place_as(11, "Assets:Checking", "Checking · Sam")
+}
+
+/// Holiday fund, Alex's, inside the joint Savings, as a pick list offers it.
+fn holiday_fund_place() -> Place {
+    place_as(
+        14,
+        "Assets:Savings:Holiday fund",
+        "Savings › Holiday fund · Alex",
+    )
 }
 
 /// The section of `kind` as the first choice of a pick list.
@@ -2243,11 +2268,11 @@ fn assets_form() -> NewForm {
         word: Word::Account,
         section: section_place(Kind::Asset),
         places: vec![
-            place(10, "Assets:Cash"),
-            place(11, "Assets:Checking"),
+            cash_place(),
+            checking_place(),
             place(12, "Assets:Savings"),
             place(13, "Assets:Savings:Emergency fund"),
-            place(14, "Assets:Savings:Holiday fund"),
+            holiday_fund_place(),
         ],
         owners: Some(household_owners()),
     }
@@ -2281,7 +2306,7 @@ fn new_page(
     AccountNewPage::new(accounts_layout(notice), form, typed, problems, Vec::new())
 }
 
-/// The create form under Assets opened from "New account inside Savings".
+/// The create form under Assets opened from Add sub-account on Savings' page.
 fn new_page_inside_savings() -> AccountNewPage {
     AccountNewPage::new(
         accounts_layout(None),
@@ -2295,20 +2320,20 @@ fn new_page_inside_savings() -> AccountNewPage {
     )
 }
 
-/// The first part of a refusal of a new thing of `word`.
+/// What a refusal of a new thing of `word` needs of it.
 fn created(word: Word) -> Refused {
     Refused {
         word,
-        place: None,
+        name: None,
         action: Action::Created,
     }
 }
 
-/// The first part of a refusal of `action` on the account at `place`.
-fn refused_on(place: &str, action: Action) -> Refused {
+/// What a refusal of `action` on the account named `name`, its own name, needs of it.
+fn refused_on(name: &str, action: Action) -> Refused {
     Refused {
         word: Word::Account,
-        place: Some(place.to_owned()),
+        name: Some(name.to_owned()),
         action,
     }
 }
@@ -2328,6 +2353,7 @@ fn edit_form(id: i64, name: &str, place: &str, kind: Kind) -> EditForm {
         id: AccountId(id),
         name: name.to_owned(),
         place: place.to_owned(),
+        place_line: place.replace(':', " › "),
         kind,
         word: Word::of(kind),
         trail: Vec::new(),
@@ -2340,6 +2366,7 @@ fn edit_form(id: i64, name: &str, place: &str, kind: Kind) -> EditForm {
             parent: Some(section.id),
             owner: None,
         },
+        parent_line: section.line.clone(),
         section,
     }
 }
@@ -2365,7 +2392,7 @@ fn typed_from(form: &EditForm) -> AccountTyped {
 /// Checking.
 fn savings_form() -> EditForm {
     EditForm {
-        places: Some(vec![place(10, "Assets:Cash"), place(11, "Assets:Checking")]),
+        places: Some(vec![cash_place(), checking_place()]),
         ..edit_form(12, "Savings", "Assets:Savings", Kind::Asset)
     }
 }
@@ -2374,6 +2401,7 @@ fn savings_form() -> EditForm {
 fn savings_form_saved_now() -> EditForm {
     let mut form = EditForm {
         place: String::from("Assets:Savings (joint)"),
+        place_line: String::from("Assets › Savings (joint)"),
         name: String::from("Savings (joint)"),
         ..savings_form()
     };
@@ -2394,6 +2422,7 @@ fn groceries_form() -> EditForm {
         ..edit_form(21, "Groceries", "Expenses:Food:Groceries", Kind::Expense)
     };
     form.saved.parent = Some(AccountId(20));
+    form.parent_line = String::from("Food");
     form
 }
 
@@ -2449,11 +2478,11 @@ fn edit_page_refused_in_two_boxes() -> AccountEditPage {
     };
     let form = EditForm {
         places: Some(vec![
-            place(10, "Assets:Cash"),
+            cash_place(),
             old_savings,
             place(12, "Assets:Savings"),
             place(13, "Assets:Savings:Emergency fund"),
-            place(14, "Assets:Savings:Holiday fund"),
+            holiday_fund_place(),
         ]),
         owners: Some(vec![
             owner_choice(2, "Alex", false),
@@ -2468,28 +2497,28 @@ fn edit_page_refused_in_two_boxes() -> AccountEditPage {
         owner: String::from("3"),
     };
     let problems = AccountProblems {
-        name: Some(
-            AccountError::Name {
-                refused: refused_on("Assets:Checking", Action::Renamed),
-                error: name_error(&typed.name),
-            }
-            .to_string(),
-        ),
-        inside: Some(
-            AccountError::ParentArchived {
-                refused: refused_on("Assets:Checking", Action::Moved),
-                parent: String::from("Assets:Old savings"),
-            }
-            .to_string(),
-        ),
+        name: AccountError::Name {
+            refused: refused_on("Checking", Action::Renamed),
+            error: name_error(&typed.name),
+        }
+        .line(),
+        inside: AccountError::ParentArchived {
+            refused: refused_on("Checking", Action::Moved),
+            parent: String::from("Old savings"),
+        }
+        .line(),
         owner: None,
     };
     edit_page(
         form,
         typed,
-        alert(Refusal::AccountNotSaved {
-            word: Word::Account,
-        }),
+        alert(
+            Refusal::BoxesNeedAChange {
+                not_done: NotDone::Saved,
+                boxes: 2,
+            }
+            .to_string(),
+        ),
         problems,
     )
 }
@@ -2528,15 +2557,17 @@ fn clash_page_on_place_and_owner() -> AccountClashPage {
     let mut form = EditForm {
         trail: vec![step(12, "Savings")],
         places: Some(vec![
-            place(11, "Assets:Checking"),
+            checking_place(),
             place(12, "Assets:Savings"),
             place(13, "Assets:Savings:Emergency fund"),
-            place(14, "Assets:Savings:Holiday fund"),
+            holiday_fund_place(),
         ]),
+        place_line: String::from("Assets › Savings › Cash · Alex"),
         ..edit_form(10, "Cash", "Assets:Savings:Cash", Kind::Asset)
     };
     form.saved.parent = Some(AccountId(12));
     form.saved.owner = Some(UserId(2));
+    form.parent_line = String::from("Savings");
     let clash = Clash {
         place: form.place.clone(),
         boxes: vec![BoxName::Inside, BoxName::Owner],
@@ -2611,8 +2642,9 @@ fn the_accounts_list_in_each_state() {
 /// under Assets with Owner and the one under Expenses without it; the form under Expenses
 /// refused for a colon in the name, and the one under Assets refused for a name Assets holds
 /// already, each keeping what was typed, with the line at the top and the problem under its
-/// box; and the form opened from "New account inside Savings", Savings chosen, its trail
-/// through Savings and its way back to Savings.
+/// box; and the form opened from Add sub-account on Savings' page, Savings chosen, its trail
+/// through Savings and its way back to Savings. In the HTML, a deactivated person kept in the
+/// list under Owner is marked (deactivated).
 ///
 /// Proves: Decision 132 with P10: What do you want to add, the forms under Assets and Expenses, one opened inside Savings with its trail and way back, and the refused forms with their problems under the boxes.
 #[test]
@@ -2644,17 +2676,16 @@ fn the_create_pages_in_each_state() {
         ..AccountTyped::default()
     };
     let problems = AccountProblems {
-        name: Some(
-            AccountError::Name {
-                refused: created(Word::Category),
-                error: name_error(&typed.name),
-            }
-            .to_string(),
-        ),
+        name: AccountError::Name {
+            refused: created(Word::Category),
+            error: name_error(&typed.name),
+        }
+        .line(),
         ..AccountProblems::default()
     };
-    let notice = alert(Refusal::AccountNotCreated {
-        word: Word::Category,
+    let notice = alert(Refusal::BoxesNeedAChange {
+        not_done: NotDone::Created,
+        boxes: 1,
     });
     insta::assert_snapshot!(
         "account_new_4_refused",
@@ -2666,39 +2697,61 @@ fn the_create_pages_in_each_state() {
         owner: String::from("1"),
     };
     let problems = AccountProblems {
-        name: Some(
-            AccountError::NameTaken {
-                refused: created(Word::Account),
-                holder: String::from("Assets"),
-                name: String::from("Checking"),
-            }
-            .to_string(),
-        ),
+        name: AccountError::NameTaken {
+            refused: created(Word::Account),
+            holder: String::from("Assets"),
+            name: String::from("Checking"),
+            archived: false,
+            capitals: true,
+            moves: false,
+        }
+        .line(),
         ..AccountProblems::default()
     };
-    let notice = alert(Refusal::AccountNotCreated {
-        word: Word::Account,
+    let notice = alert(Refusal::BoxesNeedAChange {
+        not_done: NotDone::Created,
+        boxes: 1,
     });
     insta::assert_snapshot!(
         "account_new_5_name_taken",
         rendered(&new_page(assets_form(), typed, notice, problems))
     );
     insta::assert_snapshot!("account_new_6_inside", rendered(&new_page_inside_savings()));
+    let with_robin = NewForm {
+        owners: Some(vec![
+            owner_choice(2, "Alex", false),
+            owner_choice(3, "Robin", true),
+            owner_choice(1, "Sam", false),
+        ]),
+        ..assets_form()
+    };
+    let html = html_of(&new_page(
+        with_robin,
+        AccountTyped {
+            owner: String::from("3"),
+            ..AccountTyped::default()
+        },
+        None,
+        AccountProblems::default(),
+    ));
+    assert!(
+        html.contains("Robin (deactivated)") && !html.contains("Alex (deactivated)"),
+        "the create form's list under Owner does not mark the deactivated person:\n{html}"
+    );
 }
 
 /// An account's page as text: Savings with what is inside it and its Other line; Holiday fund,
 /// Alex's, right after it was created; the category Groceries, with no owner and no figure;
 /// the three built-in accounts, each with its sentence and Change name alone; Old savings
 /// archived, with Unarchive and Change name, and the same with the one-time line of its
-/// archive, and unarchived again with its own; Checking refused an archive for its balance,
-/// Savings for an account inside it that is not archived, and Jar an unarchive for the archived
-/// account that holds it, each at the top; Savings changed, with its line; Savings with an
+/// archive, and unarchived again with its own; Savings changed, with its line; Savings with an
 /// archived account inside it, marked; and the archived category Old gym. In the HTML, Old
-/// savings' Archive and, archived, its Unarchive lead to their confirmations; every account
-/// page has at most one main button, and every one but the list a trail whose first step,
-/// Accounts, is a link.
+/// savings' Archive and, archived, its Unarchive lead to their confirmations; Savings' Add
+/// sub-account opens the create form inside Savings, an account that can hold nothing more offers
+/// none, and a category with something inside heads it Sub-categories; every account page has at
+/// most one main button, and every one but the list a trail whose first step, Accounts, is a link.
 ///
-/// Proves: Decisions 133, 135 and 137 with P4, P8 and P9: an account's and a category's page, the three built-in ones, archived ones with Change name, an archived one inside, refused at the top, each message.
+/// Proves: Decisions 133, 135 and 137 with P4, P8 and P9: an account's and a category's page, the three built-in ones, archived ones with Change name, an archived one inside, each message.
 #[test]
 fn an_accounts_page_in_each_state() {
     insta::assert_snapshot!("account_1_page", rendered(&account_page(savings(), None)));
@@ -2707,7 +2760,7 @@ fn an_accounts_page_in_each_state() {
         rendered(&account_page(
             holiday_fund(),
             status(Notice::AccountCreated {
-                word: Word::Account
+                name: String::from("Holiday fund")
             })
         ))
     );
@@ -2723,38 +2776,12 @@ fn an_accounts_page_in_each_state() {
         "account_5_archived",
         rendered(&account_page(old_savings(true), None))
     );
-    let refusal = AccountError::BalanceNotZero {
-        kind: Kind::Asset,
-        account: String::from("Assets:Checking"),
-        balance: Money::from_minor(248_015),
-        digits: MinorDigits::TWO,
-    };
-    insta::assert_snapshot!(
-        "account_6_archive_refused_balance",
-        rendered(&account_page(checking(), alert(refusal)))
-    );
-    let refusal = AccountError::ChildrenNotArchived {
-        account: String::from("Assets:Savings"),
-        child: String::from("Assets:Savings:Emergency fund"),
-    };
-    insta::assert_snapshot!(
-        "account_7_archive_refused_inside",
-        rendered(&account_page(savings(), alert(refusal)))
-    );
-    let refusal = AccountError::ParentArchivedUnarchiveFirst {
-        account: String::from("Assets:Old savings:Jar"),
-        parent: String::from("Assets:Old savings"),
-    };
-    insta::assert_snapshot!(
-        "account_8_unarchive_refused",
-        rendered(&account_page(jar(), alert(refusal)))
-    );
     insta::assert_snapshot!(
         "account_9_changed",
         rendered(&account_page(
             savings(),
             status(Notice::AccountChanged {
-                word: Word::Account
+                name: String::from("Savings")
             })
         ))
     );
@@ -2763,7 +2790,7 @@ fn an_accounts_page_in_each_state() {
         rendered(&account_page(
             old_savings(true),
             status(Notice::AccountArchived {
-                word: Word::Account
+                name: String::from("Old savings")
             })
         ))
     );
@@ -2772,7 +2799,7 @@ fn an_accounts_page_in_each_state() {
         rendered(&account_page(
             old_savings(false),
             status(Notice::AccountUnarchived {
-                word: Word::Account
+                name: String::from("Old savings")
             })
         ))
     );
@@ -2812,6 +2839,30 @@ fn an_accounts_page_in_each_state() {
         );
     }
 
+    let html = html_of(&account_page(savings(), None));
+    assert!(
+        html.contains(r#"href="/accounts/new?under=assets&amp;inside=12">Add sub-account</a>"#),
+        "Add sub-account on Savings' page does not open the create form inside Savings:\n{html}"
+    );
+    let deepest = AccountView {
+        can_hold: false,
+        ..savings()
+    };
+    let html = html_of(&account_page(deepest, None));
+    assert!(
+        !html.contains("Add sub-account") && html.contains(">Archive</a>"),
+        "an account that can hold nothing more still offers Add sub-account:\n{html}"
+    );
+    let food = AccountView {
+        inside: vec![row_line(21, "Groceries", 1, None)],
+        ..view(20, "Food", "Expenses:Food", Kind::Expense)
+    };
+    let text = rendered(&account_page(food, None));
+    assert!(
+        text.contains("Sub-categories") && !text.contains("Sub-accounts"),
+        "a category's page does not head what is inside it Sub-categories:\n{text}"
+    );
+
     for (page, html) in every_account_page() {
         assert!(
             main_buttons(&html) <= 1,
@@ -2846,7 +2897,9 @@ fn main_buttons(html: &str) -> usize {
 /// name too long, what was typed kept; Checking refused in two boxes at once, the place and the
 /// owner the lists no longer offer kept and marked; and the clash page on the name alone and
 /// on the place and the owner, with what is saved in the clashing boxes only and the person's
-/// own boxes as typed.
+/// own boxes as typed. The hint under Inside on a change form of each section, Equity's the first
+/// sentence alone; the clash page's Cancel leading to the account's page; the clash page of an
+/// account archived while its full form was open headed Change account.
 ///
 /// Proves: Decision 134 with P2 to P5: the change form of an account, a category, a built-in and an archived account, refused in one and in two boxes with kept choices marked, and the clash page on one and two boxes.
 #[test]
@@ -2885,17 +2938,16 @@ fn the_change_form_in_each_state() {
         ..typed_from(&savings_form())
     };
     let problems = AccountProblems {
-        name: Some(
-            AccountError::Name {
-                refused: refused_on("Assets:Savings", Action::Renamed),
-                error: name_error(&typed.name),
-            }
-            .to_string(),
-        ),
+        name: AccountError::Name {
+            refused: refused_on("Savings", Action::Renamed),
+            error: name_error(&typed.name),
+        }
+        .line(),
         ..AccountProblems::default()
     };
-    let notice = alert(Refusal::AccountNotSaved {
-        word: Word::Account,
+    let notice = alert(Refusal::BoxesNeedAChange {
+        not_done: NotDone::Saved,
+        boxes: 1,
     });
     insta::assert_snapshot!(
         "account_edit_4_refused",
@@ -2919,11 +2971,71 @@ fn the_change_form_in_each_state() {
             AccountProblems::default()
         ))
     );
+    for (form, hint) in [
+        (
+            edit_form(12, "Savings", "Assets:Savings", Kind::Asset),
+            "It stays under Assets. To have it under Liabilities, make a new one there and archive this one.",
+        ),
+        (
+            edit_form(30, "Loan", "Liabilities:Loan", Kind::Liability),
+            "It stays under Liabilities. To have it under Assets, make a new one there and archive this one.",
+        ),
+        (
+            edit_form(31, "Reserve", "Equity:Reserve", Kind::Equity),
+            "It stays under Equity.",
+        ),
+        (
+            edit_form(32, "Tips", "Income:Tips", Kind::Income),
+            "It stays under Income. To have it under Expenses, make a new one there and archive this one.",
+        ),
+        (
+            edit_form(33, "Rent", "Expenses:Rent", Kind::Expense),
+            "It stays under Expenses. To have it under Income, make a new one there and archive this one.",
+        ),
+    ] {
+        let kind = form.kind;
+        let typed = typed_from(&form);
+        let text = rendered(&edit_page(form, typed, None, AccountProblems::default()));
+        let hints: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains("It stays under"))
+            .collect();
+        assert!(
+            hints.len() == 1 && hints.iter().all(|line| line.trim_end().ends_with(hint)),
+            "the one hint under Inside on a change form under {kind:?} is not {hint:?}:\n{text}"
+        );
+    }
+    let html = html_of(&clash_on_the_name());
+    assert!(
+        html.contains(r#"<a class="button outline" href="/accounts/12">Cancel</a>"#),
+        "Cancel on the clash page does not lead to the account's page:\n{html}"
+    );
+    let archived_meanwhile = clash_page(
+        EditForm {
+            archived: true,
+            ..savings_form()
+        },
+        Clash {
+            place: String::from("Assets:Savings"),
+            boxes: vec![BoxName::Name],
+            changed: vec![BoxName::Name],
+            saved: savings_form().saved,
+        },
+        AccountTyped {
+            name: String::from("Savings (house)"),
+            ..typed_from(&savings_form())
+        },
+    );
+    let text = rendered(&archived_meanwhile);
+    assert!(
+        text.contains("Change account") && !text.contains("Change name"),
+        "the clash page of an account archived while its full form was open is not headed Change account:\n{text}"
+    );
 }
 
 /// The confirmations as text: Archive of Old savings and Unarchive of the archived Old
 /// savings, each with its trail ending in Archive or Unarchive, its question, its place, its
-/// sentence and its two buttons; in the HTML the main button comes first, before the way back.
+/// sentence and its two buttons; in the HTML the main button comes first, before Cancel.
 ///
 /// Proves: Decision 135 with P10: the confirmation pages of Archive and Unarchive with their trail, sentence and two buttons, the main button first in the HTML.
 #[test]
@@ -2941,13 +3053,13 @@ fn the_confirmations_of_archive_and_unarchive() {
             "the confirmation of Archive",
             html_of(&confirm_page(old_savings(false), true)),
             r#"<button type="submit">Archive</button>"#,
-            ">Keep it</a>",
+            ">Cancel</a>",
         ),
         (
             "the confirmation of Unarchive",
             html_of(&confirm_page(old_savings(true), false)),
             r#"<button type="submit">Unarchive</button>"#,
-            ">Keep it archived</a>",
+            ">Cancel</a>",
         ),
     ] {
         let main_at = html.find(main);
@@ -2971,7 +3083,8 @@ const ACCOUNT_BOXES: [&str; 3] = ["name", "inside", "owner"];
 /// under each box alone, under Name and Inside at once and under every box: `aria-invalid`
 /// marks exactly the boxes with a problem, and each box stands in its field wrapper with its
 /// label, the box, the help line under Inside on the change form and its problem line. The
-/// name-only form of a built-in account marks its one box; the clash page marks none.
+/// name-only form of a built-in account marks its one box; the clash page marks none and shows
+/// no help line under Inside (words.md section 6).
 ///
 /// Proves: Decisions 123 and 132 with P3: on the account forms each box stands in its field wrapper and aria-invalid marks exactly the boxes with a problem, two at once included.
 #[test]
@@ -3026,8 +3139,9 @@ fn the_account_forms_mark_exactly_the_boxes_with_a_problem() {
         let html = html_of(&new_page(
             assets_form(),
             AccountTyped::default(),
-            alert(Refusal::AccountNotCreated {
-                word: Word::Account,
+            alert(Refusal::BoxesNeedAChange {
+                not_done: NotDone::Created,
+                boxes: 1,
             }),
             problems.clone(),
         ));
@@ -3048,8 +3162,9 @@ fn the_account_forms_mark_exactly_the_boxes_with_a_problem() {
         let html = html_of(&edit_page(
             savings_form(),
             typed_from(&savings_form()),
-            alert(Refusal::AccountNotSaved {
-                word: Word::Account,
+            alert(Refusal::BoxesNeedAChange {
+                not_done: NotDone::Saved,
+                boxes: 1,
             }),
             problems.clone(),
         ));
@@ -3098,7 +3213,7 @@ fn the_account_forms_mark_exactly_the_boxes_with_a_problem() {
         "the clash page",
         &[
             ("name", false, false),
-            ("inside", true, false),
+            ("inside", false, false),
             ("owner", false, false),
         ],
     );
@@ -3134,7 +3249,7 @@ fn every_account_page() -> Vec<(&'static str, String)> {
             html_of(&account_page(
                 savings(),
                 status(Notice::AccountChanged {
-                    word: Word::Account,
+                    name: String::from("Savings"),
                 }),
             )),
         ),
@@ -3181,7 +3296,308 @@ fn every_account_page() -> Vec<(&'static str, String)> {
             "the confirmation of Unarchive",
             html_of(&confirm_page(old_savings(true), false)),
         ),
+        (
+            "the confirmation of Archive of a category",
+            html_of(&confirm_page(groceries(), true)),
+        ),
+        (
+            "the archive page of an account that holds something",
+            html_of(&not_yet_page(
+                checking(),
+                true,
+                &balance_not_zero(Kind::Asset, 248_015),
+            )),
+        ),
+        (
+            "the archive page of an account with a sub-account not archived",
+            html_of(&not_yet_page(
+                savings(),
+                true,
+                &emergency_fund_not_archived(),
+            )),
+        ),
+        (
+            "the unarchive page of an account inside an archived one",
+            html_of(&not_yet_page(jar(), false, &old_savings_archived())),
+        ),
+        (
+            "the create form refused in three boxes",
+            html_of(&new_page_refused_in_three_boxes()),
+        ),
+        (
+            "the create form refused for a name an archived account has",
+            html_of(&new_page_name_taken_archived()),
+        ),
+        (
+            "the change form refused for a name the new place has",
+            html_of(&edit_page_name_taken_moved()),
+        ),
+        (
+            "the create form whose pick list names persons",
+            html_of(&new_page_with_persons()),
+        ),
+        ("the clash page on the name", html_of(&clash_on_the_name())),
     ]
+}
+
+/// Jar inside the archived Old savings, archived itself.
+fn jar() -> AccountView {
+    AccountView {
+        trail: vec![step(17, "Old savings")],
+        archived: true,
+        can_hold: false,
+        ..view(18, "Jar", "Assets:Old savings:Jar", Kind::Asset)
+    }
+}
+
+/// The Travel card in credit by 30.00.
+fn travel_card_in_credit() -> AccountView {
+    AccountView {
+        balance: Some(Money::from_minor(-3_000)),
+        opening_balance: opening_fact(-3_000),
+        ..travel_card()
+    }
+}
+
+/// The core's refusal of an archive under `kind` for own entries that sum to `minor` minor
+/// units in natural sign, in a book with two minor digits.
+fn balance_not_zero(kind: Kind, minor: i64) -> AccountError {
+    AccountError::BalanceNotZero {
+        kind,
+        balance: Money::from_minor(minor),
+        digits: MinorDigits::TWO,
+    }
+}
+
+/// The core's refusal of an archive of Savings while Sam's Emergency fund inside it is not
+/// archived, named with its person.
+fn emergency_fund_not_archived() -> AccountError {
+    AccountError::ChildrenNotArchived {
+        child: String::from("Emergency fund · Sam"),
+    }
+}
+
+/// The core's refusal of an unarchive of Jar while Old savings, which holds it, is archived.
+fn old_savings_archived() -> AccountError {
+    AccountError::ParentArchivedUnarchiveFirst {
+        parent: String::from("Old savings"),
+    }
+}
+
+/// The archive (`archive`) or unarchive page of `view` that looks first and finds `refusal`:
+/// Not yet. and the refusal's line, with the one button Back.
+fn not_yet_page(view: AccountView, archive: bool, refusal: &AccountError) -> AccountConfirmPage {
+    AccountConfirmPage::new(accounts_layout(None), view, archive, refusal.line())
+}
+
+/// The create form under Assets refused in its three boxes at once: no name, the archived Old
+/// savings picked under Inside (the list keeps it, marked), and an owner the list does not
+/// offer.
+fn new_page_refused_in_three_boxes() -> AccountNewPage {
+    let old_savings = Place {
+        archived: true,
+        ..place(17, "Assets:Old savings")
+    };
+    let form = NewForm {
+        places: vec![
+            cash_place(),
+            checking_place(),
+            old_savings,
+            place(12, "Assets:Savings"),
+            place(13, "Assets:Savings:Emergency fund"),
+            holiday_fund_place(),
+        ],
+        ..assets_form()
+    };
+    let typed = AccountTyped {
+        name: String::new(),
+        inside: String::from("17"),
+        owner: String::from("9"),
+    };
+    let problems = AccountProblems {
+        name: AccountError::Name {
+            refused: created(Word::Account),
+            error: name_error(&typed.name),
+        }
+        .line(),
+        inside: AccountError::ParentArchived {
+            refused: created(Word::Account),
+            parent: String::from("Old savings"),
+        }
+        .line(),
+        owner: AccountError::OwnerNotListed {
+            refused: created(Word::Account),
+        }
+        .line(),
+    };
+    new_page(
+        form,
+        typed,
+        alert(Refusal::BoxesNeedAChange {
+            not_done: NotDone::Created,
+            boxes: 3,
+        }),
+        problems,
+    )
+}
+
+/// The create form under Assets refused for the name Old savings, which an archived account
+/// directly under Assets has.
+fn new_page_name_taken_archived() -> AccountNewPage {
+    let typed = AccountTyped {
+        name: String::from("Old savings"),
+        inside: String::from("1"),
+        owner: String::new(),
+    };
+    let problems = AccountProblems {
+        name: AccountError::NameTaken {
+            refused: created(Word::Account),
+            holder: String::from("Assets"),
+            name: String::from("Old savings"),
+            archived: true,
+            capitals: false,
+            moves: false,
+        }
+        .line(),
+        ..AccountProblems::default()
+    };
+    new_page(
+        assets_form(),
+        typed,
+        alert(Refusal::BoxesNeedAChange {
+            not_done: NotDone::Created,
+            boxes: 1,
+        }),
+        problems,
+    )
+}
+
+/// The change form of a joint Holiday fund directly under Assets, refused when it is moved
+/// inside Savings, which has a Holiday fund already.
+fn edit_page_name_taken_moved() -> AccountEditPage {
+    let form = EditForm {
+        places: Some(vec![
+            cash_place(),
+            checking_place(),
+            place(12, "Assets:Savings"),
+            place(13, "Assets:Savings:Emergency fund"),
+            holiday_fund_place(),
+        ]),
+        ..edit_form(19, "Holiday fund", "Assets:Holiday fund", Kind::Asset)
+    };
+    let typed = AccountTyped {
+        inside: String::from("12"),
+        ..typed_from(&form)
+    };
+    let problems = AccountProblems {
+        name: AccountError::NameTaken {
+            refused: refused_on("Holiday fund", Action::Moved),
+            holder: String::from("Savings"),
+            name: String::from("Holiday fund"),
+            archived: false,
+            capitals: false,
+            moves: true,
+        }
+        .line(),
+        ..AccountProblems::default()
+    };
+    edit_page(
+        form,
+        typed,
+        alert(Refusal::BoxesNeedAChange {
+            not_done: NotDone::Saved,
+            boxes: 1,
+        }),
+        problems,
+    )
+}
+
+/// The create form under Assets in the made-up household of words.md: the joint Chequing and
+/// Savings, Sam's Emergency fund and the joint Holiday fund inside Savings, Alex's Wallet with
+/// Alex's Coins and the joint Trip kitty inside it, each line as the core writes it.
+fn new_page_with_persons() -> AccountNewPage {
+    let form = NewForm {
+        places: vec![
+            place(11, "Assets:Chequing"),
+            place(12, "Assets:Savings"),
+            place_as(
+                13,
+                "Assets:Savings:Emergency fund",
+                "Savings › Emergency fund · Sam",
+            ),
+            place(14, "Assets:Savings:Holiday fund"),
+            place_as(50, "Assets:Wallet", "Wallet · Alex"),
+            place_as(51, "Assets:Wallet:Coins", "Wallet · Alex › Coins"),
+            place_as(
+                52,
+                "Assets:Wallet:Trip kitty",
+                "Wallet · Alex › Trip kitty · Joint",
+            ),
+        ],
+        ..assets_form()
+    };
+    new_page(
+        form,
+        AccountTyped::default(),
+        None,
+        AccountProblems::default(),
+    )
+}
+
+/// The opening-balance form of `account` refused in both boxes: a day after today and a minus
+/// typed with the tick set.
+fn opening_page_refused_in_both_boxes(account: OpeningAccount) -> OpeningBalancePage {
+    opening_page(
+        account,
+        alert(Refusal::BoxesNeedAChange {
+            not_done: NotDone::Saved,
+            boxes: 2,
+        }),
+        None,
+        opening_typed("2026-11-17", "-1,204.80", true),
+        OpeningProblems {
+            date: problem(OpeningBoxRefusal::DateAfterToday {
+                today: opening_today(),
+            }),
+            amount: problem(OpeningBoxRefusal::TwoSigns),
+        },
+    )
+}
+
+/// The lines of a page text that stand under a box, as the text writes them (`  ! ...`).
+fn box_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|line| line.starts_with("  ! "))
+        .collect()
+}
+
+/// The texts of the yellow (main) buttons in the page's main content, in order: a link styled
+/// as a button without `outline`, and a button without `outline`.
+fn yellow_buttons(html: &str) -> Vec<String> {
+    let main = html.find("<main").map_or(html, |at| &html[at..]);
+    main.split('<')
+        .skip(1)
+        .filter_map(|chunk| {
+            let (tag, rest) = chunk.split_once('>')?;
+            let yellow = (tag.starts_with("a ") && tag.contains(r#"class="button""#))
+                || (tag.starts_with("button") && !tag.contains("outline"));
+            yellow.then(|| plain(rest))
+        })
+        .collect()
+}
+
+/// The texts of the outlined links styled as buttons in the page's main content, in order.
+fn outlined_buttons(html: &str) -> Vec<String> {
+    let main = html.find("<main").map_or(html, |at| &html[at..]);
+    main.split('<')
+        .skip(1)
+        .filter_map(|chunk| {
+            let (tag, rest) = chunk.split_once('>')?;
+            let outlined =
+                tag.starts_with("a ") && has_class(tag, "button") && has_class(tag, "outline");
+            outlined.then(|| plain(rest))
+        })
+        .collect()
 }
 
 /// Every account page in every state above carries no htmx attribute, no inline script, no
@@ -3229,8 +3645,8 @@ fn the_account_pages_carry_no_htmx_attribute_and_no_inline_code() {
     }
 }
 
-/// A name that holds markup and quotes is written as text on the account pages: in the heading
-/// and the trail of an account's page, in the trail, the Inside list and the hidden shown name
+/// A name that holds markup and quotes is written as text on the account pages: in the heading,
+/// the trail and the place line of an account's page, in the trail, the Inside list and the hidden shown name
 /// of a change form, in the question of the confirmation of Archive, and in a line of the list;
 /// the page as text shows the name as it was typed.
 ///
@@ -3242,6 +3658,7 @@ fn a_name_with_markup_is_written_as_text_on_the_account_pages() {
     let marked = AccountView {
         name: name.to_owned(),
         place: format!("Assets:{name}:{name}"),
+        place_line: format!("Assets › {name} › {name}"),
         trail: vec![step(12, name)],
         ..view(13, "x", "x", Kind::Asset)
     };
@@ -3256,6 +3673,10 @@ fn a_name_with_markup_is_written_as_text_on_the_account_pages() {
         (
             "the trail's last step",
             format!(r#"<span aria-current="page">{escaped}</span>"#),
+        ),
+        (
+            "the place line",
+            format!("<span>Assets › {escaped} › {escaped}</span>"),
         ),
     ] {
         assert!(
@@ -3290,7 +3711,7 @@ fn a_name_with_markup_is_written_as_text_on_the_account_pages() {
         ),
         (
             "the Inside list",
-            format!(r#"<option value="12" selected>Assets:{escaped}</option>"#),
+            format!(r#"<option value="12" selected>{escaped}</option>"#),
         ),
         (
             "the hidden shown name",
@@ -3305,7 +3726,7 @@ fn a_name_with_markup_is_written_as_text_on_the_account_pages() {
     }
     let text = rendered(&page);
     assert!(
-        text.contains(&format!("[ Assets:{name} v ]")),
+        text.contains(&format!("[ {name} v ]")),
         "the change form as text does not show the name as typed:\n{text}"
     );
 
@@ -3363,16 +3784,19 @@ fn opening_account(id: i64, name: &str, place: &str, kind: Kind) -> OpeningAccou
     OpeningAccount {
         id: AccountId(id),
         name: name.to_owned(),
-        place: place.to_owned(),
+        place_line: place.replace(':', " › "),
         kind,
         trail: Vec::new(),
         minor_digits: MinorDigits::TWO,
     }
 }
 
-/// Checking under Assets.
+/// Checking under Assets, Sam's: its place line names Sam after it.
 fn checking_account() -> OpeningAccount {
-    opening_account(11, "Checking", "Assets:Checking", Kind::Asset)
+    OpeningAccount {
+        place_line: String::from("Assets › Checking · Sam"),
+        ..opening_account(11, "Checking", "Assets:Checking", Kind::Asset)
+    }
 }
 
 /// Savings under Assets.
@@ -3491,20 +3915,26 @@ fn remove_page(
     OpeningBalanceRemovePage::new(accounts_layout(message), account, saved, typed_zero)
 }
 
-/// The problem `refusal` under its box, in the core's words.
+/// The problem `refusal` under its box: the core's line, without what was not done.
 fn problem(refusal: OpeningBoxRefusal) -> Option<String> {
-    Some(refusal.to_string())
+    Some(refusal.line())
 }
 
 /// The opening-balance form as text in each state: empty under Assets and under Liabilities;
 /// refused in both boxes, after today, over the limit and for two signs, what was typed and the
-/// tick kept; the change form with Remove; and the change form of an account saved below zero,
-/// its amount without the minus and its box ticked.
+/// tick kept; the change form with Remove, which leads to the Remove confirmation; and the change
+/// form of an account saved below zero, its amount without the minus and its box ticked.
 ///
 /// Proves: Decisions 140, 141 and 145 with the pause's P9: the form under Assets and under Liabilities, refused in both boxes, after today, over the limit and for two signs with the tick kept, the change form with Remove, and the change form of an account saved below zero, ticked and without its minus, as page-text snapshots.
 #[test]
 fn the_opening_balance_form_in_each_state() {
-    let refused = || alert(Refusal::OpeningBalanceNotSaved);
+    let refused_in = |boxes: usize| {
+        alert(Refusal::BoxesNeedAChange {
+            not_done: NotDone::Saved,
+            boxes,
+        })
+    };
+    let refused = || refused_in(1);
     insta::assert_snapshot!(
         "opening_balance_1_form_assets",
         rendered(&opening_page(
@@ -3529,7 +3959,7 @@ fn the_opening_balance_form_in_each_state() {
         "opening_balance_3_refused_every_box",
         rendered(&opening_page(
             checking_account(),
-            refused(),
+            refused_in(2),
             None,
             opening_typed("", "1.234,56", false),
             OpeningProblems {
@@ -3604,15 +4034,26 @@ fn the_opening_balance_form_in_each_state() {
             }
         ))
     );
+    let html = html_of(&opening_page(
+        checking_account(),
+        None,
+        Some(checking_entry()),
+        opening_typed("2026-09-30", "2,480.15", false),
+        OpeningProblems::default(),
+    ));
+    assert!(
+        html.contains(r#"href="/accounts/11/opening-balance/remove">Remove</a>"#),
+        "Remove on the change form does not lead to the Remove confirmation:\n{html}"
+    );
 }
 
-/// The three clash pages of an opening balance as text, each headed by what the person set out
-/// to do: changed meanwhile and removed meanwhile (Change opening balance), entered meanwhile
-/// (Opening balance), and a card's changed-meanwhile page with Amount owed; each with its
-/// sentence at the top, Saved now, Your change as sent and its two buttons. Save mine names the
-/// entry and the version saved now; after a removal the form names none.
+/// The three clash pages of an opening balance as text, each headed Opening balance: changed
+/// meanwhile, removed meanwhile and entered meanwhile, and a card's changed-meanwhile page with
+/// Amount owed; each with its sentence at the top, Saved now, Your change as sent and its two
+/// buttons, Save mine and Cancel. Save mine names the entry and the version saved now; after a
+/// removal the form names none. On all three, Cancel leads to the account's page.
 ///
-/// Proves: Decision 144 with the pause's P9: the three clash pages, changed, removed and entered meanwhile, each headed by what the person set out to do, and a card's changed-meanwhile page with Amount owed, with the sentence, Saved now, Your change and their two buttons, as page-text snapshots.
+/// Proves: Decision 144 with the pause's P9, as milestone 3 slice 0 words it: the three clash pages, changed, removed and entered meanwhile, each headed Opening balance, and a card's changed-meanwhile page with Amount owed, with the sentence, Saved now, Your change and Save mine with Cancel, as page-text snapshots.
 #[test]
 fn the_clash_pages_of_an_opening_balance() {
     let changed = OpeningClash::Changed {
@@ -3643,7 +4084,7 @@ fn the_clash_pages_of_an_opening_balance() {
     let html = html_of(&page);
     assert!(
         !html.contains(r#"name="entry""#) && !html.contains(r#"name="version""#),
-        "Save as a new opening balance names an entry:\n{html}"
+        "Save mine after a removal names an entry:\n{html}"
     );
     insta::assert_snapshot!("opening_balance_9_removed_meanwhile", rendered(&page));
 
@@ -3674,11 +4115,46 @@ fn the_clash_pages_of_an_opening_balance() {
             opening_typed("2026-09-30", "1,204.80", false)
         ))
     );
+
+    for (what, clash) in [
+        (
+            "changed meanwhile",
+            OpeningClash::Changed {
+                account: String::from("Assets:Checking"),
+                saved: opening_entry(40, 11, "2026-09-30", 250_000, 2),
+                digits: MinorDigits::TWO,
+            },
+        ),
+        (
+            "removed meanwhile",
+            OpeningClash::Removed {
+                account: String::from("Assets:Checking"),
+            },
+        ),
+        (
+            "entered meanwhile",
+            OpeningClash::Entered {
+                account: String::from("Assets:Checking"),
+                saved: checking_opening_balance(),
+                digits: MinorDigits::TWO,
+            },
+        ),
+    ] {
+        let html = html_of(&opening_clash_page(
+            checking_account(),
+            clash,
+            opening_typed("2026-09-30", "2,500.00", false),
+        ));
+        assert!(
+            html.contains(r#"<a class="button outline" href="/accounts/11">Cancel</a>"#),
+            "Cancel on the clash page {what} does not lead to the account's page:\n{html}"
+        );
+    }
 }
 
 /// The Remove confirmation as text: from Remove; after a typed zero, with its line; after a
 /// removal that met a change, with the figure as it is now and the sentence at the top; and a
-/// card's. Its Remove names the entry and the version shown, and stands before Keep it in the
+/// card's. Its Remove names the entry and the version shown, and stands before Cancel in the
 /// HTML, the computer's order.
 ///
 /// Proves: Decision 143 with the pause's P9: the confirmation from Remove, the one a typed zero leads to with its line, the one after a change met with the figure as it is now, and a card's, the main button first in the HTML.
@@ -3686,11 +4162,11 @@ fn the_clash_pages_of_an_opening_balance() {
 fn the_remove_confirmation_in_each_state() {
     let page = remove_page(checking_account(), checking_opening_balance(), false, None);
     let html = html_of(&page);
-    let remove = html.find("Remove opening balance</button>");
-    let keep = html.find(">Keep it</a>");
+    let remove = html.find(r#"<button type="submit">Remove</button>"#);
+    let cancel = html.find(">Cancel</a>");
     assert!(
-        remove.is_some() && keep.is_some() && remove < keep,
-        "Remove does not stand before Keep it:\n{html}"
+        remove.is_some() && cancel.is_some() && remove < cancel,
+        "Remove does not stand before Cancel:\n{html}"
     );
     assert!(
         html.contains(r#"<input type="hidden" name="entry" value="40">"#)
@@ -3776,18 +4252,19 @@ fn archived_checking() -> AccountView {
 /// An account's page with its opening balance as text: after a save and after a removal with
 /// their lines; a card's with what was owed; an overdrawn account's fact with its minus; and an
 /// archived account's page with the archived-meanwhile sentence at its top and neither the fact
-/// nor its action. Enter opening balance is the yellow button, first among the actions, only
-/// while there is none; Change opening balance stands outlined.
+/// nor its action. Opening balance is the yellow button, first among the actions, only while
+/// there is none; once there is one it stands outlined.
 ///
-/// Proves: Decisions 140, 141 and 146 with the pause's P9: an account's page after a save and after a removal with their lines, a card's page with what was owed, an overdrawn account's fact with its minus, and an archived account's page with the archived-meanwhile sentence at its top; the fact, and the yellow Enter opening balance first only while there is none.
+/// Proves: Decisions 140, 141 and 146 with the pause's P9: an account's page after a save and after a removal with their lines, a card's page with what was owed, an overdrawn account's fact with its minus, and an archived account's page with the archived-meanwhile sentence at its top; the fact, and the yellow Opening balance first only while there is none.
 #[test]
 fn an_accounts_page_with_its_opening_balance() {
     let saved = account_page(checking(), status(Notice::OpeningBalanceSaved));
     let html = html_of(&saved);
     assert!(
-        html.contains(r#"<a class="button outline" href="/accounts/11/opening-balance">Change opening balance</a>"#)
-            && !html.contains("Enter opening balance"),
-        "the page with an opening balance does not offer Change opening balance outlined:\n{html}"
+        html.contains(
+            r#"<a class="button outline" href="/accounts/11/opening-balance">Opening balance</a>"#
+        ) && !html.contains(r#"<a class="button" href="/accounts/11/opening-balance">"#),
+        "the page with an opening balance does not offer Opening balance outlined:\n{html}"
     );
     insta::assert_snapshot!("account_16_opening_balance_saved", rendered(&saved));
 
@@ -3802,9 +4279,9 @@ fn an_accounts_page_with_its_opening_balance() {
         .unwrap_or_default();
     assert!(
         actions.trim_start().starts_with(
-            r#"<a class="button" href="/accounts/11/opening-balance">Enter opening balance</a>"#
-        ) && !html.contains("Change opening balance"),
-        "Enter opening balance is not the yellow button first among the actions:\n{html}"
+            r#"<a class="button" href="/accounts/11/opening-balance">Opening balance</a>"#
+        ) && !html.contains(r#"<a class="button outline" href="/accounts/11/opening-balance">"#),
+        "Opening balance is not the yellow button first among the actions:\n{html}"
     );
     insta::assert_snapshot!("account_17_opening_balance_removed", rendered(&removed));
     insta::assert_snapshot!(
@@ -3817,11 +4294,12 @@ fn an_accounts_page_with_its_opening_balance() {
     );
     let archived_meanwhile = OpeningBalanceError::ArchivedMeanwhile {
         account: String::from("Assets:Checking"),
+        not_done: nage_core::words::NotDone::Saved,
     };
     let archived = account_page(archived_checking(), alert(archived_meanwhile));
     let html = html_of(&archived);
     assert!(
-        !html.contains("opening-balance") && !html.contains("Opening balance"),
+        !html.contains("opening-balance") && !html.contains("<dt>Opening balance</dt>"),
         "an archived account's page shows the opening balance or its action:\n{html}"
     );
     insta::assert_snapshot!("account_20_archived_meanwhile", rendered(&archived));
@@ -3831,7 +4309,7 @@ fn an_accounts_page_with_its_opening_balance() {
 fn every_opening_balance_page(name: &str) -> Vec<(String, String)> {
     let account = || OpeningAccount {
         name: name.to_owned(),
-        place: format!("Assets:{name}"),
+        place_line: format!("Assets › {name}"),
         ..checking_account()
     };
     let saved = || opening_entry(40, 11, "2026-09-30", 248_015, 1);
@@ -3856,7 +4334,10 @@ fn every_opening_balance_page(name: &str) -> Vec<(String, String)> {
             String::from("the refused form"),
             html_of(&opening_page(
                 account(),
-                alert(Refusal::OpeningBalanceNotSaved),
+                alert(Refusal::BoxesNeedAChange {
+                    not_done: NotDone::Saved,
+                    boxes: 2,
+                }),
                 None,
                 opening_typed(name, name, true),
                 both,
@@ -4000,7 +4481,7 @@ fn the_opening_balance_form_marks_exactly_the_boxes_with_a_problem() {
             OpeningProblems { date, amount },
         ));
         assert!(
-            html.contains("<div class=\"field\">\n<label for=\"date\">Date</label>\n<input type=\"date\" id=\"date\" name=\"date\"")
+            html.contains("<div class=\"field\">\n<label for=\"date\">Day</label>\n<input type=\"date\" id=\"date\" name=\"date\"")
                 && html.contains("<div class=\"field\">\n<label for=\"amount\">Balance</label>\n<input type=\"text\" id=\"amount\" name=\"amount\""),
             "a box of the form stands outside its field wrapper:\n{html}"
         );
@@ -4075,4 +4556,896 @@ fn the_opening_balance_pages_carry_no_htmx_attribute_and_no_inline_code() {
         !html.contains("<b>") && html.contains(escaped) && !html.contains(" hx-"),
         "the account's page with its opening balance does not write the name as text:\n{html}"
     );
+}
+
+/// The sentence of the archive page of an account (words.md section 8).
+const ARCHIVE_AN_ACCOUNT: &str =
+    "It leaves the lists and takes no new entries. Nothing is deleted; you can bring it back.";
+
+/// The sentence of the archive page of a category (words.md section 8).
+const ARCHIVE_A_CATEGORY: &str = "It leaves the lists and takes no new entries. Its entries stay in every report. Nothing is deleted; you can bring it back.";
+
+/// The sentence of the unarchive page (words.md section 8).
+const UNARCHIVE: &str = "It returns to the lists and takes new entries again.";
+
+/// Whether `text` has a line that reads `line` exactly.
+fn has_line(text: &str, line: &str) -> bool {
+    text.lines().any(|candidate| candidate == line)
+}
+
+/// The archive page that can be archived, as text: Old savings, an account, with the account's
+/// sentence, and the category Groceries inside Food with the category's, which says one thing
+/// more; each with its question, its place line, Archive and Cancel, Archive the one yellow
+/// button and Cancel outlined beside it, leading to the account's page, and neither with the
+/// other's sentence.
+///
+/// Proves: Milestone 3 slice 0 item 6 with D5, words.md section 8: the archive page that can be archived, an account's with its sentence and a category's with Its entries stay in every report, the place line, Archive and Cancel, as page-text snapshots
+#[test]
+fn the_archive_page_says_what_happens_for_an_account_and_for_a_category() {
+    let account = confirm_page(old_savings(false), true);
+    let category = confirm_page(groceries(), true);
+    for (page, html, id) in [
+        ("the archive page of an account", html_of(&account), 17),
+        ("the archive page of a category", html_of(&category), 21),
+    ] {
+        let cancel = format!(r#"<a class="button outline" href="/accounts/{id}">Cancel</a>"#);
+        assert!(
+            html.contains(&cancel),
+            "Cancel on {page} does not lead to the account's page:\n{html}"
+        );
+    }
+    for (page, html, text, heading, place, trail, sentence, other) in [
+        (
+            "the archive page of an account",
+            html_of(&account),
+            rendered(&account),
+            "# Archive Old savings?",
+            "Assets › Old savings",
+            "Trail: Accounts > Old savings > Archive",
+            ARCHIVE_AN_ACCOUNT,
+            ARCHIVE_A_CATEGORY,
+        ),
+        (
+            "the archive page of a category",
+            html_of(&category),
+            rendered(&category),
+            "# Archive Groceries?",
+            "Expenses › Food › Groceries",
+            "Trail: Accounts > Food > Groceries > Archive",
+            ARCHIVE_A_CATEGORY,
+            ARCHIVE_AN_ACCOUNT,
+        ),
+    ] {
+        for line in [heading, place, trail, sentence] {
+            assert!(
+                has_line(&text, line),
+                "{page} does not say {line:?}:\n{text}"
+            );
+        }
+        assert!(
+            !has_line(&text, other) && !text.contains("Not yet."),
+            "{page} says what another page says:\n{text}"
+        );
+        assert!(
+            text.ends_with(&format!("{sentence}\n\n( Archive )\n\n( Cancel )\n")),
+            "{page} does not end with its sentence, Archive and Cancel:\n{text}"
+        );
+        assert_eq!(
+            yellow_buttons(&html),
+            ["Archive"],
+            "the yellow buttons of {page}"
+        );
+        assert_eq!(
+            outlined_buttons(&html),
+            ["Cancel"],
+            "the outlined buttons of {page}"
+        );
+    }
+    insta::assert_snapshot!("account_archive_2_category", rendered(&category));
+}
+
+/// The archive page that looks first and finds the archive refused, as text, for each reason:
+/// Checking holds 2,480.15; Checking is overdrawn by 35.20; 1,204.80 is owed on the Travel card;
+/// the Travel card is in credit by 30.00; Savings holds Sam's Emergency fund, not archived. Each
+/// says Not yet. and its line in place of the sentence, every figure without a minus, and offers
+/// the one outlined button Back to the account's page: no Archive button, no Cancel and no form.
+///
+/// Proves: Milestone 3 slice 0 item 6, words.md section 8: the archive page that cannot be archived yet says Not yet. and its line for an account that holds something, is overdrawn, has something owed on it, is in credit, and holds a sub-account that is not archived named with its person, each figure without a minus, with the one button Back and no Archive button, as page-text snapshots
+#[test]
+fn the_archive_page_says_not_yet_for_each_reason() {
+    let cases = [
+        (
+            "account_archive_3_not_yet_holds",
+            checking(),
+            balance_not_zero(Kind::Asset, 248_015),
+            "# Archive Checking?",
+            "Not yet. It holds 2,480.15, and only an account at zero can be archived.",
+        ),
+        (
+            "account_archive_4_not_yet_overdrawn",
+            overdrawn_checking(),
+            balance_not_zero(Kind::Asset, -3_520),
+            "# Archive Checking?",
+            "Not yet. It is overdrawn by 35.20, and only an account at zero can be archived.",
+        ),
+        (
+            "account_archive_5_not_yet_owed",
+            travel_card(),
+            balance_not_zero(Kind::Liability, 120_480),
+            "# Archive Travel card?",
+            "Not yet. 1,204.80 is owed on it, and only an account at zero can be archived.",
+        ),
+        (
+            "account_archive_6_not_yet_in_credit",
+            travel_card_in_credit(),
+            balance_not_zero(Kind::Liability, -3_000),
+            "# Archive Travel card?",
+            "Not yet. It is in credit by 30.00, and only an account at zero can be archived.",
+        ),
+        (
+            "account_archive_7_not_yet_inside",
+            savings(),
+            emergency_fund_not_archived(),
+            "# Archive Savings?",
+            "Not yet. Emergency fund · Sam inside it is not archived. Archive that one first.",
+        ),
+    ];
+    for (state, view, refusal, heading, line) in cases {
+        let id = view.id;
+        let place = view.place_line.clone();
+        let page = not_yet_page(view, true, &refusal);
+        let html = html_of(&page);
+        let text = rendered(&page);
+        for wanted in [heading, place.as_str(), line] {
+            assert!(
+                has_line(&text, wanted),
+                "{state} does not say {wanted:?}:\n{text}"
+            );
+        }
+        assert!(
+            text.ends_with(&format!("{line}\n\n( Back )\n")),
+            "{state} does not end with its line and Back:\n{text}"
+        );
+        assert!(
+            !line.contains('-') && !text.contains("( Archive )") && !text.contains("( Cancel )"),
+            "{state} carries a minus, Archive or Cancel:\n{text}"
+        );
+        assert!(
+            !has_line(&text, ARCHIVE_AN_ACCOUNT) && !has_line(&text, ARCHIVE_A_CATEGORY),
+            "{state} says what the archive would do:\n{text}"
+        );
+        assert!(
+            yellow_buttons(&html).is_empty() && !html.contains("<form class=\"bare\""),
+            "{state} offers a button or a form that archives:\n{html}"
+        );
+        assert_eq!(
+            outlined_buttons(&html),
+            ["Back"],
+            "the outlined buttons of {state}"
+        );
+        assert!(
+            html.contains(&format!(
+                r#"<a class="button outline" href="/accounts/{id}">Back</a>"#
+            )),
+            "Back on {state} does not lead to the account's page:\n{html}"
+        );
+        insta::assert_snapshot!(state, text);
+    }
+}
+
+/// The unarchive page that looks first, as text: Jar inside the archived Old savings says Not
+/// yet. and that Old savings, which holds it, is archived, with the one outlined button Back and
+/// no Unarchive button; the archived Old savings, directly under Assets, can be unarchived and
+/// says what will happen, with Unarchive and Cancel.
+///
+/// Proves: Milestone 3 slice 0 item 6 and assumption 6, words.md section 8: the unarchive page of Jar inside the archived Old savings says Not yet. Old savings, which holds it, is archived. Unarchive that one first. with the one button Back and no Unarchive button, as a page-text snapshot
+#[test]
+fn the_unarchive_page_says_not_yet_while_the_one_that_holds_it_is_archived() {
+    let page = not_yet_page(jar(), false, &old_savings_archived());
+    let html = html_of(&page);
+    let text = rendered(&page);
+    for line in [
+        "Trail: Accounts > Old savings > Jar > Unarchive",
+        "# Unarchive Jar?",
+        "Assets › Old savings › Jar",
+        "Not yet. Old savings, which holds it, is archived. Unarchive that one first.",
+    ] {
+        assert!(
+            has_line(&text, line),
+            "the unarchive page of Jar does not say {line:?}:\n{text}"
+        );
+    }
+    assert!(
+        text.ends_with("Unarchive that one first.\n\n( Back )\n")
+            && !text.contains("( Unarchive )")
+            && !text.contains("( Cancel )")
+            && !has_line(&text, UNARCHIVE),
+        "the unarchive page of Jar does not offer Back alone:\n{text}"
+    );
+    assert!(
+        yellow_buttons(&html).is_empty() && !html.contains("<form class=\"bare\""),
+        "the unarchive page of Jar offers a button or a form that unarchives:\n{html}"
+    );
+    assert_eq!(
+        outlined_buttons(&html),
+        ["Back"],
+        "the outlined buttons of the unarchive page of Jar"
+    );
+    insta::assert_snapshot!("account_unarchive_2_not_yet", text);
+
+    let page = confirm_page(old_savings(true), false);
+    let html = html_of(&page);
+    let text = rendered(&page);
+    assert!(
+        text.ends_with(&format!("{UNARCHIVE}\n\n( Unarchive )\n\n( Cancel )\n"))
+            && !text.contains("Not yet."),
+        "the unarchive page of Old savings does not say what will happen:\n{text}"
+    );
+    assert_eq!(
+        (yellow_buttons(&html), outlined_buttons(&html)),
+        (
+            vec![String::from("Unarchive")],
+            vec![String::from("Cancel")]
+        ),
+        "the buttons of the unarchive page of Old savings"
+    );
+}
+
+/// The top of a refused account form says what was not done and how many boxes need a change,
+/// the count as a word: Not created. on the create form and Not saved. on the change form, with
+/// One box, Two boxes and Three boxes. The create form refused in its three boxes at once shows
+/// that count at the top and each box's own line under it, and the change form refused in two
+/// boxes its own count.
+///
+/// Proves: SPEC decision 248 as milestone 3 slice 0 builds it, words.md section 1 item 5: the create form says Not created. and the change form Not saved. with One box, Two boxes and Three boxes need a change, the count as a word, and the create form refused in three boxes as a page-text snapshot
+#[test]
+fn the_account_forms_count_the_refused_boxes_at_the_top() {
+    for (not_done, boxes, expected) in [
+        (NotDone::Created, 1, "Not created. One box needs a change."),
+        (NotDone::Created, 2, "Not created. Two boxes need a change."),
+        (
+            NotDone::Created,
+            3,
+            "Not created. Three boxes need a change.",
+        ),
+        (NotDone::Saved, 1, "Not saved. One box needs a change."),
+        (NotDone::Saved, 2, "Not saved. Two boxes need a change."),
+        (NotDone::Saved, 3, "Not saved. Three boxes need a change."),
+    ] {
+        assert_eq!(
+            Refusal::BoxesNeedAChange { not_done, boxes }.to_string(),
+            expected,
+            "the top of a form refused in {boxes} box(es)"
+        );
+    }
+
+    let html = html_of(&new_page_refused_in_three_boxes());
+    assert!(
+        html.contains(
+            r#"<p class="notice" role="alert">Not created. Three boxes need a change.</p>"#
+        ),
+        "the count at the top of the create form refused in three boxes is no alert:\n{html}"
+    );
+    let text = rendered(&new_page_refused_in_three_boxes());
+    assert!(
+        has_line(&text, ">> Not created. Three boxes need a change. <<"),
+        "the create form refused in three boxes does not count them at the top:\n{text}"
+    );
+    assert_eq!(
+        box_lines(&text),
+        [
+            "  ! Type a name.",
+            "  ! Old savings is archived. Pick another place, or unarchive that one first.",
+            "  ! Pick Joint or a name from the list.",
+        ],
+        "the lines under the boxes of the create form refused in three boxes"
+    );
+    assert_eq!(
+        text.matches("need a change").count(),
+        1,
+        "the count stands elsewhere than at the top:\n{text}"
+    );
+    insta::assert_snapshot!("account_new_7_refused_three_boxes", text);
+
+    let text = rendered(&edit_page_refused_in_two_boxes());
+    assert!(
+        has_line(&text, ">> Not saved. Two boxes need a change. <<"),
+        "the change form refused in two boxes does not count them at the top:\n{text}"
+    );
+    assert_eq!(
+        box_lines(&text).len(),
+        2,
+        "the lines under the boxes of the change form refused in two boxes:\n{text}"
+    );
+}
+
+/// The opening-balance form refused in one box says Not saved. One box needs a change. at the
+/// top and in two boxes Not saved. Two boxes need a change.; each box shows its line alone, the
+/// core's line without what was not done in front.
+///
+/// Proves: SPEC decision 248 as milestone 3 slice 0 builds it, words.md section 9: the opening balance form refused in one box says Not saved. One box needs a change. and in two boxes Not saved. Two boxes need a change., each box showing its line alone
+#[test]
+fn the_opening_balance_form_counts_the_refused_boxes_at_the_top() {
+    let day = OpeningBoxRefusal::Date(DateError::Empty);
+    let amount = OpeningBoxRefusal::Amount {
+        error: ParseMoneyError::Empty,
+        digits: MinorDigits::TWO,
+    };
+    assert_eq!(day.line(), "Pick the day.", "the line under Day");
+    assert_eq!(
+        amount.line(),
+        "Type the amount, as 1,234.56.",
+        "the line under Balance"
+    );
+    for (boxes, problems, top, lines) in [
+        (
+            1,
+            OpeningProblems {
+                date: problem(day.clone()),
+                amount: None,
+            },
+            ">> Not saved. One box needs a change. <<",
+            vec!["  ! Pick the day."],
+        ),
+        (
+            2,
+            OpeningProblems {
+                date: problem(day.clone()),
+                amount: problem(amount.clone()),
+            },
+            ">> Not saved. Two boxes need a change. <<",
+            vec!["  ! Pick the day.", "  ! Type the amount, as 1,234.56."],
+        ),
+    ] {
+        let page = opening_page(
+            checking_account(),
+            alert(Refusal::BoxesNeedAChange {
+                not_done: NotDone::Saved,
+                boxes,
+            }),
+            None,
+            opening_typed("", "", false),
+            problems,
+        );
+        let html = html_of(&page);
+        let text = rendered(&page);
+        let notice = top.trim_start_matches(">> ").trim_end_matches(" <<");
+        assert!(
+            html.contains(&format!(r#"<p class="notice" role="alert">{notice}</p>"#)),
+            "the count at the top of the form refused in {boxes} box(es) is no alert:\n{html}"
+        );
+        assert!(
+            has_line(&text, top),
+            "the form refused in {boxes} box(es) does not count them at the top:\n{text}"
+        );
+        assert_eq!(
+            box_lines(&text),
+            lines,
+            "the lines under the boxes of the form refused in {boxes} box(es)"
+        );
+        assert_eq!(
+            text.matches("Not saved.").count(),
+            1,
+            "what was not done stands elsewhere than at the top:\n{text}"
+        );
+    }
+}
+
+/// Under Name, the line for a name in use: on the create form, Assets already has Checking with
+/// the capitals sentence where only capitals differ, and Assets already has Old savings, which
+/// is archived, with or unarchive that one; on the change form that moves Holiday fund inside
+/// Savings, Savings already has Holiday fund with Pick another name or another place. The
+/// core's other forms of the line read as words.md has them.
+///
+/// Proves: Words.md sections 4 and 5: under Name, the line for a name in use with the capitals sentence, its archived form with or unarchive that one, and the change form's moved form with Pick another name or another place, as page-text snapshots
+#[test]
+fn the_name_in_use_line_in_each_form() {
+    let taken = |holder: &str, name: &str, archived: bool, capitals: bool, moves: bool| {
+        AccountError::NameTaken {
+            refused: created(Word::Account),
+            holder: holder.to_owned(),
+            name: name.to_owned(),
+            archived,
+            capitals,
+            moves,
+        }
+        .line()
+    };
+    for (line, expected) in [
+        (
+            taken("Assets", "Chequing", false, false, false),
+            "Assets already has Chequing. Pick another name.",
+        ),
+        (
+            taken("Assets", "Chequing", false, true, false),
+            "Assets already has Chequing. Capitals and extra spaces do not count. Pick another name.",
+        ),
+        (
+            taken("Assets", "Old savings", true, false, false),
+            "Assets already has Old savings, which is archived. Pick another name, or unarchive that one.",
+        ),
+        (
+            taken("Wallet · Alex", "Coins", false, false, false),
+            "Wallet · Alex already has Coins. Pick another name.",
+        ),
+        (
+            taken("Savings", "Holiday fund", false, false, true),
+            "Savings already has Holiday fund. Pick another name or another place.",
+        ),
+        (
+            taken("Savings", "Holiday fund", true, false, true),
+            "Savings already has Holiday fund, which is archived. Pick another name or another place, or unarchive that one.",
+        ),
+    ] {
+        assert_eq!(line.as_deref(), Some(expected), "a name-in-use line");
+    }
+
+    let typed = AccountTyped {
+        name: String::from("checking"),
+        inside: String::new(),
+        owner: String::from("1"),
+    };
+    let problems = AccountProblems {
+        name: taken("Assets", "Checking", false, true, false),
+        ..AccountProblems::default()
+    };
+    let text = rendered(&new_page(
+        assets_form(),
+        typed,
+        alert(Refusal::BoxesNeedAChange {
+            not_done: NotDone::Created,
+            boxes: 1,
+        }),
+        problems,
+    ));
+    assert_eq!(
+        box_lines(&text),
+        [
+            "  ! Assets already has Checking. Capitals and extra spaces do not count. Pick another name."
+        ],
+        "the create form refused for a name in use but for its capitals"
+    );
+
+    let text = rendered(&new_page_name_taken_archived());
+    assert_eq!(
+        box_lines(&text),
+        [
+            "  ! Assets already has Old savings, which is archived. Pick another name, or unarchive that one."
+        ],
+        "the create form refused for an archived account's name"
+    );
+    insta::assert_snapshot!("account_new_8_name_taken_archived", text);
+
+    let text = rendered(&edit_page_name_taken_moved());
+    assert_eq!(
+        box_lines(&text),
+        ["  ! Savings already has Holiday fund. Pick another name or another place."],
+        "the change form refused for the new place's name"
+    );
+    assert!(
+        has_line(&text, "[ Savings v ]")
+            && has_line(&text, ">> Not saved. One box needs a change. <<"),
+        "the change form refused for the new place's name does not keep Savings picked:\n{text}"
+    );
+    insta::assert_snapshot!("account_edit_9_name_taken_moved", text);
+}
+
+/// A create form handed the lines of the made-up household prints its pick list as the core
+/// hands them, after the section's own name: Chequing, Savings, Savings › Emergency fund · Sam,
+/// Savings › Holiday fund, Wallet · Alex, Wallet · Alex › Coins and Wallet · Alex › Trip kitty ·
+/// Joint.
+///
+/// Proves: Words.md section 2 as the template prints it: a create form handed the lines Wallet · Alex, Wallet · Alex › Coins and Wallet · Alex › Trip kitty · Joint prints each line of its pick list as the core hands it, after the section's own name, as a page-text snapshot; the rule that writes the lines is proven by the core's tests
+#[test]
+fn a_pick_list_names_a_person_only_where_it_changes() {
+    let page = new_page_with_persons();
+    let text = rendered(&page);
+    assert!(
+        has_line(
+            &text,
+            "  choices: Assets | Chequing | Savings | Savings › Emergency fund · Sam | Savings › Holiday fund | Wallet · Alex | Wallet · Alex › Coins | Wallet · Alex › Trip kitty · Joint"
+        ),
+        "the pick list under Inside does not print the lines as the core hands them:\n{text}"
+    );
+    let html = html_of(&page);
+    for (id, line) in [
+        (1, "Assets"),
+        (50, "Wallet · Alex"),
+        (51, "Wallet · Alex › Coins"),
+        (52, "Wallet · Alex › Trip kitty · Joint"),
+    ] {
+        assert!(
+            html.contains(&format!(r#"<option value="{id}">{line}</option>"#))
+                || html.contains(&format!(r#"<option value="{id}" selected>{line}</option>"#)),
+            "the pick list does not offer {line:?} for the number {id}:\n{html}"
+        );
+    }
+    insta::assert_snapshot!("account_new_9_places_with_persons", text);
+}
+
+/// The opening-balance form under Liabilities, Amount owed and It was in credit, refused in
+/// both boxes (a day after today, and a minus with the tick set) shows the count at the top and
+/// under each box the same line as the form under Assets refused the same way.
+///
+/// Proves: Words.md section 9: the form under Liabilities, Amount owed and It was in credit, refused in both boxes, shows the same lines under each box as under Assets and the count at the top, as a page-text snapshot
+#[test]
+fn the_opening_balance_form_under_liabilities_refused_in_both_boxes() {
+    let card = rendered(&opening_page_refused_in_both_boxes(card_account()));
+    let checking = rendered(&opening_page_refused_in_both_boxes(checking_account()));
+    let lines = [
+        "  ! That is after today, 2026-11-16. Pick today or an earlier day.",
+        "  ! A minus and the tick say the same thing. Use one of them.",
+    ];
+    assert_eq!(box_lines(&card), lines, "the lines under the card's boxes");
+    assert_eq!(
+        box_lines(&checking),
+        lines,
+        "the lines under the boxes under Assets"
+    );
+    for line in [
+        ">> Not saved. Two boxes need a change. <<",
+        "Amount owed",
+        "[x] It was in credit",
+        "Liabilities › Travel card",
+    ] {
+        assert!(
+            has_line(&card, line),
+            "the card's refused form does not say {line:?}:\n{card}"
+        );
+    }
+    assert!(
+        !card.contains("Balance") && !card.contains("overdrawn"),
+        "the card's refused form words its boxes as under Assets:\n{card}"
+    );
+    assert!(
+        has_line(&checking, "Balance") && has_line(&checking, "[x] It was overdrawn"),
+        "the refused form under Assets does not word its boxes as under Assets:\n{checking}"
+    );
+    insta::assert_snapshot!("opening_balance_14_refused_liabilities", card);
+}
+
+/// Every account and opening-balance page in every state, as text, by name.
+fn every_account_and_opening_balance_text() -> Vec<(String, String)> {
+    let mut pages: Vec<(String, String)> = every_account_page()
+        .into_iter()
+        .map(|(page, html)| (page.to_owned(), as_text(&html, View::Phone)))
+        .chain(
+            every_opening_balance_page("Checking")
+                .into_iter()
+                .map(|(page, html)| (page, as_text(&html, View::Phone))),
+        )
+        .collect();
+    let archived_meanwhile = OpeningBalanceError::ArchivedMeanwhile {
+        account: String::from("Assets:Checking"),
+        not_done: NotDone::Saved,
+    };
+    let more: Vec<(&str, String)> = vec![
+        ("Savings' page", rendered(&account_page(savings(), None))),
+        (
+            "Holiday fund's page just created",
+            rendered(&account_page(
+                holiday_fund(),
+                status(Notice::AccountCreated {
+                    name: String::from("Holiday fund"),
+                }),
+            )),
+        ),
+        (
+            "Opening Balances' page",
+            rendered(&account_page(opening_balances(), None)),
+        ),
+        (
+            "Valuation Changes' page",
+            rendered(&account_page(built_in(SystemKey::ValuationChanges), None)),
+        ),
+        (
+            "Uncategorized's page",
+            rendered(&account_page(built_in(SystemKey::Uncategorized), None)),
+        ),
+        ("Old gym's page", rendered(&account_page(old_gym(), None))),
+        (
+            "Savings' page with Jar archived inside",
+            rendered(&account_page(savings_with_an_archived_jar(), None)),
+        ),
+        (
+            "Checking's page after its opening balance was saved",
+            rendered(&account_page(
+                checking(),
+                status(Notice::OpeningBalanceSaved),
+            )),
+        ),
+        (
+            "the Travel card's page",
+            rendered(&account_page(travel_card(), None)),
+        ),
+        (
+            "Checking's page overdrawn",
+            rendered(&account_page(overdrawn_checking(), None)),
+        ),
+        (
+            "Checking's page archived meanwhile",
+            rendered(&account_page(
+                archived_checking(),
+                alert(archived_meanwhile),
+            )),
+        ),
+        (
+            "the create form under Expenses",
+            rendered(&new_page(
+                expenses_form(),
+                AccountTyped::default(),
+                None,
+                AccountProblems::default(),
+            )),
+        ),
+        (
+            "the change form of Groceries",
+            rendered(&edit_page(
+                groceries_form(),
+                typed_from(&groceries_form()),
+                None,
+                AccountProblems::default(),
+            )),
+        ),
+        (
+            "the change form of Opening Balances",
+            rendered(&edit_page(
+                opening_balances_form(),
+                typed_from(&opening_balances_form()),
+                None,
+                AccountProblems::default(),
+            )),
+        ),
+        (
+            "the archive page of an overdrawn account",
+            rendered(&not_yet_page(
+                overdrawn_checking(),
+                true,
+                &balance_not_zero(Kind::Asset, -3_520),
+            )),
+        ),
+        (
+            "the archive page of a card owed on",
+            rendered(&not_yet_page(
+                travel_card(),
+                true,
+                &balance_not_zero(Kind::Liability, 120_480),
+            )),
+        ),
+        (
+            "the archive page of a card in credit",
+            rendered(&not_yet_page(
+                travel_card_in_credit(),
+                true,
+                &balance_not_zero(Kind::Liability, -3_000),
+            )),
+        ),
+        (
+            "the opening-balance form under Liabilities",
+            rendered(&opening_page(
+                travel_card_account(),
+                None,
+                None,
+                OpeningTyped::default(),
+                OpeningProblems::default(),
+            )),
+        ),
+        (
+            "the opening-balance form under Liabilities refused in both boxes",
+            rendered(&opening_page_refused_in_both_boxes(card_account())),
+        ),
+        (
+            "the card's Remove page",
+            rendered(&remove_page(
+                card_account(),
+                card_opening_balance(),
+                false,
+                None,
+            )),
+        ),
+    ];
+    pages.extend(more.into_iter().map(|(page, text)| (page.to_owned(), text)));
+    pages
+}
+
+/// Whether `text` writes a place with a colon: a colon directly between two names, with no
+/// space before it and none after it, such as `Assets:Checking`. A label's colon, followed by a
+/// space or ending its line (`Inside: Savings`, `Trail:`), is none, and so is the colon a line
+/// names as a sign in brackets, `(:)`.
+fn writes_a_place_with_a_colon(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    chars.windows(3).any(|three| {
+        three[1] == ':'
+            && !three[0].is_whitespace()
+            && !three[2].is_whitespace()
+            && (three[0], three[2]) != ('(', ')')
+    })
+}
+
+/// No page text of the account and opening-balance pages in any state writes a place with a
+/// colon: every place stands with the angle, and a colon stands only after a label.
+///
+/// Proves: Milestone 3 slice 0 item 3 and assumption 5, words.md section 2 item 1: no page text of the account and opening balance pages in any state holds a full place written with a colon, such as Assets:Checking; a place's colon is a colon directly between two names with no space after it, so a label's colon in a page text (Inside: Savings, Trail:) is none
+#[test]
+fn no_page_text_writes_a_place_with_a_colon() {
+    assert!(
+        writes_a_place_with_a_colon("Inside: Assets:Checking\n")
+            && !writes_a_place_with_a_colon(
+                "Trail: Accounts\nInside: Savings\nDay:\nA name cannot hold a colon (:).\n"
+            ),
+        "the colon's rule does not tell a place from a label"
+    );
+    let pages = every_account_and_opening_balance_text();
+    assert!(pages.len() > 40, "too few page states: {}", pages.len());
+    for (page, text) in pages {
+        assert!(
+            !writes_a_place_with_a_colon(&text),
+            "{page} writes a place with a colon:\n{text}"
+        );
+    }
+}
+
+/// On every form and confirmation of the account and opening-balance pages in every state the
+/// yellow button is one word, Create, Save, Archive, Unarchive or Remove, the clash pages' Save
+/// mine aside, and the outlined Cancel stands beside it, after it in the HTML and in the same
+/// row of buttons.
+///
+/// Proves: SPEC decision 248 and milestone 3 slice 0 item 7: on every form and confirmation of the account and opening balance pages in every state the yellow button is one word (Create, Save, Archive, Unarchive, Remove), Save mine on a clash page aside, with the outlined Cancel beside it
+#[test]
+fn every_yellow_button_of_the_account_pages_is_one_word() {
+    let mut pages: Vec<(String, String, &str)> = vec![
+        (
+            String::from("the create form"),
+            html_of(&new_page(
+                assets_form(),
+                AccountTyped::default(),
+                None,
+                AccountProblems::default(),
+            )),
+            "Create",
+        ),
+        (
+            String::from("the create form under Expenses"),
+            html_of(&new_page(
+                expenses_form(),
+                AccountTyped::default(),
+                None,
+                AccountProblems::default(),
+            )),
+            "Create",
+        ),
+        (
+            String::from("the create form opened inside Savings"),
+            html_of(&new_page_inside_savings()),
+            "Create",
+        ),
+        (
+            String::from("the create form refused in three boxes"),
+            html_of(&new_page_refused_in_three_boxes()),
+            "Create",
+        ),
+        (
+            String::from("the create form refused for an archived account's name"),
+            html_of(&new_page_name_taken_archived()),
+            "Create",
+        ),
+        (
+            String::from("the change form"),
+            html_of(&edit_page(
+                savings_form(),
+                typed_from(&savings_form()),
+                None,
+                AccountProblems::default(),
+            )),
+            "Save",
+        ),
+        (
+            String::from("the change form of a category"),
+            html_of(&edit_page(
+                groceries_form(),
+                typed_from(&groceries_form()),
+                None,
+                AccountProblems::default(),
+            )),
+            "Save",
+        ),
+        (
+            String::from("the name-only form of a built-in account"),
+            html_of(&edit_page(
+                opening_balances_form(),
+                typed_from(&opening_balances_form()),
+                None,
+                AccountProblems::default(),
+            )),
+            "Save",
+        ),
+        (
+            String::from("the name-only form of an archived account"),
+            html_of(&edit_page(
+                old_savings_form(true),
+                typed_from(&old_savings_form(true)),
+                None,
+                AccountProblems::default(),
+            )),
+            "Save",
+        ),
+        (
+            String::from("the change form refused in two boxes"),
+            html_of(&edit_page_refused_in_two_boxes()),
+            "Save",
+        ),
+        (
+            String::from("the change form refused for the new place's name"),
+            html_of(&edit_page_name_taken_moved()),
+            "Save",
+        ),
+        (
+            String::from("the clash page on the name"),
+            html_of(&clash_on_the_name()),
+            "Save mine",
+        ),
+        (
+            String::from("the clash page on the place and the owner"),
+            html_of(&clash_page_on_place_and_owner()),
+            "Save mine",
+        ),
+        (
+            String::from("the archive page of an account"),
+            html_of(&confirm_page(old_savings(false), true)),
+            "Archive",
+        ),
+        (
+            String::from("the archive page of a category"),
+            html_of(&confirm_page(groceries(), true)),
+            "Archive",
+        ),
+        (
+            String::from("the unarchive page"),
+            html_of(&confirm_page(old_savings(true), false)),
+            "Unarchive",
+        ),
+        (
+            String::from("the opening-balance form under Liabilities refused in both boxes"),
+            html_of(&opening_page_refused_in_both_boxes(card_account())),
+            "Save",
+        ),
+    ];
+    for (what, html) in every_opening_balance_page("Checking") {
+        let expected = if what.contains("meanwhile") {
+            "Save mine"
+        } else if what.starts_with("the confirmation") {
+            "Remove"
+        } else {
+            "Save"
+        };
+        pages.push((what, html, expected));
+    }
+    let one_word = ["Create", "Save", "Archive", "Unarchive", "Remove"];
+    for (page, html, expected) in pages {
+        assert!(
+            expected == "Save mine" || one_word.contains(&expected),
+            "the expected yellow button of {page} is not one word: {expected}"
+        );
+        assert_eq!(
+            yellow_buttons(&html),
+            [expected],
+            "the yellow buttons of {page}"
+        );
+        assert!(
+            expected == "Save mine" || !(page.contains("clash") || page.contains("meanwhile")),
+            "the clash page {page} does not offer Save mine"
+        );
+        let yellow = html
+            .find(&format!(">{expected}</button>"))
+            .unwrap_or_else(|| panic!("the yellow button of {page} is no button:\n{html}"));
+        let cancel = html[yellow..]
+            .find(">Cancel</a>")
+            .map(|at| yellow + at)
+            .unwrap_or_else(|| panic!("no Cancel after the yellow button of {page}:\n{html}"));
+        let between = &html[yellow..cancel];
+        assert!(
+            !between.contains("</div>") && between.contains(r#"<a class="button outline" href=""#),
+            "Cancel does not stand outlined beside the yellow button of {page}:\n{html}"
+        );
+    }
 }

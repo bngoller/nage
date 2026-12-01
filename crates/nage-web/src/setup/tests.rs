@@ -132,3 +132,70 @@ fn every_problem_of_a_form_is_found_at_once() {
         "the second box of a password typed the same twice"
     );
 }
+
+/// The set-up form's line at the top, as built until slice 0a.
+const SETUP_NOT_DONE: &str = "Nage was not set up, because some of the boxes below need a change. Each one says what to change; then send the form again.";
+
+/// A form with the angle or the middle dot in the book name, the username or the display name
+/// is refused, the shared name line naming the sign as itself under that box alone, with the
+/// set-up page's top line as built and no line under any other box; the colon's line stays as
+/// it reads; signs that only look like the two, a bullet and a guillemet, are taken.
+///
+/// Proves: INV-10 as amended and words.md section 3: the set-up form with the angle or the middle dot in the book name, the username or the display name is refused, the shared name line naming the sign as itself under that box alone, the set-up page's top line and every other line as built
+#[test]
+fn a_name_with_the_angle_or_the_middle_dot_is_refused_under_its_box() {
+    let signs = [
+        ("Our › book", "A name cannot hold the sign ›. Use a dash."),
+        ("Our · book", "A name cannot hold the sign ·. Use a dash."),
+        ("Our: book", "A name cannot hold a colon (:). Use a dash."),
+    ];
+    for (typed, line) in signs {
+        for name_box in ["book_name", "username", "display_name"] {
+            let mut form = good();
+            let mut expected = SetupProblems {
+                notice: Some(String::from(SETUP_NOT_DONE)),
+                ..SetupProblems::default()
+            };
+            match name_box {
+                "book_name" => {
+                    form.book_name = typed.to_owned();
+                    expected.book_name = Some(line.to_owned());
+                }
+                "username" => {
+                    form.username = typed.to_owned();
+                    expected.username = Some(line.to_owned());
+                }
+                _ => {
+                    form.display_name = typed.to_owned();
+                    expected.display_name = Some(line.to_owned());
+                }
+            }
+            let problems = check(&form).map(|_| ()).unwrap_err();
+            assert_eq!(
+                *problems, expected,
+                "the problems of a form with {typed:?} as its {name_box}"
+            );
+            let shown = view(&form);
+            assert_eq!(
+                (shown.book_name, shown.username, shown.display_name),
+                (form.book_name, form.username, form.display_name),
+                "the names a refused form shows again"
+            );
+        }
+    }
+    assert_eq!(
+        Refusal::SetupNotDone.to_string(),
+        SETUP_NOT_DONE,
+        "the set-up page's top line"
+    );
+
+    for lookalike in ["Sam • Alex", "Our « book »"] {
+        let mut form = good();
+        form.book_name = lookalike.to_owned();
+        form.display_name = lookalike.to_owned();
+        assert!(
+            check(&form).is_ok(),
+            "a name with a sign that only looks like the angle or the middle dot is refused: {lookalike:?}"
+        );
+    }
+}

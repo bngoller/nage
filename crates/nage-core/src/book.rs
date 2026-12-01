@@ -20,8 +20,9 @@ pub struct Book {
 }
 
 /// Writes the book row at `now` (W1 step 3, INV-5's Core half): refused as `AlreadyInitialized`
-/// when a row exists; the name is normalized and checked (`fold::checked_name`, a colon
-/// refused); the currency's code and digits come from the table entry the caller chose.
+/// when a row exists; the name is normalized and checked (`fold::checked_name`, a colon, the
+/// angle and the middle dot refused); the currency's code and digits come from the table entry
+/// the caller chose.
 pub async fn create_book(
     tx: &mut WriteTransaction,
     now: Timestamp,
@@ -75,9 +76,10 @@ pub async fn book(conn: &mut sqlx::SqliteConnection) -> Result<Option<Book>, Boo
     .transpose()
 }
 
-/// Why the book could not be written or read (decisions 96 and 114). The two refusals
-/// (`AlreadyInitialized`, `Name`) say what was refused, why and what to do (decision 102); a
-/// corrupt book row and a database failure are not refusals and pass their message on.
+/// Why the book could not be written or read (decisions 96 and 114). `AlreadyInitialized` says
+/// what was refused, why and what to do (decision 102); a book name refused by the name rule is
+/// the line under its box ([`NameError::line`], milestone 3 slice 0); a corrupt book row and a
+/// database failure are not refusals and pass their message on.
 #[derive(Debug)]
 pub enum BookError {
     /// The book row exists already (INV-5: the currency is set once).
@@ -96,12 +98,7 @@ impl fmt::Display for BookError {
             Self::AlreadyInitialized => f.write_str(
                 "The book was not set up because Nage already holds a book here, and a book is set up only once, since its currency never changes. Sign in to use that book; to start another one, run Nage with a new, empty data directory.",
             ),
-            Self::Name(error) => write!(
-                f,
-                "The book was not set up because the book name {}. {}",
-                name_reason(*error),
-                name_remedy("book name", *error)
-            ),
+            Self::Name(error) => f.write_str(&error.line()),
             Self::Corrupt(what) => write!(f, "the book row is corrupt: {what}"),
             Self::Database(error) => write!(f, "database error: {error}"),
         }
@@ -111,7 +108,9 @@ impl fmt::Display for BookError {
 impl BookError {
     /// The refusal's three parts (decision 150), which join into the sentence `Display` writes
     /// above (`Display` keeps it as a literal of its own, and the words tests hold the two equal);
-    /// `None` for a corrupt book row or a database failure, which are not refusals.
+    /// `None` for a corrupt book row or a database failure, which are not refusals, and for a book
+    /// name refused by the name rule, whose sentence is the line under its box since milestone 3
+    /// slice 0 ([`NameError::line`]).
     pub fn parts(&self) -> Option<Parts> {
         const WHAT: &str = "The book was not set up";
         match self {
@@ -120,12 +119,7 @@ impl BookError {
                 "Nage already holds a book here, and a book is set up only once, since its currency never changes",
                 "Sign in to use that book; to start another one, run Nage with a new, empty data directory.",
             )),
-            Self::Name(error) => Some(Parts::new(
-                WHAT,
-                format!("the book name {}", name_reason(*error)),
-                name_remedy("book name", *error),
-            )),
-            Self::Corrupt(_) | Self::Database(_) => None,
+            Self::Name(_) | Self::Corrupt(_) | Self::Database(_) => None,
         }
     }
 
@@ -161,5 +155,5 @@ impl From<sqlx::Error> for BookError {
 }
 
 use crate::fold;
-use crate::users::{name_at_the_terminal, name_reason, name_remedy};
+use crate::users::name_at_the_terminal;
 use crate::words::{AtTheTerminal, Parts};

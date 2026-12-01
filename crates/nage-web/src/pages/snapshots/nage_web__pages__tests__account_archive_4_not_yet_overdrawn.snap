@@ -1,0 +1,16 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > Checking > Archive
+
+# Archive Checking?
+
+Assets › Checking · Sam
+
+Not yet. It is overdrawn by 35.20, and only an account at zero can be archived.
+
+( Back )

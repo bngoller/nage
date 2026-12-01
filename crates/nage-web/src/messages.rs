@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use nage_core::accounts::Word;
+use nage_core::words::NotDone;
 
 #[cfg(test)]
 mod tests;
@@ -62,12 +62,11 @@ pub enum Refusal {
     /// The appearance form named a choice the menu does not offer, which the menu's own
     /// buttons never do: the page of the 422 of `POST /theme`.
     UnknownTheme,
-    /// Above a refused create form (decision 132): nothing was written.
-    AccountNotCreated { word: Word },
-    /// Above a refused change form (decision 134): nothing was written.
-    AccountNotSaved { word: Word },
-    /// Above a refused opening-balance form (decision 141): nothing was written.
-    OpeningBalanceNotSaved,
+    /// Above a refused account form or opening-balance form (decision 248 as milestone 3 slice
+    /// 0 builds it): what was not done (`Not created.` on the create form, `Not saved.` on the
+    /// change form and the opening balance's) and how many boxes need a change, the count as a
+    /// word, `Not created. Two boxes need a change.`; nothing was written.
+    BoxesNeedAChange { not_done: NotDone, boxes: usize },
 }
 
 impl fmt::Display for Refusal {
@@ -126,23 +125,17 @@ impl fmt::Display for Refusal {
             Self::UnknownTheme => f.write_str(
                 "Nage did not change the appearance because the form asked for one that the menu does not offer. Go back to Nage and choose Automatic, Light or Dark in the menu.",
             ),
-            Self::AccountNotCreated { word } => write!(
-                f,
-                "The {word} was not created, because some of the boxes below need a change. Each one says what to change; then send the form again."
-            ),
-            Self::AccountNotSaved { word } => write!(
-                f,
-                "The {word} was not saved, because some of the boxes below need a change. Each one says what to change; then send the form again."
-            ),
-            Self::OpeningBalanceNotSaved => f.write_str(
-                "The opening balance was not saved, because some of the boxes below need a change. Each one says what to change; then send the form again.",
-            ),
+            Self::BoxesNeedAChange { not_done, boxes } => {
+                f.write_str(&not_done.boxes_need_a_change(*boxes))
+            }
         }
     }
 }
 
-/// A confirmation a page shows, once (decision 117).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A confirmation a page shows, once (decision 117). The line after a change names the thing
+/// (milestone 3 slice 0, words.md section 7): an account or a category by the name it has now,
+/// bare, as its page names it in its heading, `Holiday fund created.`
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
     /// One's own password was changed and the other devices were signed out (decision 112):
     /// on the change-password page, after an accepted change.
@@ -150,14 +143,15 @@ pub enum Notice {
     /// The person signed out (decision 106): on the sign-in page, so that a sign-out on a
     /// shared device is seen to have worked.
     SignedOut,
-    /// An account or category was created (decision 132): on its page.
-    AccountCreated { word: Word },
-    /// An account or category was changed (decision 134): on its page.
-    AccountChanged { word: Word },
+    /// An account or category was created (decision 132): on its page, `name` its own name.
+    AccountCreated { name: String },
+    /// An account or category was changed (decision 134): on its page, `name` the name it has
+    /// now.
+    AccountChanged { name: String },
     /// An account or category was archived (decision 135): on its page.
-    AccountArchived { word: Word },
+    AccountArchived { name: String },
     /// An account or category was unarchived (decision 135): on its page.
-    AccountUnarchived { word: Word },
+    AccountUnarchived { name: String },
     /// An account's opening balance was entered or changed (decision 146): on its page.
     OpeningBalanceSaved,
     /// An account's opening balance was removed (decision 146): on its page.
@@ -171,12 +165,12 @@ impl fmt::Display for Notice {
                 "Your password was changed. Every other device that was signed in as you has been signed out; this one stays signed in.",
             ),
             Self::SignedOut => f.write_str("You are signed out."),
-            Self::AccountCreated { word } => write!(f, "This {word} was created."),
-            Self::AccountChanged { word } => write!(f, "This {word} was changed."),
-            Self::AccountArchived { word } => write!(f, "This {word} was archived."),
-            Self::AccountUnarchived { word } => write!(f, "This {word} was unarchived."),
-            Self::OpeningBalanceSaved => f.write_str("The opening balance was saved."),
-            Self::OpeningBalanceRemoved => f.write_str("The opening balance was removed."),
+            Self::AccountCreated { name } => write!(f, "{name} created."),
+            Self::AccountChanged { name } => write!(f, "{name} changed."),
+            Self::AccountArchived { name } => write!(f, "{name} archived."),
+            Self::AccountUnarchived { name } => write!(f, "{name} unarchived."),
+            Self::OpeningBalanceSaved => f.write_str("Opening balance saved."),
+            Self::OpeningBalanceRemoved => f.write_str("Opening balance removed."),
         }
     }
 }

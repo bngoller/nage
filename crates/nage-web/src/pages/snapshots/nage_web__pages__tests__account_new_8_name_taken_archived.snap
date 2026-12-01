@@ -1,0 +1,28 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > New account
+
+>> Not created. One box needs a change. <<
+
+# New account under Assets
+
+Name
+[ Old savings_____________ ]
+  ! Assets already has Old savings, which is archived. Pick another name, or unarchive that one.
+
+Inside
+[ Assets v ]
+  choices: Assets | Cash · Alex | Checking · Sam | Savings | Savings › Emergency fund | Savings › Holiday fund · Alex
+
+Owner
+[ Joint v ]
+  choices: Joint | Alex | Sam
+
+( Create )
+
+( Cancel )

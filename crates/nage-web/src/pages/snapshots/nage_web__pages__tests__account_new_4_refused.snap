@@ -7,18 +7,18 @@ Nage                                  ( Menu )
 
 Trail: Accounts > New category
 
->> The category was not created, because some of the boxes below need a change. Each one says what to change; then send the form again. <<
+>> Not created. One box needs a change. <<
 
 # New category under Expenses
 
 Name
 [ Bills: Hydro____________ ]
-  ! The category was not created because its name contains a colon (:). Nage uses the colon to write where a thing sits, as in Expenses:Groceries. Use another sign, such as a dash, then create it again.
+  ! A name cannot hold a colon (:). Use a dash.
 
 Inside
-[ Directly under Expenses v ]
-  choices: Directly under Expenses | Expenses:Food | Expenses:Food:Groceries | Expenses:Food:Restaurants | Expenses:Pet food | Expenses:Rent
+[ Expenses v ]
+  choices: Expenses | Food | Food › Groceries | Food › Restaurants | Pet food | Rent
 
-( Create category )
+( Create )
 
--> Back to Accounts
+( Cancel )

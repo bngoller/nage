@@ -636,18 +636,17 @@ async fn create_book_stores_the_currency_once_and_checks_the_name() {
 }
 
 /// Every refusal of the user operation, of the book operation and of setup says what was
-/// refused, why and what to do instead, naming its subject (the username, the display name, the
-/// password, the admin who adds the user, the book, the book name); a name the rules refuse
-/// keeps `NameError`'s own wording inside the message, which slice 7 rewords with the account
-/// messages, except a name that is too long, which the message words as what went wrong; no
-/// two refusals share a message; a second set-up reads the same from setup and from
-/// the book operation; a corrupt book row and a database failure are not refusals and pass
-/// their message on. The test prints each moment with its message
-/// (`cargo test -p nage-core --test setup refusals_explain -- --nocapture` shows them).
+/// refused, why and what to do instead, naming its subject (the password, the admin who adds the
+/// user, the book); a name the rules refuse, a username, a display name or a book name, is the
+/// line under its box, the one set of lines every name box shows (milestone 3 slice 0); no two
+/// other refusals share a message; a second set-up reads the same from setup and from the book
+/// operation; a corrupt book row and a database failure are not refusals and pass their message
+/// on. The test prints each moment with its message (`cargo test -p nage-core --test setup
+/// refusals_explain -- --nocapture` shows them).
 ///
-/// Proves: decisions 102 and 114 (the eight user refusals and the book's, each in its three
-/// parts; a name that is too long worded by the user and book messages themselves; a failure
-/// of the database or of the book row passes the inner error's message on).
+/// Proves: decisions 102 and 114 (the user refusals and the book's, each in its three parts but
+/// a name's, which is the shared name line of milestone 3 slice 0; a failure of the database or
+/// of the book row passes the inner error's message on).
 #[test]
 fn setup_user_and_book_refusals_explain_themselves() {
     let cases: [(&str, &str, String, &str); 17] = [
@@ -655,55 +654,55 @@ fn setup_user_and_book_refusals_explain_themselves() {
             "BookError::Name",
             "On the set-up page, the book name box is left empty.",
             BookError::Name(NameError::Empty).to_string(),
-            "The book was not set up because the book name is empty. Enter a book name, then try again.",
+            "Type a name.",
         ),
         (
             "BookError::Name",
             "`nage init` is given a book name of 70 characters.",
             BookError::Name(NameError::TooLong { chars: 70 }).to_string(),
-            "The book was not set up because the book name is longer than 64 characters (it has 70). Shorten the book name, then try again.",
+            "A name can have up to 64 characters. This one has 70.",
         ),
         (
             "BookError::Name",
             "A book name is pasted into the set-up page with a line break in it.",
             BookError::Name(NameError::Control).to_string(),
-            "The book was not set up because the book name contains a tab, a line break or another character that cannot be shown. Type the book name again on one line, then try again.",
+            "This name holds a sign that cannot be shown, such as a tab. Type it again.",
         ),
         (
             "UserError::Username",
             "On the set-up page, the username box is left empty.",
             UserError::Username(NameError::Empty).to_string(),
-            "The user was not created because the username is empty. Enter a username, then try again.",
+            "Type a name.",
         ),
         (
             "UserError::Username",
             "`nage user add` is given a username of 70 characters.",
             UserError::Username(NameError::TooLong { chars: 70 }).to_string(),
-            "The user was not created because the username is longer than 64 characters (it has 70). Shorten the username, then try again.",
+            "A name can have up to 64 characters. This one has 70.",
         ),
         (
             "UserError::Username",
             "A username is pasted into the set-up page with a tab in the middle.",
             UserError::Username(NameError::Control).to_string(),
-            "The user was not created because the username contains a tab, a line break or another character that cannot be shown. Type the username again on one line, then try again.",
+            "This name holds a sign that cannot be shown, such as a tab. Type it again.",
         ),
         (
             "UserError::DisplayName",
             "On the set-up page, the display name box is left empty.",
             UserError::DisplayName(NameError::Empty).to_string(),
-            "The user was not created because the display name is empty. Enter a display name, then try again.",
+            "Type a name.",
         ),
         (
             "UserError::DisplayName",
             "`nage user add` is given a display name of 70 characters.",
             UserError::DisplayName(NameError::TooLong { chars: 70 }).to_string(),
-            "The user was not created because the display name is longer than 64 characters (it has 70). Shorten the display name, then try again.",
+            "A name can have up to 64 characters. This one has 70.",
         ),
         (
             "UserError::DisplayName",
             "A display name is pasted into the set-up page with a line break in it.",
             UserError::DisplayName(NameError::Control).to_string(),
-            "The user was not created because the display name contains a tab, a line break or another character that cannot be shown. Type the display name again on one line, then try again.",
+            "This name holds a sign that cannot be shown, such as a tab. Type it again.",
         ),
         (
             "UserError::UsernameTaken",
@@ -754,16 +753,30 @@ fn setup_user_and_book_refusals_explain_themselves() {
             "BookError::Name",
             "A book name with a colon is typed on the set-up page or given to `nage init --book-name`.",
             BookError::Name(NameError::Colon).to_string(),
-            "The book was not set up because the book name contains a colon (:). Remove the colon from the book name, then try again.",
+            "A name cannot hold a colon (:). Use a dash.",
         ),
     ];
-    let mut messages = Vec::new();
+    // A name refused is the line under its box, the same for every name box (milestone 3 slice
+    // 0); the other refusals never share a message, with each other or with a name's line.
+    let names = [
+        "BookError::Name",
+        "UserError::Username",
+        "UserError::DisplayName",
+    ];
+    let mut messages: Vec<(&str, String)> = Vec::new();
     for (variant, moment, message, expected) in &cases {
         println!("[{variant}] {moment} => {message}");
         assert_eq!(message, expected, "the message of {variant}");
-        messages.push(message.clone());
+        let refusal = if names.contains(variant) {
+            "a name"
+        } else {
+            *variant
+        };
+        messages.push((refusal, message.clone()));
     }
-    let mut distinct = messages.clone();
+    messages.sort();
+    messages.dedup();
+    let mut distinct: Vec<&String> = messages.iter().map(|(_, message)| message).collect();
     distinct.sort();
     distinct.dedup();
     assert_eq!(
@@ -803,4 +816,97 @@ fn setup_user_and_book_refusals_explain_themselves() {
             "a database failure is not a refusal"
         );
     }
+}
+
+/// The name box `error` refused, with the box's subject, when `error` is a name refused by the
+/// name rule: the book name, the username or the display name.
+fn name_refused(error: &SetupError) -> Option<(&'static str, NameError)> {
+    match error {
+        SetupError::Book(BookError::Name(error)) => Some(("book name", *error)),
+        SetupError::User(UserError::Username(error)) => Some(("username", *error)),
+        SetupError::User(UserError::DisplayName(error)) => Some(("display name", *error)),
+        _ => None,
+    }
+}
+
+/// A book name, a username and a display name the name rule refuses, typed into the set-up,
+/// are each refused in their own box with the one line every name box shows: nothing typed, too
+/// long (the count of what was typed), a sign that cannot be shown, a colon, the angle and the
+/// middle dot, each sign named as itself (the middle dot also when typed as the Greek ano
+/// teleia, which reads as it); the refusal has no three parts, its own error and the set-up's
+/// say the same line, and nothing is set up.
+///
+/// Proves: Milestone 3 slice 0 item 4 and words.md section 3: a book name, a username and a display name refused by the name rule, also through the set-up, give the one line every name box shows, both signs named as themselves, and have no three parts
+#[tokio::test]
+async fn the_set_up_name_boxes_get_the_shared_name_lines() {
+    let (_dir, storage) = open_migrated().await;
+    let seventy = "n".repeat(70);
+    let cases: [(&str, NameError, &str); 7] = [
+        ("   ", NameError::Empty, "Type a name."),
+        (
+            &seventy,
+            NameError::TooLong { chars: 70 },
+            "A name can have up to 64 characters. This one has 70.",
+        ),
+        (
+            "Home\tbooks",
+            NameError::Control,
+            "This name holds a sign that cannot be shown, such as a tab. Type it again.",
+        ),
+        (
+            "Bills: Hydro",
+            NameError::Colon,
+            "A name cannot hold a colon (:). Use a dash.",
+        ),
+        (
+            "Home \u{203A} Away",
+            NameError::Angle,
+            "A name cannot hold the sign ›. Use a dash.",
+        ),
+        (
+            "Sam \u{00B7} Alex",
+            NameError::MiddleDot,
+            "A name cannot hold the sign ·. Use a dash.",
+        ),
+        (
+            "Sam \u{0387} Alex",
+            NameError::MiddleDot,
+            "A name cannot hold the sign ·. Use a dash.",
+        ),
+    ];
+    for subject in ["book name", "username", "display name"] {
+        for (typed, expected, line) in &cases {
+            let mut set_up = standard_setup(false);
+            match subject {
+                "book name" => set_up.book_name = (*typed).to_owned(),
+                "username" => set_up.admin.username = (*typed).to_owned(),
+                _ => set_up.admin.display_name = (*typed).to_owned(),
+            }
+            let label = format!("the {subject} {typed:?}");
+            let mut tx = begin(&storage, &label).await;
+            let error = match setup::initialize(&mut tx, now(), &set_up).await {
+                Ok(initialized) => panic!("{label} was set up: {initialized:?}"),
+                Err(error) => error,
+            };
+            roll_back(tx, &label).await;
+            assert_eq!(
+                name_refused(&error),
+                Some((subject, *expected)),
+                "{label}: {error:?}"
+            );
+            assert_eq!(error.to_string(), *line, "{label}: the set-up's line");
+            assert_eq!(expected.line(), *line, "{label}: the name box's line");
+            let own = match &error {
+                SetupError::Book(error) => (error.to_string(), error.parts()),
+                SetupError::User(error) => (error.to_string(), error.parts()),
+                other => panic!("{label}: {other:?}"),
+            };
+            assert_eq!(own, (String::from(*line), None), "{label}: its own error");
+            assert!(error.parts().is_none(), "{label} has three parts");
+        }
+    }
+    let mut conn = reader(&storage).await;
+    assert_eq!(held(&mut conn).await, (0, 0, None), "something was set up");
+    drop(conn);
+    storage.close().await;
 }

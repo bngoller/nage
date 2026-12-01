@@ -1,28 +1,26 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&account_page(checking(), status(Notice::OpeningBalanceSaved)))"
+expression: rendered(&saved)
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
 
 Trail: Accounts > Checking
 
->> The opening balance was saved. <<
+>> Opening balance saved. <<
 
 # Checking
 
-Assets:Checking
+Assets › Checking · Sam
 
 Owner: [Sam]
 Balance: 2,480.15
 Opening balance: 2,480.15 on 2026-09-30
 
-( Change opening balance )
+( Opening balance )
 
 ( Change account )
 
-( New account inside Checking )
+( Add sub-account )
 
 ( Archive )
-
-Nage never deletes an account. To fix a typo, change its name; to stop using it, archive it. An archived account can be unarchived at any time.

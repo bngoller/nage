@@ -29,6 +29,7 @@ use nage_core::transactions::{
     save_opening_balance_form,
 };
 use nage_core::users::UserId;
+use nage_core::words::{NotDone, TwoParts};
 
 use common::{
     LATER_SECOND, NOW_TEXT, TOMORROW_TEXT, account_named, assert_sound, begin, check_report,
@@ -532,7 +533,8 @@ async fn create_opening_balance_refuses_accounts_that_cannot_have_one() {
     assert!(
         matches!(
             &error,
-            OpeningBalanceError::ArchivedAccount { account } if account == "Assets:Cash"
+            OpeningBalanceError::ArchivedAccount { account, not_done: NotDone::Saved }
+                if account == "Assets:Cash"
         ),
         "an archived account: {error:?}"
     );
@@ -1183,7 +1185,8 @@ async fn edit_opening_balance_refuses_what_the_create_refuses_and_an_archived_ac
     assert!(
         matches!(
             &error,
-            OpeningBalanceError::ArchivedAccount { account } if account == "Assets:Savings"
+            OpeningBalanceError::ArchivedAccount { account, not_done: NotDone::Saved }
+                if account == "Assets:Savings"
         ),
         "an edit on an archived account: {error:?}"
     );
@@ -1202,7 +1205,8 @@ async fn edit_opening_balance_refuses_what_the_create_refuses_and_an_archived_ac
     assert!(
         matches!(
             &error,
-            OpeningBalanceError::ArchivedAccount { account } if account == "Assets:Savings"
+            OpeningBalanceError::ArchivedAccount { account, not_done: NotDone::Saved }
+                if account == "Assets:Savings"
         ),
         "an amount edit on an archived account: {error:?}"
     );
@@ -1330,11 +1334,10 @@ async fn remove_opening_balance_deletes_softly_and_frees_the_account() {
             ),
             "a removal naming the removed entry at version {expected_version}: {error:?}"
         );
-        assert!(
-            error
-                .to_string()
-                .starts_with("The opening balance was not removed because it was already removed"),
-            "a removal is told it was not removed: {error}"
+        assert_eq!(
+            error.to_string(),
+            "Not removed. It was removed already.",
+            "a removal is told it was not removed"
         );
     }
     assert_eq!(read(&mut tx, checking).await, Some(again));
@@ -1424,11 +1427,10 @@ async fn remove_opening_balance_refuses_unknown_stale_and_archived() {
             ),
             "a removal naming version {expected_version}: {error:?}"
         );
-        assert!(
-            error.to_string().starts_with(
-                "The opening balance of Assets:Checking was not removed because it was changed"
-            ),
-            "a removal is told it was not removed: {error}"
+        assert_eq!(
+            error.to_string(),
+            "Not removed. It was changed while you were working.",
+            "a removal is told it was not removed"
         );
     }
     assert_eq!(
@@ -1482,7 +1484,8 @@ async fn remove_opening_balance_refuses_unknown_stale_and_archived() {
     assert!(
         matches!(
             &error,
-            OpeningBalanceError::ArchivedAccount { account } if account == "Assets:Savings"
+            OpeningBalanceError::ArchivedAccount { account, not_done: NotDone::Removed }
+                if account == "Assets:Savings"
         ),
         "a removal on an archived account: {error:?}"
     );
@@ -1534,27 +1537,24 @@ async fn a_stored_amount_without_a_natural_sign_is_read_as_corrupt() {
     assert!(matches!(error, OpeningBalanceError::Corrupt), "{error:?}");
     assert_eq!(
         error.to_string(),
-        "The opening balance could not be read because what is stored for it is damaged: it holds an amount Nage cannot show. Ask whoever looks after Nage to run nage check and to restore a backup if it reports a problem.",
+        "Nage cannot read this opening balance. What is stored for it is damaged. Ask whoever looks after Nage to run nage check and, if it reports a problem, to restore a backup.",
         "no entry number (decision 145)"
     );
     roll_back(tx, "a planted amount").await;
     storage.close().await;
 }
 
-/// Every refusal of the opening-balance operations says what was not done, why, and what to do
-/// instead, in plain words, but a clash's, which ends after the why (decision 145); one that can
-/// stand at the top of a page names the account by its full name, one that can stand under a box
-/// names none, and none prints a number a request chose; the amounts are in natural sign as SPEC
-/// 6.10 displays them, with the dates involved; no two refusals share a message; the
-/// failures of the chart, of the book row and of the database pass the inner error's message
-/// on whole, a database failure named as one. The test prints each moment with its message
-/// (`cargo test -p nage-core --test opening_balance opening_balance_refusals -- --nocapture`
-/// shows them).
+/// Every refusal of the opening-balance operations says what was not done and its line, the
+/// reason and what to do only where they are not plain (milestone 3 slice 0); none names the
+/// account or prints a number a request chose; one refusal has one sentence whatever account or
+/// figure it met, and no two refusals share a message; the failures of the chart, of the book
+/// row and of the database pass the inner error's message on whole, a database failure named as
+/// one. The test prints each moment with its message (`cargo test -p nage-core --test
+/// opening_balance opening_balance_refusals -- --nocapture` shows them).
 ///
-/// Proves: decision 102 (every message of the opening-balance operations, in its three
-/// parts; a failure of the database, of the book row or of the chart passes the inner error's
-/// message on), decision 101 (the stale message says what is saved now), W2 (every refusal
-/// explains itself).
+/// Proves: decision 102 and decision 248 as milestone 3 slice 0 builds it (every message of the
+/// opening-balance operations, in its two parts; a failure of the database, of the book row or
+/// of the chart passes the inner error's message on), W2 (every refusal explains itself).
 #[test]
 fn opening_balance_refusals_explain_themselves() {
     let saved = |on: &str, natural: i64, version: i64| OpeningBalance {
@@ -1569,7 +1569,7 @@ fn opening_balance_refusals_explain_themselves() {
             "NotInitialized",
             "An opening balance is saved before the book has been set up.",
             OpeningBalanceError::NotInitialized,
-            "The opening balance was not saved because this book is not set up yet. Finish the setup first, then try again.",
+            "Not saved. This book is not set up yet. Finish the set-up first.",
         ),
         (
             "NoSuchAccount",
@@ -1577,7 +1577,7 @@ fn opening_balance_refusals_explain_themselves() {
             OpeningBalanceError::NoSuchAccount {
                 account: AccountId(999),
             },
-            "The opening balance was not saved because its account does not exist. Go to Accounts and choose the account from the list.",
+            "Not saved. No account has that number. Pick one from Accounts.",
         ),
         (
             "NotAssetOrLiability",
@@ -1586,7 +1586,7 @@ fn opening_balance_refusals_explain_themselves() {
                 account: String::from("Expenses:Groceries"),
                 kind: Kind::Expense,
             },
-            "The opening balance was not saved because Expenses:Groceries is a category under Expenses, and only accounts under Assets and Liabilities, which hold what the household has and what it owes, start with a balance. Leave it without one: everything under Income, Expenses and Equity starts at zero.",
+            "Not saved. Only accounts under Assets and Liabilities start with a balance.",
         ),
         (
             "NotAssetOrLiability",
@@ -1595,7 +1595,7 @@ fn opening_balance_refusals_explain_themselves() {
                 account: String::from("Income:Salary"),
                 kind: Kind::Income,
             },
-            "The opening balance was not saved because Income:Salary is a category under Income, and only accounts under Assets and Liabilities, which hold what the household has and what it owes, start with a balance. Leave it without one: everything under Income, Expenses and Equity starts at zero.",
+            "Not saved. Only accounts under Assets and Liabilities start with a balance.",
         ),
         (
             "RootAccount",
@@ -1603,15 +1603,16 @@ fn opening_balance_refusals_explain_themselves() {
             OpeningBalanceError::RootAccount {
                 account: String::from("Liabilities"),
             },
-            "The opening balance was not saved because Liabilities is one of Nage's five sections, which only group the accounts in them and hold nothing of their own. Enter it on an account under Liabilities instead.",
+            "Not saved. Liabilities is a section. Enter it on an account under Liabilities.",
         ),
         (
             "ArchivedAccount",
-            "The opening balance of Assets:Savings is entered, changed or removed after the account was archived.",
+            "The opening balance of Assets:Savings is entered or changed after the account was archived.",
             OpeningBalanceError::ArchivedAccount {
                 account: String::from("Assets:Savings"),
+                not_done: NotDone::Saved,
             },
-            "The opening balance of Assets:Savings was left as it is because the account is archived, and an archived account's opening balance cannot be entered, changed or removed. Unarchive it first, then try again.",
+            "Not saved. This account is archived. Unarchive it first.",
         ),
         (
             "ZeroAmount",
@@ -1619,7 +1620,7 @@ fn opening_balance_refusals_explain_themselves() {
             OpeningBalanceError::ZeroAmount {
                 account: String::from("Assets:Checking"),
             },
-            "The opening balance was not saved because the amount is zero, and an account that starts at zero needs no opening balance. There is nothing to enter: leave it without one.",
+            "Not saved. An account that starts at zero needs no opening balance. Type another amount, or press Cancel.",
         ),
         (
             "AlreadyExists",
@@ -1629,7 +1630,7 @@ fn opening_balance_refusals_explain_themselves() {
                 existing: saved("2025-12-31", 125_000, 1),
                 digits: MinorDigits::TWO,
             },
-            "Your opening balance for Assets:Checking was not saved because one was entered while you were working, by another user or in another window: it is 1,250.00 on 2025-12-31.",
+            "Not saved. An opening balance was entered while you were working.",
         ),
         (
             "AlreadyExists",
@@ -1639,7 +1640,7 @@ fn opening_balance_refusals_explain_themselves() {
                 existing: saved("2025-12-31", 80_000, 1),
                 digits: MinorDigits::TWO,
             },
-            "Your opening balance for Liabilities:Credit Card was not saved because one was entered while you were working, by another user or in another window: it is 800.00 on 2025-12-31.",
+            "Not saved. An opening balance was entered while you were working.",
         ),
         (
             "DateAfterToday",
@@ -1649,7 +1650,7 @@ fn opening_balance_refusals_explain_themselves() {
                 date: date("2026-11-10"),
                 today: date("2026-11-09"),
             },
-            "The opening balance was not saved because the date is after today, 2026-11-09, and an opening balance cannot be for a day that has not come. Pick today or an earlier day, then save again.",
+            "Not saved. That is after today, 2026-11-09. Pick today or an earlier day.",
         ),
         (
             "TooLarge",
@@ -1658,7 +1659,7 @@ fn opening_balance_refusals_explain_themselves() {
                 account: String::from("Assets:Checking"),
                 digits: MinorDigits::TWO,
             },
-            "The opening balance was not saved because the amount is more than Nage takes for one amount: at most 999,999,999,999.99 either way. Check it for a typing mistake, then save again.",
+            "Not saved. The most Nage takes is 999,999,999,999.99. Check for a typing mistake.",
         ),
         (
             "NoSuchOpeningBalance",
@@ -1666,7 +1667,7 @@ fn opening_balance_refusals_explain_themselves() {
             OpeningBalanceError::NoSuchOpeningBalance {
                 id: TransactionId(12),
             },
-            "Your change to the opening balance was not saved because it was removed while you were working, by another user or in another window.",
+            "Not saved. The opening balance was removed while you were working.",
         ),
         (
             "Stale",
@@ -1676,7 +1677,7 @@ fn opening_balance_refusals_explain_themselves() {
                 saved: saved("2025-12-30", 130_000, 2),
                 digits: MinorDigits::TWO,
             },
-            "Your change to the opening balance of Assets:Checking was not saved because it was changed while you were working, by another user or in another window: it is now 1,300.00 on 2025-12-30.",
+            "Not saved. The opening balance was changed while you were working.",
         ),
         (
             "Stale",
@@ -1686,17 +1687,16 @@ fn opening_balance_refusals_explain_themselves() {
                 saved: saved("2025-12-30", -1_500, 2),
                 digits: MinorDigits::THREE,
             },
-            "Your change to the opening balance of Assets:Checking was not saved because it was changed while you were working, by another user or in another window: it is now -1.500 on 2025-12-30.",
+            "Not saved. The opening balance was changed while you were working.",
         ),
         (
-            "Stale",
-            "The same, in a book kept in a currency without decimals, for a card that now owes 80,000.",
-            OpeningBalanceError::Stale {
-                account: String::from("Liabilities:Credit Card"),
-                saved: saved("2025-12-31", 80_000, 3),
-                digits: MinorDigits::ZERO,
+            "ArchivedAccount",
+            "The opening balance of Assets:Savings is removed after the account was archived.",
+            OpeningBalanceError::ArchivedAccount {
+                account: String::from("Assets:Savings"),
+                not_done: NotDone::Removed,
             },
-            "Your change to the opening balance of Liabilities:Credit Card was not saved because it was changed while you were working, by another user or in another window: it is now 80,000 on 2025-12-31.",
+            "Not removed. This account is archived. Unarchive it first.",
         ),
         (
             "RemoveStale",
@@ -1706,23 +1706,28 @@ fn opening_balance_refusals_explain_themselves() {
                 saved: saved("2025-12-30", 130_000, 2),
                 digits: MinorDigits::TWO,
             },
-            "The opening balance of Assets:Checking was not removed because it was changed while you were working, by another user or in another window: it is now 1,300.00 on 2025-12-30.",
+            "Not removed. It was changed while you were working.",
         ),
         (
             "Corrupt",
             "The database was changed outside Nage and holds an opening balance that cannot be shown.",
             OpeningBalanceError::Corrupt,
-            "The opening balance could not be read because what is stored for it is damaged: it holds an amount Nage cannot show. Ask whoever looks after Nage to run nage check and to restore a backup if it reports a problem.",
+            "Nage cannot read this opening balance. What is stored for it is damaged. Ask whoever looks after Nage to run nage check and, if it reports a problem, to restore a backup.",
         ),
     ];
-    let mut messages = Vec::new();
+    // One refusal has one sentence, whatever account or figure it met; two refusals never share
+    // one (an archived account's save and removal are two refusals).
+    let mut messages: Vec<(String, String)> = Vec::new();
     for (variant, moment, error, expected) in &cases {
         let message = error.to_string();
         println!("[OpeningBalanceError::{variant}] {moment} => {message}");
         assert_eq!(&message, expected, "the message of {error:?}");
-        messages.push(message);
+        let refusal = format!("{variant} {:?}", error.not_done());
+        messages.push((refusal, message));
     }
-    let mut distinct = messages.clone();
+    messages.sort();
+    messages.dedup();
+    let mut distinct: Vec<&String> = messages.iter().map(|(_, message)| message).collect();
     distinct.sort();
     distinct.dedup();
     assert_eq!(
@@ -1757,11 +1762,11 @@ fn opening_balance_refusals_explain_themselves() {
 /// the date box, under the amount box (the empty-amount, the sign, the comma and the point
 /// sentences in books of none, two and three decimals, the example and the limit following the book's
 /// digits), at the top of the account's page, on the clash pages and of the operations alone.
-/// Each refusal says what was not saved, why and what to do, but a clash sentence, which ends
-/// after the why; a sentence at the top names the account by its full place and one under a box
-/// names none; none prints a number a request chose. Pinned as one text snapshot.
+/// Each refusal says what was not done and its line (milestone 3 slice 0); the one at the top of
+/// the account's page names the thing, Opening balance not saved.; none names the account or
+/// prints a number a request chose. Pinned as one text snapshot.
 ///
-/// Proves: Decisions 102, 142, 143, 144 and 145 with the pause's P6: every sentence of the form's boxes, the top, the clashes and the operations; each refusal in three parts but a clash sentence, which ends after the why; a sentence at the top naming the account by its full place and one under a box naming none; no number a request chose; the limit and the example figure in the book's digits, the empty-amount, the sign and the comma sentences at none, two and three decimals; pinned as one text snapshot.
+/// Proves: Decisions 102, 142, 143, 144 and 145 with decision 248 as milestone 3 slice 0 builds it: every sentence of the form's boxes, the top, the clashes and the operations, each in two parts; the one at the top of the account's page naming the thing; no account named and no number a request chose; the limit and the example figure in the book's digits, the empty-amount and the unreadable lines at none, two and three decimals; pinned as one text snapshot.
 #[test]
 fn the_opening_balance_sentences() {
     let jpy = MinorDigits::ZERO;
@@ -1945,13 +1950,26 @@ fn the_opening_balance_sentences() {
             OpeningBoxRefusal::Zero,
         ),
     ];
-    let at_the_top: Vec<(&str, String, OpeningBalanceError)> = vec![(
-        "ArchivedMeanwhile",
-        String::from("Another user archived Assets:Checking while its form was open."),
-        OpeningBalanceError::ArchivedMeanwhile {
-            account: checking(),
-        },
-    )];
+    let at_the_top: Vec<(&str, String, OpeningBalanceError)> = vec![
+        (
+            "ArchivedMeanwhile",
+            String::from("Another user archived Assets:Checking while its form was open."),
+            OpeningBalanceError::ArchivedMeanwhile {
+                account: checking(),
+                not_done: NotDone::Saved,
+            },
+        ),
+        (
+            "ArchivedMeanwhile",
+            String::from(
+                "Another user archived Assets:Checking while the confirmation of its removal was open.",
+            ),
+            OpeningBalanceError::ArchivedMeanwhile {
+                account: checking(),
+                not_done: NotDone::Removed,
+            },
+        ),
+    ];
     let clashes: Vec<(&str, String, OpeningClash)> = vec![
         (
             "Changed",
@@ -2031,10 +2049,19 @@ fn the_opening_balance_sentences() {
         (
             "ArchivedAccount",
             String::from(
-                "The opening balance of the archived Assets:Savings is entered, changed or removed.",
+                "The opening balance of the archived Assets:Savings is entered or changed.",
             ),
             OpeningBalanceError::ArchivedAccount {
                 account: String::from("Assets:Savings"),
+                not_done: NotDone::Saved,
+            },
+        ),
+        (
+            "ArchivedAccount",
+            String::from("The opening balance of the archived Assets:Savings is removed."),
+            OpeningBalanceError::ArchivedAccount {
+                account: String::from("Assets:Savings"),
+                not_done: NotDone::Removed,
             },
         ),
         (
@@ -2127,10 +2154,10 @@ fn the_opening_balance_sentences() {
         lines.push(format!("=> {sentence}"));
         lines.push(String::new());
     };
-    let three_parts = |sentence: &str, label: &str| {
+    let two_parts = |sentence: &str, label: &str| {
         assert!(
-            sentence.contains(" because ") && sentence.matches(". ").count() >= 1,
-            "{label}: why and what to do: {sentence}"
+            sentence.starts_with("Not saved. ") && !sentence.contains(" because "),
+            "{label}: what was not done, then the line: {sentence}"
         );
     };
     let chosen = ["987654", "987,654", "4321", "4,321"];
@@ -2149,7 +2176,7 @@ fn the_opening_balance_sentences() {
     lines.push(String::new());
     for (label, moment, refusal) in &under_the_date_box {
         let sentence = refusal.to_string();
-        three_parts(&sentence, label);
+        two_parts(&sentence, label);
         assert!(!sentence.contains("Assets:"), "{label} names an account");
         write(&mut lines, label, moment, &sentence);
     }
@@ -2159,7 +2186,7 @@ fn the_opening_balance_sentences() {
     lines.push(String::new());
     for (label, moment, refusal) in &under_the_amount_box {
         let sentence = refusal.to_string();
-        three_parts(&sentence, label);
+        two_parts(&sentence, label);
         assert!(!sentence.contains("Assets:"), "{label} names an account");
         write(&mut lines, label, moment, &sentence);
     }
@@ -2168,8 +2195,10 @@ fn the_opening_balance_sentences() {
     for (label, moment, error) in &at_the_top {
         let sentence = error.to_string();
         assert!(
-            sentence.starts_with("Assets:Checking "),
-            "{label} names the account"
+            (sentence.starts_with("Opening balance not saved. ")
+                || sentence.starts_with("Opening balance not removed. "))
+                && !sentence.contains("Assets:"),
+            "{label} names the thing and not the account: {sentence}"
         );
         write(&mut lines, label, moment, &sentence);
     }
@@ -2178,8 +2207,8 @@ fn the_opening_balance_sentences() {
     for (label, moment, clash) in &clashes {
         let sentence = clash.to_string();
         assert!(
-            sentence.contains("Assets:Checking"),
-            "{label} names the account"
+            !sentence.contains("Assets:"),
+            "{label} names no account: {sentence}"
         );
         assert!(
             !sentence.contains("Save mine") && !sentence.contains("try again"),
@@ -2196,23 +2225,25 @@ fn the_opening_balance_sentences() {
         write(&mut lines, label, moment, &sentence);
     }
     // A removal's own refusal says what was not done, not that a change was not saved (the hand
-    // check's H5), and the change keeps its sentence.
+    // check's H5), and the change keeps its own, the clash page's.
     let removed = OpeningBalanceError::AlreadyRemoved {
         id: TransactionId(4321),
     }
     .to_string();
     assert_eq!(
-        removed,
-        "The opening balance was not removed because it was already removed, by another user or in another window. There is nothing left to remove.",
+        removed, "Not removed. It was removed already.",
         "a removal of an entry no longer live"
     );
-    assert!(
+    assert_eq!(
         OpeningBalanceError::NoSuchOpeningBalance {
             id: TransactionId(4321),
         }
-        .to_string()
-        .starts_with("Your change to the opening balance was not saved because it was removed"),
-        "the change keeps its sentence"
+        .to_string(),
+        OpeningClash::Removed {
+            account: checking(),
+        }
+        .to_string(),
+        "the change's refusal is the clash page's"
     );
     let sentences = lines.join("\n").trim_end().to_owned();
     insta::assert_snapshot!(sentences);
@@ -2488,9 +2519,7 @@ async fn a_form_refused_in_both_boxes_writes_nothing() {
             assert_boxes(&refusals, None, Some(amount_refusal(Empty)), &label);
             assert_eq!(
                 refusals.amount.as_ref().map(ToString::to_string).as_deref(),
-                Some(
-                    "The opening balance was not saved because the amount box holds no amount, and an opening balance needs its amount: Nage never guesses it. Type it as 1,234.56, then save again."
-                ),
+                Some("Not saved. Type the amount, as 1,234.56."),
                 "{label}"
             );
             assert_eq!(ledger_rows(&mut tx).await, (0, 0), "{label} wrote a row");
@@ -2719,7 +2748,7 @@ async fn the_limit_holds_whatever_a_form_sends() {
             1_500,
             "999,999,999,999",
             "1,000,000,000,000",
-            "it is now 1,500 on 2025-12-31.",
+            "1,500",
         ),
         (
             "KWD",
@@ -2728,7 +2757,7 @@ async fn the_limit_holds_whatever_a_form_sends() {
             1_500_250,
             "999,999,999,999.999",
             "1,000,000,000,000.000",
-            "it is now 1,500.250 on 2025-12-31.",
+            "1,500.250",
         ),
     ] {
         in_a_book_of(code, digits, typed, minor, largest_box, past_box, figure).await;
@@ -2738,7 +2767,7 @@ async fn the_limit_holds_whatever_a_form_sends() {
 /// The second half of [`the_limit_holds_whatever_a_form_sends`]: in a book kept in `code`, of
 /// `digits` decimals, the form reads `typed` as `minor` minor units, takes `largest_box` ticked
 /// as the largest amount below zero, refuses `past_box` under the amount box with the limit in
-/// the book's digits, and writes a clash's figure with them, ending in `figure`.
+/// the book's digits, and carries a clash's figure for the page, written with them as `figure`.
 async fn in_a_book_of(
     code: &str,
     digits: MinorDigits,
@@ -2838,9 +2867,18 @@ async fn in_a_book_of(
         },
         "{code}: the clash"
     );
-    assert!(
-        found.to_string().ends_with(figure),
-        "{code}: the clash's figure is not in the book's digits: {found}"
+    assert_eq!(
+        found
+            .saved()
+            .map(|saved| saved.amount.display(digits).to_string())
+            .as_deref(),
+        Some(figure),
+        "{code}: the clash's figure is not in the book's digits"
+    );
+    assert_eq!(
+        found.to_string(),
+        "Not saved. The opening balance was changed while you were working.",
+        "{code}: the clash's sentence names no figure; the page shows it"
     );
     assert_sound(&mut tx, code).await;
     roll_back(tx, code).await;
@@ -3612,7 +3650,8 @@ async fn the_confirmation_removes_names_its_version_and_finds_nothing_to_do() {
 }
 
 /// A save or a removal on an account archived meanwhile is refused with `ArchivedMeanwhile` at
-/// the top, naming the account by its full place, no box judged (boxes with problems included),
+/// the top, carrying the account's full place and what was not done (a save's Not saved., a
+/// removal's Not removed.), no box judged (boxes with problems included),
 /// whatever the form names, with or without an opening balance, a save of what is saved included
 /// (the account is judged before nothing to do); nothing is written.
 ///
@@ -3644,11 +3683,12 @@ async fn an_account_archived_meanwhile_is_refused_at_the_top() {
     );
     let (savings, archived) = archived_savings(&mut tx, admin).await;
     let before = (row(&mut tx, archived.id).await, ledger_rows(&mut tx).await);
-    let at_the_top = |refusals: &OpeningRefusals, full_name: &str, label: &str| {
+    let at_the_top = |refusals: &OpeningRefusals, full_name: &str, done: NotDone, label: &str| {
         assert!(
             matches!(
                 &refusals.top,
-                Some(OpeningBalanceError::ArchivedMeanwhile { account }) if account == full_name
+                Some(OpeningBalanceError::ArchivedMeanwhile { account, not_done })
+                    if account == full_name && *not_done == done
             ),
             "{label}: {refusals:?}"
         );
@@ -3683,14 +3723,14 @@ async fn an_account_archived_meanwhile_is_refused_at_the_top() {
                 .await,
                 &label,
             );
-            at_the_top(&refusals, full_name, &label);
+            at_the_top(&refusals, full_name, NotDone::Saved, &label);
         }
         let label = format!("a removal on {full_name} naming {named:?}");
         let result = remove_opening_balance_form(&mut tx, admin, later(), account, named).await;
         let Err(OpeningFormError::Refused(refusals)) = result else {
             panic!("{label}: {result:?}");
         };
-        at_the_top(&refusals, full_name, &label);
+        at_the_top(&refusals, full_name, NotDone::Removed, &label);
     }
     assert_eq!(
         (row(&mut tx, archived.id).await, ledger_rows(&mut tx).await),
@@ -3799,5 +3839,550 @@ async fn an_account_that_takes_no_opening_balance_fails_the_form() {
     }
     assert_eq!(ledger_rows(&mut tx).await, (0, 0), "a failed form wrote");
     roll_back(tx, "no opening balance").await;
+    storage.close().await;
+}
+
+/// Every refusal of the opening balance in its two parts: what was not done (Not saved. for a
+/// save, Not removed. for a removal) and the line, each written out here, and its sentence the two
+/// joined by one space; the refusals met at the top of the account's page (archived meanwhile)
+/// name the thing, Opening balance not saved. and Opening balance not removed., keeping the same
+/// two parts; a damaged opening balance has the line alone and nothing that was not done; the
+/// clash pages' and the boxes' refusals have the same two parts; a failure nobody caused has
+/// none.
+///
+/// Proves: SPEC decision 248 as milestone 3 slice 0 builds it, words.md sections 7, 9 and 10: every opening balance refusal has Not saved. or Not removed. and its line, joined by one space; a refusal at the top of the account's page names the thing for a save and for a removal; a damaged one has the line alone
+#[test]
+fn the_opening_balance_refusals_split_into_what_was_not_done_and_the_line() {
+    let entry = OpeningBalance {
+        id: TransactionId(4321),
+        account: AccountId(12),
+        date: date("2026-09-30"),
+        amount: money(250_000),
+        version: 3,
+    };
+    let checking = || String::from("Assets:Checking");
+    let saved = Some(NotDone::Saved);
+    let removed = Some(NotDone::Removed);
+    let archived_meanwhile =
+        "This account was archived while you were working. Unarchive it first.";
+    let refusals: Vec<(OpeningBalanceError, Option<NotDone>, &str)> = vec![
+        (
+            OpeningBalanceError::NotInitialized,
+            saved,
+            "This book is not set up yet. Finish the set-up first.",
+        ),
+        (
+            OpeningBalanceError::NoSuchAccount {
+                account: AccountId(987_654),
+            },
+            saved,
+            "No account has that number. Pick one from Accounts.",
+        ),
+        (
+            OpeningBalanceError::NotAssetOrLiability {
+                account: String::from("Expenses:Groceries"),
+                kind: Kind::Expense,
+            },
+            saved,
+            "Only accounts under Assets and Liabilities start with a balance.",
+        ),
+        (
+            OpeningBalanceError::RootAccount {
+                account: String::from("Liabilities"),
+            },
+            saved,
+            "Liabilities is a section. Enter it on an account under Liabilities.",
+        ),
+        (
+            OpeningBalanceError::ArchivedAccount {
+                account: String::from("Assets:Savings"),
+                not_done: NotDone::Saved,
+            },
+            saved,
+            "This account is archived. Unarchive it first.",
+        ),
+        (
+            OpeningBalanceError::ArchivedAccount {
+                account: String::from("Assets:Savings"),
+                not_done: NotDone::Removed,
+            },
+            removed,
+            "This account is archived. Unarchive it first.",
+        ),
+        (
+            OpeningBalanceError::ZeroAmount {
+                account: checking(),
+            },
+            saved,
+            "An account that starts at zero needs no opening balance. Type another amount, or press Cancel.",
+        ),
+        (
+            OpeningBalanceError::AlreadyExists {
+                account: checking(),
+                existing: entry,
+                digits: MinorDigits::TWO,
+            },
+            saved,
+            "An opening balance was entered while you were working.",
+        ),
+        (
+            OpeningBalanceError::DateAfterToday {
+                account: checking(),
+                date: date("2026-11-17"),
+                today: date("2026-11-16"),
+            },
+            saved,
+            "That is after today, 2026-11-16. Pick today or an earlier day.",
+        ),
+        (
+            OpeningBalanceError::TooLarge {
+                account: checking(),
+                digits: MinorDigits::TWO,
+            },
+            saved,
+            "The most Nage takes is 999,999,999,999.99. Check for a typing mistake.",
+        ),
+        (
+            OpeningBalanceError::TooLarge {
+                account: checking(),
+                digits: MinorDigits::ZERO,
+            },
+            saved,
+            "The most Nage takes is 999,999,999,999. Check for a typing mistake.",
+        ),
+        (
+            OpeningBalanceError::NoSuchOpeningBalance {
+                id: TransactionId(4321),
+            },
+            saved,
+            "The opening balance was removed while you were working.",
+        ),
+        (
+            OpeningBalanceError::AlreadyRemoved {
+                id: TransactionId(4321),
+            },
+            removed,
+            "It was removed already.",
+        ),
+        (
+            OpeningBalanceError::Stale {
+                account: checking(),
+                saved: entry,
+                digits: MinorDigits::TWO,
+            },
+            saved,
+            "The opening balance was changed while you were working.",
+        ),
+        (
+            OpeningBalanceError::RemoveStale {
+                account: checking(),
+                saved: entry,
+                digits: MinorDigits::TWO,
+            },
+            removed,
+            "It was changed while you were working.",
+        ),
+    ];
+    for (error, not_done, line) in &refusals {
+        let parts = error
+            .two_parts()
+            .unwrap_or_else(|| panic!("{error:?} has no two parts"));
+        assert_eq!(parts.not_done, *not_done, "what {error:?} did not do");
+        assert_eq!(parts.line, *line, "the line of {error:?}");
+        assert_eq!(error.not_done(), *not_done, "not_done of {error:?}");
+        assert_eq!(error.line().as_deref(), Some(*line), "line of {error:?}");
+        let words = match not_done {
+            Some(NotDone::Saved) => "Not saved.",
+            Some(NotDone::Removed) => "Not removed.",
+            other => panic!("{error:?} did not do {other:?}"),
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("{words} {line}"),
+            "the sentence of {error:?}"
+        );
+        assert_eq!(parts.to_string(), error.to_string(), "{error:?} joined");
+    }
+
+    // At the top of the account's page, which is not the form: what was not done names the
+    // thing, for a save and for a removal.
+    for (not_done, sentence) in [
+        (
+            NotDone::Saved,
+            "Opening balance not saved. This account was archived while you were working. Unarchive it first.",
+        ),
+        (
+            NotDone::Removed,
+            "Opening balance not removed. This account was archived while you were working. Unarchive it first.",
+        ),
+    ] {
+        let error = OpeningBalanceError::ArchivedMeanwhile {
+            account: checking(),
+            not_done,
+        };
+        assert_eq!(error.to_string(), sentence, "the top of the account's page");
+        assert_eq!(
+            error.two_parts(),
+            Some(TwoParts::new(not_done, archived_meanwhile)),
+            "the two parts of {error:?}"
+        );
+        assert_eq!(error.not_done(), Some(not_done));
+        assert_eq!(error.line().as_deref(), Some(archived_meanwhile));
+    }
+    assert_eq!(
+        NotDone::Saved.naming("Opening balance"),
+        "Opening balance not saved."
+    );
+    assert_eq!(
+        NotDone::Removed.naming("Opening balance"),
+        "Opening balance not removed."
+    );
+
+    // A damaged opening balance is no refusal of an action: the line alone.
+    let damaged = "Nage cannot read this opening balance. What is stored for it is damaged. Ask whoever looks after Nage to run nage check and, if it reports a problem, to restore a backup.";
+    let corrupt = OpeningBalanceError::Corrupt;
+    assert_eq!(corrupt.two_parts(), Some(TwoParts::line_alone(damaged)));
+    assert_eq!(corrupt.not_done(), None);
+    assert_eq!(corrupt.line().as_deref(), Some(damaged));
+    assert_eq!(corrupt.to_string(), damaged);
+
+    // The clash pages and the boxes say the same in the same two parts.
+    for (clash, not_done, line) in [
+        (
+            OpeningClash::Changed {
+                account: checking(),
+                saved: entry,
+                digits: MinorDigits::TWO,
+            },
+            NotDone::Saved,
+            "The opening balance was changed while you were working.",
+        ),
+        (
+            OpeningClash::Removed {
+                account: checking(),
+            },
+            NotDone::Saved,
+            "The opening balance was removed while you were working.",
+        ),
+        (
+            OpeningClash::Entered {
+                account: checking(),
+                saved: entry,
+                digits: MinorDigits::TWO,
+            },
+            NotDone::Saved,
+            "An opening balance was entered while you were working.",
+        ),
+        (
+            OpeningClash::RemoveChanged {
+                account: checking(),
+                saved: entry,
+                digits: MinorDigits::TWO,
+            },
+            NotDone::Removed,
+            "It was changed while you were working.",
+        ),
+    ] {
+        assert_eq!(
+            clash.two_parts(),
+            TwoParts::new(not_done, line),
+            "the two parts of {clash:?}"
+        );
+        assert_eq!(
+            clash.to_string(),
+            format!("{} {line}", not_done.as_str()),
+            "the sentence of {clash:?}"
+        );
+    }
+    for (refusal, line) in [
+        (OpeningBoxRefusal::Date(DateError::Empty), "Pick the day."),
+        (
+            OpeningBoxRefusal::DateAfterToday {
+                today: date("2026-11-16"),
+            },
+            "That is after today, 2026-11-16. Pick today or an earlier day.",
+        ),
+        (
+            amount_refusal(ParseMoneyError::Empty),
+            "Type the amount, as 1,234.56.",
+        ),
+        (
+            OpeningBoxRefusal::TwoSigns,
+            "A minus and the tick say the same thing. Use one of them.",
+        ),
+        (
+            OpeningBoxRefusal::Zero,
+            "An account that starts at zero needs no opening balance. Type another amount, or press Cancel.",
+        ),
+    ] {
+        assert_eq!(refusal.line(), line, "the line of {refusal:?}");
+        assert_eq!(
+            refusal.two_parts(),
+            TwoParts::new(NotDone::Saved, line),
+            "the two parts of {refusal:?}"
+        );
+        assert_eq!(
+            refusal.to_string(),
+            format!("Not saved. {line}"),
+            "the sentence of {refusal:?}"
+        );
+    }
+
+    // A failure nobody caused has no two parts and passes its own message on.
+    for failure in [
+        OpeningBalanceError::Accounts(AccountError::MissingSystemAccount(
+            SystemKey::OpeningBalances,
+        )),
+        OpeningBalanceError::Book(BookError::Corrupt(String::from("minor_digits is 7"))),
+        OpeningBalanceError::Database(sqlx::Error::RowNotFound),
+    ] {
+        assert!(failure.two_parts().is_none(), "{failure:?} has two parts");
+        assert_eq!(failure.not_done(), None, "{failure:?}");
+        assert_eq!(failure.line(), None, "{failure:?}");
+    }
+}
+
+/// A book kept in `code`, set up with the starter chart at [`now`] in a fresh database: the
+/// directory, the storage and the admin.
+async fn book_in(
+    code: &str,
+) -> (
+    nage_core::test_support::TestDir,
+    nage_core::storage::Storage,
+    UserId,
+) {
+    let (dir, storage) = open_migrated().await;
+    let mut tx = begin(&storage, code).await;
+    let initialized = initialize(
+        &mut tx,
+        now(),
+        &Setup {
+            currency: currency(code),
+            ..standard_setup(true)
+        },
+    )
+    .await
+    .unwrap_or_else(|error| panic!("cannot set the book up in {code}: {error}"));
+    commit(tx, code).await;
+    (dir, storage, initialized.admin.id)
+}
+
+/// An amount box that is empty, or that holds no digit at all (white space, a minus, a dollar
+/// sign, a point, a comma, letters, or these together), is refused under the amount box as no
+/// amount typed, with the line that asks for the amount and gives the example in the book's
+/// digits, whether the tick is set or not, on an account under Assets and under Liabilities;
+/// a box that holds a digit and still cannot be read, full-width digits included, gets the
+/// unreadable line instead; the date box is not marked; nothing is written.
+///
+/// Proves: Words.md section 9: an amount box that is empty or holds no digit gets the line that asks for the amount, the example in the book's digits, ticked or not, and nothing is written
+#[tokio::test]
+async fn an_amount_box_without_a_digit_asks_for_the_amount() {
+    let no_digit = [
+        "",
+        "   ",
+        "-",
+        "$",
+        "-$",
+        ".",
+        ",",
+        "abc",
+        "- $ .",
+        "EUR",
+        "one hundred",
+    ];
+    for (code, digits, asks, unreadable) in [
+        (
+            "CAD",
+            MinorDigits::TWO,
+            "Type the amount, as 1,234.56.",
+            "Nage cannot read that as an amount. Type it as 1,234.56.",
+        ),
+        (
+            "JPY",
+            MinorDigits::ZERO,
+            "Type the amount, as 1,234.",
+            "Nage cannot read that as an amount. Type it as 1,234.",
+        ),
+        (
+            "KWD",
+            MinorDigits::THREE,
+            "Type the amount, as 1,234.567.",
+            "Nage cannot read that as an amount. Type it as 1,234.567.",
+        ),
+    ] {
+        let (_dir, storage, admin) = book_in(code).await;
+        let mut tx = begin(&storage, code).await;
+        let checking = account_named(&mut tx, "Assets:Checking").await;
+        let card = account_named(&mut tx, "Liabilities:Credit Card").await;
+        let before = ledger_rows(&mut tx).await;
+        for account in [checking, card] {
+            for ticked in [false, true] {
+                for typed in no_digit {
+                    let label = format!("{code}: {typed:?} on {account}, ticked {ticked}");
+                    let refusals = box_refusals(
+                        save(
+                            &mut tx,
+                            admin,
+                            later(),
+                            account,
+                            &form("2025-12-31", typed, ticked, OpeningNamed::New),
+                        )
+                        .await,
+                        &label,
+                    );
+                    assert_boxes(
+                        &refusals,
+                        None,
+                        Some(OpeningBoxRefusal::Amount {
+                            error: ParseMoneyError::Empty,
+                            digits,
+                        }),
+                        &label,
+                    );
+                    let line = refusals.amount.as_ref().map(OpeningBoxRefusal::line);
+                    assert_eq!(line.as_deref(), Some(asks), "{label}: the line");
+                }
+                for typed in ["12abc", "1.2.3", "$12 EUR", "\u{FF11}\u{FF12}\u{FF13}"] {
+                    let label = format!("{code}: {typed:?} on {account}, ticked {ticked}");
+                    let refusals = box_refusals(
+                        save(
+                            &mut tx,
+                            admin,
+                            later(),
+                            account,
+                            &form("2025-12-31", typed, ticked, OpeningNamed::New),
+                        )
+                        .await,
+                        &label,
+                    );
+                    let line = refusals.amount.as_ref().map(OpeningBoxRefusal::line);
+                    assert_eq!(line.as_deref(), Some(unreadable), "{label}: the line");
+                    assert!(refusals.date.is_none(), "{label}: the date box");
+                }
+            }
+        }
+        assert_eq!(
+            ledger_rows(&mut tx).await,
+            before,
+            "{code}: something was written"
+        );
+        roll_back(tx, code).await;
+        storage.close().await;
+    }
+}
+
+/// One refusal has one line: the form on an account under Assets, ticked as overdrawn or not,
+/// and on an account under Liabilities, ticked as in credit or not, refused under both boxes at
+/// once gets under each box exactly the line of words.md section 9, the same on all four, for
+/// each way a day and an amount are refused; the top counts the two boxes the same way; nothing
+/// is written.
+///
+/// Proves: Words.md section 9: one refusal has one line, so the form on an overdrawn account under Assets and on an account under Liabilities gets the same line under each box as any other account
+#[tokio::test]
+async fn an_overdrawn_account_and_a_liability_get_the_same_lines() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "the same lines").await;
+    let checking = account_named(&mut tx, "Assets:Checking").await;
+    let card = account_named(&mut tx, "Liabilities:Credit Card").await;
+    let before = ledger_rows(&mut tx).await;
+    // The date box, the amount box, whether only a ticked form meets the amount's refusal, and
+    // the two lines.
+    let cases = [
+        (
+            "",
+            "",
+            false,
+            "Pick the day.",
+            "Type the amount, as 1,234.56.",
+        ),
+        (
+            "30/09/2026",
+            "1.234,56",
+            false,
+            "Type the day as 2026-09-30.",
+            "Nage cannot read that as an amount. Type it as 1,234.56.",
+        ),
+        (
+            "2026-02-30",
+            "12.345",
+            false,
+            "That day does not exist. Pick another.",
+            "Amounts in CAD have 2 decimals. Type it with 2 at most.",
+        ),
+        (
+            "1899-12-31",
+            "1,000,000,000,000.00",
+            false,
+            "Pick a day from 1900 to 2199.",
+            "The most Nage takes is 999,999,999,999.99. Check for a typing mistake.",
+        ),
+        (
+            TOMORROW_TEXT,
+            "0",
+            false,
+            "That is after today, 2026-11-09. Pick today or an earlier day.",
+            "An account that starts at zero needs no opening balance. Type another amount, or press Cancel.",
+        ),
+        (
+            "",
+            "-35.20",
+            true,
+            "Pick the day.",
+            "A minus and the tick say the same thing. Use one of them.",
+        ),
+    ];
+    for (date_box, amount_box, ticked_only, date_line, amount_line) in cases {
+        for (account, place) in [(checking, "Checking"), (card, "Credit Card")] {
+            for ticked in [false, true] {
+                if ticked_only && !ticked {
+                    continue;
+                }
+                let label = format!("{date_box:?} and {amount_box:?} on {place}, ticked {ticked}");
+                let refusals = box_refusals(
+                    save(
+                        &mut tx,
+                        admin,
+                        later(),
+                        account,
+                        &form(date_box, amount_box, ticked, OpeningNamed::New),
+                    )
+                    .await,
+                    &label,
+                );
+                assert!(refusals.top.is_none(), "{label}: {refusals:?}");
+                assert_eq!(
+                    refusals
+                        .date
+                        .as_ref()
+                        .map(OpeningBoxRefusal::line)
+                        .as_deref(),
+                    Some(date_line),
+                    "{label}: the line under Day"
+                );
+                assert_eq!(
+                    refusals
+                        .amount
+                        .as_ref()
+                        .map(OpeningBoxRefusal::line)
+                        .as_deref(),
+                    Some(amount_line),
+                    "{label}: the line under the amount"
+                );
+                let boxes = [&refusals.date, &refusals.amount]
+                    .into_iter()
+                    .filter(|refusal| refusal.is_some())
+                    .count();
+                assert_eq!(
+                    NotDone::Saved.boxes_need_a_change(boxes),
+                    "Not saved. Two boxes need a change.",
+                    "{label}: the top"
+                );
+            }
+        }
+    }
+    assert_eq!(ledger_rows(&mut tx).await, before, "something was written");
+    assert_sound(&mut tx, "the same lines").await;
+    roll_back(tx, "the same lines").await;
     storage.close().await;
 }

@@ -1,20 +1,20 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&clash_page_on_place_and_owner())"
+expression: rendered(&clash_page_on_place_and_owner())
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
 
 Trail: Accounts > Savings > Cash > Change
 
->> Your change to Assets:Savings:Cash was not saved because its place and its owner were changed while you were working, by another user or in another window. <<
+>> Not saved. Its place and its owner were changed while you were working. <<
 
 # Change account
 
-Assets:Savings:Cash
+Assets › Savings › Cash · Alex
 
 ## Saved now
-Inside: Assets:Savings
+Inside: Savings
 Owner: Alex
 
 ## Your change
@@ -23,9 +23,8 @@ Name
 [ Cash____________________ ]
 
 Inside
-[ Assets:Checking v ]
-  choices: Directly under Assets | Assets:Checking | Assets:Savings | Assets:Savings:Emergency fund | Assets:Savings:Holiday fund
-  Only places under Assets: an account stays in its section. To move it to Liabilities, make a new one there and archive this one.
+[ Checking · Sam v ]
+  choices: Assets | Checking · Sam | Savings | Savings › Emergency fund | Savings › Holiday fund · Alex
 
 Owner
 [ Sam v ]
@@ -33,4 +32,4 @@ Owner
 
 ( Save mine )
 
-( Keep what is saved )
+( Cancel )

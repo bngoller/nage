@@ -2,7 +2,7 @@
 
 How Nage's pages are laid out and worded. Read this when a page is planned, built or worded.
 
-The decisions behind each part, with what was rejected, are rows 244 to 259 of SPEC.md's decisions record, which the maintainer has confirmed, and rows 264 to 266 and 268 from milestone 3's planning, which are provisional until they confirm them. Where this document and a row differ, the row holds. The pictures the design was chosen on are kept outside the repository.
+The decisions behind each part, with what was rejected, are rows 244 to 259 of SPEC.md's decisions record, which the maintainer has confirmed, and rows 264 to 266 and 268 from milestone 3's planning and rows 271 to 276 from its first slice, which are provisional until they confirm them. Where this document and a row differ, the row holds. The pictures the design was chosen on are kept outside the repository.
 
 ## 1. The principles
 
@@ -61,6 +61,8 @@ Decision 130's pattern stands: a list, one page for each thing with its actions,
 - **Home** (row 247). A rectangle of tiles on both devices; a new look joins as a tile. On a phone one screen, the counts that wait first. On a computer three tiles across, the month's work two tiles wide. On a computer's first evening a Start here tile lists the four things done once, and goes for good when they are done.
 - **Nothing where nothing waits.** A place with nothing waiting shows no count and no line; a Whose pill keeps its count, zero included. The one exception: the month's tile stays, ticked, when its steps are done.
 - **After a change.** A short line names the thing: Opening balance saved. One change to an entry is followed by Undo; the Undo of many at once comes with milestone 7; an account's change is changed back (row 257).
+- **A page that asks first looks first** (row 275). Archive Chequing? is asked only when it can be done. When it cannot, the page says why and offers Back alone: Not yet. It holds 2,450.00, and only an account at zero can be archived. A category's archive page adds that its entries stay in every report.
+- **When two people changed the same thing** (row 275). The page shows what is saved and offers Save mine and Cancel.
 - **An account's page** (row 250). On a computer everything is in view: the entries at the left; the balance, the facts and every action at the side. On a phone it is the balance and the entries, with the rare actions behind one word, Change.
 - **A category on a phone.** A list offers a pick only where a category is missing. A wrong one is fixed on the entry's own page.
 - **Boxes complete** (row 255). A box that names a thing offers what the household used before as one types, the likeliest first. The list is the browser's own.
@@ -85,11 +87,11 @@ One word for one thing, and the least that still says it (row 248).
 | sub-account, sub-category | inside, as a name for the thing |
 | on a bigger screen | at a computer |
 
-- **A button** carries one or two words. A form's yellow button is one word (Create, Save, Archive, Import), with Cancel beside it. An account's actions read Change account, Opening balance, Add sub-account, Copy account (from milestone 7, row 266), Archive.
-- **A refusal** keeps the three parts of decision 102 in fewer words: one line at the top (Not created. One box needs a change.) and one under the box (Expenses already has a Groceries. Pick another name.). It names a rule only when the rule is the cause.
+- **A button** carries one or two words. A form's yellow button is one word (Create, Save, Archive, Import), with Cancel beside it. On a phone the yellow button stands first and Cancel is always the last button; a rare second action, such as Remove on the opening balance form, shares Cancel's line, at its left (rows 275 and 276). An account's actions read Change account, Opening balance, Add sub-account, Copy account (from milestone 7, row 266), Archive.
+- **A refusal** has two parts (row 274): at the top what was not done and how many boxes need a change (Not created. One box needs a change.), and one line under the box (Expenses already has Groceries. Pick another name.). A line leaves out what the page already makes plain: Type a name. It names a rule only when the rule is the cause. A refusal that belongs to no box stands at the top alone.
 - **An explanation** stands where it is needed and nowhere else: one hint under the box it explains.
-- **A place** is written with a small angle between its parts, like the sign the trail draws: Savings › Emergency fund. No page shows a colon. The section's name leads only where the page does not already say it (row 265).
-- **A person's name**, where a pill cannot stand, follows the account's name after a middle dot: Chequing · Sam. A joint account stands bare. A pick list is such a place (row 265).
+- **A place** is written with a small angle between its parts, like the sign the trail draws: Savings › Emergency fund. No page shows a colon, and no new name can hold an angle or a middle dot (row 272). The section's name leads only where the page does not already say it (rows 265 and 273).
+- **A person's name**, where a pill cannot stand, follows the part that is theirs after a middle dot, and only where it differs from the part before: Chequing · Sam, Wallet · Alex › Coins. A joint account stands bare; inside a person's account it says Joint: Wallet · Alex › Trip kitty · Joint. A pick list is such a place (rows 265 and 273).
 - **A category on a phone's line** is its own name, Groceries. Its whole place stands on the entry's page and in a pick list (row 265).
 
 ## 6. Dates and amounts

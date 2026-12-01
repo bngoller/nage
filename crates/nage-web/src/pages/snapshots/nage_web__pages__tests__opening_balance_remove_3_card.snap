@@ -9,10 +9,12 @@ Trail: Accounts > Travel card > Remove opening balance
 
 # Remove the opening balance?
 
-Liabilities:Travel card: 1,204.80 on 2026-09-30.
+Liabilities › Travel card
 
-Removing it takes its amount out of every balance. You can then enter a new one. A removed opening balance cannot be brought back yet: note the amount and the date if you may need them.
+1,204.80 on 2026-09-30
 
-( Remove opening balance )
+This takes the amount out of every balance. It cannot be brought back; note the amount and the day if you may need them.
 
-( Keep it )
+( Remove )
+
+( Cancel )

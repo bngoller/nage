@@ -207,9 +207,9 @@ impl fmt::Display for MoneyDisplay {
     }
 }
 
-/// Why a typed amount was refused (SPEC 6.10, decision 86); each reason's message says why and
-/// what to do (decisions 102 and 145), written to follow a form's "was not saved because", as
-/// the opening balance's sentences do (SPEC W2: every refusal explains itself).
+/// Why a typed amount was refused (SPEC 6.10, decision 86); each reason has the line an amount
+/// box shows under it ([`ParseMoneyError::line`], milestone 3 slice 0), in the words of the
+/// book's digits (SPEC W2: every refusal explains itself).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParseMoneyError {
     /// No amount: nothing but white space, a minus or a `$`.
@@ -232,34 +232,9 @@ pub enum ParseMoneyError {
 }
 
 impl fmt::Display for ParseMoneyError {
+    /// The line in a book of two decimals ([`ParseMoneyError::line`]).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let message = match self {
-            Self::Empty => {
-                "the amount box holds no amount: Nage never guesses an amount. Type it as 1,234.56, then save again."
-            }
-            Self::UnexpectedCharacter => {
-                "the amount holds a sign an amount cannot have: only digits, commas between thousands, one point, and a minus or $ in front. Type it as 1,234.56, then save again."
-            }
-            Self::MisplacedComma => {
-                "the comma in the amount is out of place: Nage writes amounts as 1,234.56, with commas between thousands and a point before the cents. Type it that way, then save again."
-            }
-            Self::MisplacedPoint => {
-                "the point in the amount is out of place: Nage writes amounts as 1,234.56, with one point, before the cents. Type it that way, then save again."
-            }
-            Self::TooManyDecimals { allowed: 0 } => {
-                "the amount has decimals, and the book's currency has none: Nage never rounds. Type it without decimals, then save again."
-            }
-            Self::TooManyDecimals { allowed } => {
-                return write!(
-                    f,
-                    "the amount has more decimals than the book's currency, which has {allowed}: Nage never rounds. Type it with at most {allowed}, then save again."
-                );
-            }
-            Self::Overflow => {
-                "the amount is more than Nage can count. Check it for a typing mistake, then save again."
-            }
-        };
-        f.write_str(message)
+        f.write_str(&self.line(MinorDigits::TWO))
     }
 }
 
@@ -279,67 +254,27 @@ impl ParseMoneyError {
         Money::from_minor(minor).display(digits)
     }
 
-    /// The reason in the words of a book of `digits`, to follow a form's "was not saved
-    /// because" (decision 145, the pause's P6): the example follows the book's digits; in a book
-    /// without decimals no sentence speaks of a point or of cents, and at other than two digits
-    /// cents reads decimals. At two digits it reads as [`fmt::Display`] does, but for `Empty`,
-    /// which a form words itself.
-    pub fn because(self, digits: MinorDigits) -> ParseMoneyBecause {
-        ParseMoneyBecause {
-            error: self,
-            digits,
-        }
-    }
-}
-
-/// A [`ParseMoneyError`] in the words of a book's digits: see [`ParseMoneyError::because`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ParseMoneyBecause {
-    error: ParseMoneyError,
-    digits: MinorDigits,
-}
-
-impl fmt::Display for ParseMoneyBecause {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let example = ParseMoneyError::example(self.digits);
-        let none = self.digits.get() == 0;
-        let after = if self.digits == MinorDigits::TWO {
-            "the cents"
-        } else {
-            "the decimals"
-        };
-        match self.error {
-            ParseMoneyError::Empty => write!(
-                f,
-                "the amount box holds no amount: Nage never guesses an amount. Type it as {example}, then save again."
-            ),
-            ParseMoneyError::UnexpectedCharacter if none => write!(
-                f,
-                "the amount holds a sign an amount cannot have: only digits, commas between thousands, and a minus or $ in front. Type it as {example}, then save again."
-            ),
-            ParseMoneyError::UnexpectedCharacter => write!(
-                f,
-                "the amount holds a sign an amount cannot have: only digits, commas between thousands, one point, and a minus or $ in front. Type it as {example}, then save again."
-            ),
-            ParseMoneyError::MisplacedComma if none => write!(
-                f,
-                "the comma in the amount is out of place: Nage writes amounts as {example}, with commas between thousands. Type it that way, then save again."
-            ),
-            ParseMoneyError::MisplacedComma => write!(
-                f,
-                "the comma in the amount is out of place: Nage writes amounts as {example}, with commas between thousands and a point before {after}. Type it that way, then save again."
-            ),
-            ParseMoneyError::MisplacedPoint if none => write!(
-                f,
-                "the amount is not written as Nage writes amounts in this book, as {example}, without decimals. Type it that way, then save again."
-            ),
-            ParseMoneyError::MisplacedPoint => write!(
-                f,
-                "the point in the amount is out of place: Nage writes amounts as {example}, with one point, before {after}. Type it that way, then save again."
-            ),
-            error @ (ParseMoneyError::TooManyDecimals { .. } | ParseMoneyError::Overflow) => {
-                write!(f, "{error}")
+    /// The line under an amount box in a book of `digits` (milestone 3 slice 0), the example and
+    /// the most Nage takes in the book's digits: no amount typed (`Empty`), or one Nage cannot
+    /// read, the three ways alike (a sign it cannot have, a comma or a point out of place); an
+    /// amount past 64 bits is past the most a form takes ([`Money::largest_taken`]) and says so.
+    /// Too many decimals name the book's currency, which this type does not know: a form names it
+    /// in a line of its own and never shows this one, which then reads as an amount Nage cannot
+    /// read.
+    pub fn line(self, digits: MinorDigits) -> String {
+        let example = ParseMoneyError::example(digits);
+        match self {
+            Self::Empty => format!("Type the amount, as {example}."),
+            Self::UnexpectedCharacter
+            | Self::MisplacedComma
+            | Self::MisplacedPoint
+            | Self::TooManyDecimals { .. } => {
+                format!("Nage cannot read that as an amount. Type it as {example}.")
             }
+            Self::Overflow => format!(
+                "The most Nage takes is {}. Check for a typing mistake.",
+                Money::largest_taken(digits).display(digits)
+            ),
         }
     }
 }

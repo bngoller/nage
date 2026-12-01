@@ -1,0 +1,29 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: card
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > Travel card > Opening balance
+
+>> Not saved. Two boxes need a change. <<
+
+# Opening balance
+
+Liabilities › Travel card
+
+Day
+[ 2026-11-17______________ ]
+  The day before your first file starts. For a file from 1 Oct: 30 Sep.
+  ! That is after today, 2026-11-16. Pick today or an earlier day.
+
+Amount owed
+[ -1,204.80_______________ ]
+  ! A minus and the tick say the same thing. Use one of them.
+
+[x] It was in credit
+
+( Save )
+
+( Cancel )

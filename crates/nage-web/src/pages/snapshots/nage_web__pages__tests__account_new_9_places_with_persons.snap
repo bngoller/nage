@@ -1,0 +1,25 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Browser tab: Nage
+Nage                                  ( Menu )
+
+Trail: Accounts > New account
+
+# New account under Assets
+
+Name
+[ ________________________ ]
+
+Inside
+[ Assets v ]
+  choices: Assets | Chequing | Savings | Savings › Emergency fund · Sam | Savings › Holiday fund | Wallet · Alex | Wallet · Alex › Coins | Wallet · Alex › Trip kitty · Joint
+
+Owner
+[ Joint v ]
+  choices: Joint | Alex | Sam
+
+( Create )
+
+( Cancel )

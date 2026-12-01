@@ -1,6 +1,6 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&new_page(expenses_form(), AccountTyped::default(), None, AccountProblems::default()))"
+expression: "rendered(&new_page(expenses_form(), AccountTyped::default(), None,\nAccountProblems::default()))"
 ---
 Browser tab: Nage
 Nage                                  ( Menu )
@@ -13,9 +13,9 @@ Name
 [ ________________________ ]
 
 Inside
-[ Directly under Expenses v ]
-  choices: Directly under Expenses | Expenses:Food | Expenses:Food:Groceries | Expenses:Food:Restaurants | Expenses:Pet food | Expenses:Rent
+[ Expenses v ]
+  choices: Expenses | Food | Food › Groceries | Food › Restaurants | Pet food | Rent
 
-( Create category )
+( Create )
 
--> Back to Accounts
+( Cancel )

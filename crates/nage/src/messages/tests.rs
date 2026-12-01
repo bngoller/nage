@@ -556,6 +556,120 @@ fn a_database_that_cannot_be_used_is_refused_in_the_commands_own_words() {
     }
 }
 
+/// A book name, a username and a display name holding the angle or the middle dot are refused
+/// at the terminal in three labelled lines: what the command was doing, the reason naming the
+/// sign as itself (The username contains the sign ›.) and what now naming the option that gives
+/// the name, then to run the command again; the same through `nage init`'s set-up as through
+/// `nage user add`, with exit code 1. Every reason of today for a name (nothing given, too long,
+/// a sign that cannot be shown, a colon) reads word for word as before.
+///
+/// Proves: INV-10 as amended at the terminal, words.md section 3: a book name, a username and a display name holding the angle or the middle dot each get the reason The book name contains the sign and What now naming its own option, in three labelled lines, every sentence of today unchanged
+#[test]
+fn a_name_with_the_angle_or_the_middle_dot_is_refused_at_the_terminal() {
+    let book: fn(NameError) -> Stop = |error| Stop::Book(BookError::Name(error));
+    let set_up_book: fn(NameError) -> Stop =
+        |error| Stop::Setup(SetupError::Book(BookError::Name(error)));
+    let username: fn(NameError) -> Stop = |error| Stop::User(UserError::Username(error));
+    let set_up_username: fn(NameError) -> Stop =
+        |error| Stop::Setup(SetupError::User(UserError::Username(error)));
+    let display_name: fn(NameError) -> Stop = |error| Stop::User(UserError::DisplayName(error));
+    let set_up_display_name: fn(NameError) -> Stop =
+        |error| Stop::Setup(SetupError::User(UserError::DisplayName(error)));
+    let set_up = "Error: The book was not set up.";
+    let add = "Error: The user was not created.";
+    let subjects = [
+        ("book name", "--book-name", Task::SetUp, set_up, book),
+        ("book name", "--book-name", Task::SetUp, set_up, set_up_book),
+        ("username", "--username", Task::AddUser, add, username),
+        (
+            "username",
+            "--username",
+            Task::SetUp,
+            set_up,
+            set_up_username,
+        ),
+        (
+            "display name",
+            "--display-name",
+            Task::AddUser,
+            add,
+            display_name,
+        ),
+        (
+            "display name",
+            "--display-name",
+            Task::SetUp,
+            set_up,
+            set_up_display_name,
+        ),
+    ];
+    for (subject, option, task, error_line, stop) in subjects {
+        let lines = |error: NameError| {
+            let stop = stop(error);
+            assert_eq!(stop.exit_code(), 1, "the exit code of {stop:?}");
+            rendered(&stop.refused(task))
+        };
+        for (error, sign) in [(NameError::Angle, '›'), (NameError::MiddleDot, '·')] {
+            assert_eq!(
+                lines(error),
+                format!(
+                    "{error_line}\nWhy: The {subject} contains the sign {sign}.\nWhat now: Give the {subject} with {option} without that sign, then run the command again.\n"
+                ),
+                "the {subject} with {error:?} for {task:?}"
+            );
+        }
+        // The reasons of today, word for word.
+        for (error, why, now) in [
+            (
+                NameError::Empty,
+                format!("The {subject} is empty."),
+                format!("Give a {subject} with {option}, then run the command again."),
+            ),
+            (
+                NameError::TooLong { chars: 70 },
+                format!("The {subject} is longer than 64 characters (it has 70)."),
+                format!("Give a shorter {subject} with {option}, then run the command again."),
+            ),
+            (
+                NameError::Control,
+                format!(
+                    "The {subject} contains a tab, a line break or another character that cannot be shown."
+                ),
+                format!(
+                    "Give the {subject} with {option} on one line, without a tab or another character that cannot be shown, then run the command again."
+                ),
+            ),
+            (
+                NameError::Colon,
+                format!("The {subject} contains a colon (:)."),
+                format!(
+                    "Give the {subject} with {option} without the colon, then run the command again."
+                ),
+            ),
+        ] {
+            assert_eq!(
+                lines(error),
+                format!("{error_line}\nWhy: {why}\nWhat now: {now}\n"),
+                "the {subject} with {error:?} for {task:?}"
+            );
+        }
+    }
+    // The two signs written out once in full, for the username at `nage user add`.
+    assert_eq!(
+        rendered(&Stop::User(UserError::Username(NameError::Angle)).refused(Task::AddUser)),
+        "Error: The user was not created.\nWhy: The username contains the sign \u{203A}.\nWhat now: Give the username with --username without that sign, then run the command again.\n"
+    );
+    assert_eq!(
+        rendered(
+            &Stop::Setup(SetupError::User(UserError::DisplayName(
+                NameError::MiddleDot
+            )))
+            .refused(Task::SetUp)
+        ),
+        "Error: The book was not set up.\nWhy: The display name contains the sign \u{00B7}.\nWhat now: Give the display name with --display-name without that sign, then run the command again.\n"
+    );
+}
+
 /// A usage error exits with code 2 and there are exactly two of them: no currency for `nage
 /// init`, and no terminal without `--password-stdin`, for each of the three commands. Every
 /// other refusal a command words itself, every refusal in the core's words (a password, a

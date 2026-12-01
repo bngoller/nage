@@ -1994,10 +1994,10 @@ const PHONE: [Part; 35] = [
         "3rem",
     ),
     (
-        "a confirmation's main button comes last, nearest the thumb",
-        CHOICE_MAIN,
-        "order",
-        "1",
+        "the row that holds a button standing apart lays its buttons out in lines",
+        ".actions:has(>.apart)",
+        "flex-direction",
+        "row",
     ),
 ];
 
@@ -2125,10 +2125,10 @@ const COMPUTER: [Part; 26] = [
         "auto",
     ),
     (
-        "a confirmation's main button comes first",
-        CHOICE_MAIN,
-        "order",
-        "0",
+        "the row that holds a button standing apart is a row like any other, each button as wide as its words",
+        ".actions:has(>.apart)>:is(button[type=\"submit\"],a.button,a.button.apart)",
+        "flex",
+        "01auto",
     ),
     (
         "an account's actions stand in a column beside its facts",
@@ -2282,16 +2282,17 @@ fn the_owner_colours_are_named_in_both_palettes_with_their_contrast() {
 /// buttons, an account's page and a form's lines) have a phone design outside every media query
 /// and a computer design under the 48rem switch point: on a phone 44 px targets, lines and
 /// buttons one under another and full width, a section's New line the last line of its panel and
-/// a confirmation's main button last; on a computer compact lines, Accounts beside Categories
-/// with Built in right under Accounts, a section's New line beside its heading, buttons in a row
-/// with the main one first, an account's actions a column beside its facts, a form's help and
+/// a page's buttons in the order of the HTML, Cancel always the last (SPEC decision 275); on a
+/// computer compact lines, Accounts beside Categories with Built in right under Accounts, a
+/// section's New line beside its heading, buttons in a row with the main one first, as the HTML
+/// orders them, an account's actions a column beside its facts, a form's help and
 /// problem lines beside the box and a box without them as wide as one with them. Both
 /// keep the quiet ink of an archived line, the trail's page, the marks; the indents by level;
 /// the signs that lead on drawn as masks; and each part of a section in its own place among the
 /// panel's lines (since decision 142 lines that wrap, so that a total without room beside its
 /// label moves to a line of its own).
 ///
-/// Proves: Decision 130 with P10: the trail, the rows, the tags, the choices, the panels and the actions have a phone design and a computer design from 48rem, the phone's moving the New line and the main button last.
+/// Proves: Decision 130 with P10 and SPEC decision 275: the trail, the rows, the tags, the choices, the panels and the actions have a phone design and a computer design from 48rem, the phone's moving the New line last and no design moving a confirmation's main button from the order of the HTML, so that Cancel is always the last on a phone.
 #[test]
 fn the_parts_of_a_place_are_styled_for_a_phone_and_a_computer() {
     const STUB: &str = "look: the parts of a place are not styled";
@@ -2313,6 +2314,20 @@ fn the_parts_of_a_place_are_styled_for_a_phone_and_a_computer() {
                 }
                 Err(problem) => problems.push(format!("{design}, {what}: {problem}")),
             }
+        }
+    }
+    // A page's buttons keep the order of the HTML in both designs, the yellow one first and
+    // Cancel always the last (SPEC decision 275): no rule moves a confirmation's main button.
+    for rule in sheet
+        .rules
+        .iter()
+        .filter(|rule| norm(&rule.selector) == norm(CHOICE_MAIN))
+    {
+        if let Some(value) = rule.value("order") {
+            problems.push(format!(
+                "a confirmation's main button is moved from the order of the HTML: {} sets order {value} in {:?}",
+                rule.selector, rule.groups
+            ));
         }
     }
     assert!(problems.is_empty(), "{STUB}:\n{}", problems.join("\n"));
@@ -2561,7 +2576,7 @@ fn rem(value: &str) -> Option<f64> {
 
 /// The phone design of the opening balance's pages, outside every media query (decisions 130
 /// and 141 to 144).
-const OPENING_PHONE: [Part; 34] = [
+const OPENING_PHONE: [Part; 39] = [
     (
         "the date box shows its day at the left like every other box",
         "input[type=date]::-webkit-date-and-time-value",
@@ -2623,10 +2638,28 @@ const OPENING_PHONE: [Part; 34] = [
         "auto",
     ),
     (
-        "Remove stands under Save",
+        "a page's buttons stand one under another",
         ".actions",
         "flex-direction",
         "column",
+    ),
+    (
+        "the form's row that holds Remove lays its buttons out in lines",
+        ".actions:has(>.apart)",
+        "flex-direction",
+        "row",
+    ),
+    (
+        "the form's row that holds Remove wraps",
+        ".actions:has(>.apart)",
+        "flex-wrap",
+        "wrap",
+    ),
+    (
+        "Save stands across the width, on a line of its own",
+        ".actions:has(>.apart)>button[type=\"submit\"]",
+        "flex",
+        "11100%",
     ),
     (
         "the way back comes last, after Remove",
@@ -2659,8 +2692,20 @@ const OPENING_PHONE: [Part; 34] = [
         "var(--n-quiet)",
     ),
     (
-        "the confirmation's and a clash's yellow button comes last, nearest the thumb",
-        CHOICE_MAIN,
+        "Remove and Cancel share the line under Save, each half the width",
+        ".actions:has(>.apart)>a.button",
+        "flex",
+        "110",
+    ),
+    (
+        "Cancel stands at the right of the line under Save, the last button",
+        ".actions:has(>.apart)>a.button",
+        "order",
+        "2",
+    ),
+    (
+        "Remove stands at the left of the line under Save",
+        ".actions:has(>.apart)>a.button.apart",
         "order",
         "1",
     ),
@@ -2838,8 +2883,8 @@ const OPENING_COMPUTER: [Part; 14] = [
         "var(--n-confirm)",
     ),
     (
-        "the confirmation's and a clash's yellow button comes first",
-        CHOICE_MAIN,
+        "the form's row that holds Remove is a row like any other, in the order of the HTML",
+        ".actions:has(>.apart)>:is(button[type=\"submit\"],a.button,a.button.apart)",
         "order",
         "0",
     ),
@@ -2865,19 +2910,20 @@ const OPENING_COMPUTER: [Part; 14] = [
 /// Opening balance shows its figure smaller than the Balance, at the regular weight on a phone,
 /// with its day under it on a phone and beside it on one line on a computer, None yet in the
 /// quiet ink, and a figure without room beside its label moves to a line of its own at the
-/// right; on a phone Remove stands under Save, full width with no margin of its own, and the
-/// way back comes last, on a computer Save and the way back stand in a row with Remove at its far
-/// right, by a rule that outweighs the phone's margin of a page's buttons; the tick box stands
+/// right; on a phone Save stands across the width and under it, on one line, Remove at the left
+/// and Cancel at the right, each half the width with no margin of its own, and the way back comes
+/// last, on a computer Save and the way back stand in a row with Remove at its far right, by a
+/// rule that outweighs the phone's margin of a page's buttons; the tick box stands
 /// apart from the amount box above it in both designs; the date box shows its day at the left;
 /// the line after a typed zero stands out; and the fact takes a row of
 /// the facts of its own; the confirmation's figure stands in a dashed box, the account's full
 /// place small and quiet on a line of its own, the figure large and bold under it with its day
-/// quiet beside it, the card narrow on a computer, its yellow button last on a phone and first
-/// on a computer; a clash's saved figure is at the regular weight and the size of a box's, a line
+/// quiet beside it, the card narrow on a computer, its yellow button first and Cancel last in
+/// both designs, as the HTML orders them; a clash's saved figure is at the regular weight and the size of a box's, a line
 /// divides the boxes of the person's change as it divides what is saved, and the panels stand
 /// one above the other on a phone and side by side on a computer.
 ///
-/// Proves: Decisions 130, 141, 143 and 144 with the hand check's H1: the fact Opening balance with its day under its figure on a phone and beside it on a computer, the filled warning with its bar in the existing second colour, the amount box in the figure letters, Remove at the far right of the form's row on a computer and under Save on a phone, the confirmation's dashed figure with the place on a line of its own, and the clash panels with a line between the boxes have both designs.
+/// Proves: Decisions 130, 141, 143 and 144 with the hand check's H1: the fact Opening balance with its day under its figure on a phone and beside it on a computer, the filled warning with its bar in the existing second colour, the amount box in the figure letters, Remove at the far right of the form's row on a computer and on a phone at the left of the line under Save that it shares with Cancel (SPEC decision 276), the confirmation's dashed figure with the place on a line of its own, and the clash panels with a line between the boxes have both designs.
 #[test]
 fn the_opening_balance_pages_are_styled_for_a_phone_and_a_computer() {
     const STUB: &str = "look: the opening-balance pages are not styled";
@@ -2920,8 +2966,8 @@ fn the_opening_balance_pages_are_styled_for_a_phone_and_a_computer() {
         }
     }
 
-    // On a phone Remove is a full-width button under Save: no rule outside the switch gives a
-    // button that stands apart a margin of its own.
+    // On a phone Remove shares the line under Save with Cancel, each half the width: no rule
+    // outside the switch gives a button that stands apart a margin of its own.
     for rule in sheet.rules.iter().filter(|rule| {
         rule.groups.is_empty()
             && selector_parts(&rule.selector)
@@ -2936,7 +2982,7 @@ fn the_opening_balance_pages_are_styled_for_a_phone_and_a_computer() {
         ] {
             if let Some(value) = rule.value(property) {
                 problems.push(format!(
-                    "on a phone, Remove does not stand full width under Save: {} sets {property} {value}",
+                    "on a phone, Remove does not stand half the width under Save: {} sets {property} {value}",
                     rule.selector
                 ));
             }
