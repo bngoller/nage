@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: rendered(&clash_page_on_place_and_owner())
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Savings > Cash > Change
 
 >> Not saved. Its place and its owner were changed while you were working. <<

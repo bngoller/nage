@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&account_page(overdrawn_checking(), None))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking
 
 # Checking
@@ -13,7 +10,7 @@ Assets › Checking · Sam
 
 Owner: [Sam]
 Balance: -35.20
-Opening balance: -35.20 on 2026-09-30
+Opening balance: -35.20 on 30 Sep
 
 ( Opening balance )
 

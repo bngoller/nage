@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&opening_page(savings_account(), refused(), None,\nopening_typed(\"2026-09-30\", \"50,000,000,000,000,000.00\", false),\nOpeningProblems\n{\n    date: None, amount:\n    problem(OpeningBoxRefusal::TooLarge { digits: MinorDigits::TWO }),\n}))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Savings > Opening balance
 
 >> Not saved. One box needs a change. <<

@@ -1,0 +1,14 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: "rendered_as(&you_page(alert(Refusal::PasswordChangedElsewhereSignedIn)),\nDevice::Phone)"
+---
+>> Your password was changed once. The form arrived twice, and the second did nothing. <<
+
+# Sam
+
+You:
+Username: sam
+Appearance: ( Automatic ) (chosen)  ( Light )  ( Dark )
+  -> Change password
+
+( Sign out )

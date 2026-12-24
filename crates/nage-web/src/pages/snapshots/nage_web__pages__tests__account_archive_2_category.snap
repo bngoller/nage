@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: rendered(&category)
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Food > Groceries > Archive
 
 # Archive Groceries?

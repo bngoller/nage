@@ -528,7 +528,7 @@ async fn a_cookie_that_names_no_session_is_refused_and_cleared() {
 
 /// A deactivated user's session is refused from the next request on, with the 303 to the
 /// sign-in page and the cookie cleared; the deactivation is planted, since no operation
-/// writes it before milestone 8.
+/// writes it before milestone 15.
 ///
 /// Proves: SPEC 5.3 (a valid session for an active user), INV-27, decision 115 (the planted
 /// deactivation).
@@ -549,6 +549,155 @@ async fn a_deactivated_users_session_is_refused() {
         reply.clears_the_cookie(),
         "the deactivated user's cookie is not cleared: {:?}",
         reply.set_cookies()
+    );
+}
+
+/// The page behind a person's name is behind the sign-in like every page: while no user exists it
+/// leads to set-up; without a session, with a cookie that names none, with a session that was
+/// ended, with one unused for thirty days and with a deactivated user's it leads to the sign-in
+/// page with its own address, query included, in `next`, and the cookie that was sent is cleared.
+/// Each of two signed-in users gets 200 and a page headed by their own name.
+///
+/// Proves: INV-27 with SPEC decision 278: the page at /account answers 200 to a valid session of an active user; without a session, with an expired one and with a deactivated user's it leads to the sign-in page with next, and to set-up while no user exists
+#[tokio::test]
+async fn the_page_behind_the_name_answers_only_to_a_signed_in_person() {
+    let empty = App::start().await;
+    assert_sent_to_setup(
+        &empty.client().get("/account").await,
+        "GET /account without a user",
+    );
+
+    let app = App::with_book().await;
+    let other = app.add_user(OTHER, OTHER_PASSWORD).await;
+    for uri in ["/account", "/account?view=all"] {
+        let reply = app.client().get(uri).await;
+        assert_sent_to_login(&reply, Some(uri), &format!("GET {uri} without a session"));
+    }
+    let mut stranger = app.client();
+    stranger.cookie = Some("0123456789abcdef".repeat(4));
+    let mut ended = app.signed_in(ADMIN, PASSWORD).await;
+    let ended_cookie = ended.cookie.clone();
+    let signed_out = ended.post("/logout", &[]).await;
+    assert_eq!(
+        signed_out.status,
+        StatusCode::SEE_OTHER,
+        "status of the sign-out"
+    );
+    ended.cookie = ended_cookie;
+    for (client, what) in [
+        (&mut stranger, "a cookie nobody was given"),
+        (&mut ended, "a session that was ended"),
+    ] {
+        let reply = client.get("/account").await;
+        assert_refused_session(&reply, what);
+    }
+
+    let mut sam = app.signed_in(ADMIN, PASSWORD).await;
+    let mut alex = app.signed_in(OTHER, OTHER_PASSWORD).await;
+    for (client, name) in [(&mut sam, ADMIN), (&mut alex, OTHER)] {
+        let page = client.get("/account").await;
+        assert_eq!(page.status, StatusCode::OK, "GET /account as {name}");
+        assert!(
+            page.body.contains(&format!("<h1>{name}</h1>")),
+            "the page behind the name of {name} is not theirs:\n{}",
+            page.body
+        );
+    }
+
+    app.deactivate(other.id).await;
+    assert_refused_session(
+        &alex.get("/account").await,
+        "the session of a deactivated user",
+    );
+    app.clock.set(30 * DAY);
+    assert_refused_session(
+        &sam.get("/account").await,
+        "a session unused for thirty days",
+    );
+}
+
+/// Asserts that `reply`, the answer to `GET /account` with a cookie that names no valid session,
+/// leads to the sign-in page with `/account` in `next` and clears the cookie.
+fn assert_refused_session(reply: &Reply, what: &str) {
+    assert_sent_to_login(
+        reply,
+        Some("/account"),
+        &format!("GET /account with {what}"),
+    );
+    assert!(
+        reply.clears_the_cookie(),
+        "the cookie of {what} is not cleared: {:?}",
+        reply.set_cookies()
+    );
+}
+
+/// The row of the second of seven users is damaged by hand while the first, the second, the third
+/// and the seventh are signed in; the fourth was deactivated before. The page of the first, the
+/// third and the seventh answers 200 all the same, each with the initial in the colour of the
+/// user's place, the damaged and the deactivated user counted: 1, 3 and, the six colours used up,
+/// 1 again. The damaged user's own session answers a bare 500, no page and no way to the sign-in
+/// page, and the session stays.
+///
+/// Proves: INV-27 with SPEC decision 277: in a book where another user's row holds a value that cannot be read (damaged by hand, as a corruption test may), the first user's /account answers 200 and wears that user's own colour, and a session of the damaged user is answered as a failure of the database, never as a page
+#[tokio::test]
+async fn a_row_of_another_user_that_cannot_be_read_stops_only_that_user() {
+    let app = App::with_book().await;
+    let damaged = app.add_user(OTHER, OTHER_PASSWORD).await;
+    app.add_user("robin", OTHER_PASSWORD).await;
+    let fourth = app.add_user("jamie", OTHER_PASSWORD).await;
+    for name in ["kim", "lee", "max"] {
+        app.add_user(name, OTHER_PASSWORD).await;
+    }
+    app.deactivate(fourth.id).await;
+    let mut first = app.signed_in(ADMIN, PASSWORD).await;
+    let mut second = app.signed_in(OTHER, OTHER_PASSWORD).await;
+    let mut third = app.signed_in("robin", OTHER_PASSWORD).await;
+    let mut seventh = app.signed_in("max", OTHER_PASSWORD).await;
+    let mut tx = app.write().await;
+    nage_core::test_support::damage_user_unchecked(&mut tx, damaged.id).await;
+    tx.commit()
+        .await
+        .unwrap_or_else(|error| panic!("cannot commit the damage: {error}"));
+
+    for (client, name, colour) in [
+        (&mut first, ADMIN, 1),
+        (&mut third, "robin", 3),
+        (&mut seventh, "max", 1),
+    ] {
+        let page = client.get("/account").await;
+        assert_eq!(
+            page.status,
+            StatusCode::OK,
+            "GET /account as {name} beside a damaged row"
+        );
+        assert!(
+            page.body
+                .contains(&format!(r#"<a class="me owner-{colour}" "#)),
+            "the initial of {name} does not wear colour {colour}:\n{}",
+            page.body
+        );
+    }
+
+    let sessions = app.session_rows().await;
+    for uri in ["/account", "/"] {
+        let reply = second.get(uri).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "GET {uri} with the session of the damaged user"
+        );
+        assert_eq!(reply.body, "", "the body of the failure at {uri}");
+        assert_eq!(reply.location(), None, "where the failure at {uri} leads");
+        assert!(
+            reply.set_cookies().is_empty(),
+            "the failure at {uri} sets a cookie: {:?}",
+            reply.set_cookies()
+        );
+    }
+    assert_eq!(
+        app.session_rows().await,
+        sessions,
+        "sessions after the failures"
     );
 }
 

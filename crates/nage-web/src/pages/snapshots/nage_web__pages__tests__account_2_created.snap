@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&account_page(holiday_fund(),\nstatus(Notice::AccountCreated { name: String::from(\"Holiday fund\") })))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Savings > Holiday fund
 
 >> Holiday fund created. <<

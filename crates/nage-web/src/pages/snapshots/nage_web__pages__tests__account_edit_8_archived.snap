@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&edit_page(old_savings_form(true),\ntyped_from(&old_savings_form(true)), None, AccountProblems::default()))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Old savings > Change
 
 # Change name

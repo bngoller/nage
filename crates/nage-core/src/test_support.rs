@@ -2,8 +2,8 @@
 //! directories, storage opened in them, copies of the committed fixtures, the side-file
 //! assertion and the property-test configuration; and, for the tests of sign-in (decisions
 //! 107 and 115), the cheap hashing parameters, a book set up with an admin whose password is
-//! really hashed, a further user, the deactivation no operation writes yet and the count of
-//! session rows.
+//! really hashed, a further user, the deactivation no operation writes yet, a user's row damaged
+//! by hand and the count of session rows.
 //!
 //! The module exists only with the `test-support` feature, and only dev-dependencies enable
 //! that feature, so a production build (`cargo build -p nage`, the Dockerfile) never carries
@@ -360,7 +360,7 @@ pub async fn add_user(
 
 /// Deactivates `user` as if `by` had done so at `at`, with an unchecked update on `conn` (a
 /// write transaction, which the caller commits or rolls back): the deactivation operation is
-/// milestone 8 slice 1's, and until it exists the tests that need a deactivated user plant the
+/// milestone 15 slice 1's, and until it exists the tests that need a deactivated user plant the
 /// pair `disabled_by`/`disabled_at` this way (decisions 98 and 115). Panics unless exactly one
 /// row changed.
 pub async fn deactivate_unchecked(
@@ -378,6 +378,21 @@ pub async fn deactivate_unchecked(
         .unwrap_or_else(|error| panic!("cannot deactivate user {user}: {error}"))
         .rows_affected();
     assert_eq!(changed, 1, "rows changed by deactivating user {user}");
+}
+
+/// Damages the row of `user` by hand, for a corruption test (decision 57), with an unchecked
+/// update on `conn` (a write transaction, which the caller commits or rolls back): `created_at`
+/// becomes a second the schema's format CHECK accepts and [`Timestamp`] refuses, the one before
+/// [`Timestamp::MIN`], so that every read that decodes the row fails. Panics unless exactly one
+/// row changed.
+pub async fn damage_user_unchecked(conn: &mut sqlx::SqliteConnection, user: UserId) {
+    let changed = sqlx::query("UPDATE users SET created_at = '2019-12-31T23:59:59Z' WHERE id = ?1")
+        .bind(user)
+        .execute(conn)
+        .await
+        .unwrap_or_else(|error| panic!("cannot damage user {user}: {error}"))
+        .rows_affected();
+    assert_eq!(changed, 1, "rows changed by damaging user {user}");
 }
 
 /// How many rows `sessions` holds as `conn` sees them, valid, expired and deactivated users'

@@ -46,7 +46,7 @@ impl fmt::Display for PostingId {
 
 /// Where a transaction came from (SPEC 6.4), stored as the four texts of schema 0002's CHECK.
 /// This slice writes `manual` and `opening_balance`; `import` arrives with milestone 3 and
-/// `balance_update` with milestone 7.
+/// `balance_update` with milestone 10.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Origin {
     Manual,
@@ -155,7 +155,7 @@ pub struct NewPosting {
 }
 
 /// What a new transaction is made of in this slice (decision 99): its date and its postings.
-/// Payee and memo inputs arrive with milestone 3's import and milestone 4's entry form.
+/// Payee and memo inputs arrive with milestone 3's import and milestone 6's entry form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewTransaction {
     pub date: Date,
@@ -1096,15 +1096,16 @@ pub enum OpeningBoxRefusal {
 
 impl OpeningBoxRefusal {
     /// The line under the box: under Day (the date's own lines, [`DateError`]'s, and a day after
-    /// `today`), under Balance or Amount owed (an amount not typed or not readable, the example in
+    /// `today`, which the line writes as a page does, 16 Nov), under Balance or Amount owed (an amount not typed or not readable, the example in
     /// the book's digits; too many decimals, naming the book's currency; a minus and the tick;
     /// more than Nage takes, in the book's digits; a zero).
     pub fn line(&self) -> String {
         match self {
             Self::Date(error) => error.to_string(),
-            Self::DateAfterToday { today } => {
-                format!("That is after today, {today}. Pick today or an earlier day.")
-            }
+            Self::DateAfterToday { today } => format!(
+                "That is after today, {}. Pick today or an earlier day.",
+                today.on_a_page(*today)
+            ),
             Self::Amount { error, digits } => error.line(*digits),
             Self::Decimals {
                 currency,

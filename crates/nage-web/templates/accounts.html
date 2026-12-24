@@ -31,7 +31,7 @@
 <a class="button" href="/accounts/new">New account or category</a>
 </header>
 {% if chart.balances_shown %}
-<p class="as-of">Balances at the end of {{ chart.as_of }}.</p>
+<p class="as-of">Balances at the end of {{ self.balances_day() }}.</p>
 {% endif %}
 <div class="groups">
 <section class="group" aria-labelledby="g-accounts">

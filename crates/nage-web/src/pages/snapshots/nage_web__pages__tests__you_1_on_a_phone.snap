@@ -1,0 +1,12 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: "rendered_as(&you_page(None), Device::Phone)"
+---
+# Sam
+
+You:
+Username: sam
+Appearance: ( Automatic ) (chosen)  ( Light )  ( Dark )
+  -> Change password
+
+( Sign out )

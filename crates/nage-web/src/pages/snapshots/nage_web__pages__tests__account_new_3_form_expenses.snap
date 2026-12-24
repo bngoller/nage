@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&new_page(expenses_form(), AccountTyped::default(), None,\nAccountProblems::default()))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > New category
 
 # New category under Expenses

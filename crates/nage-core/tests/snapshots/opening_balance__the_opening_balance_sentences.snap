@@ -17,7 +17,7 @@ The opening-balance form, under the date box:
 => Not saved. Pick a day from 1900 to 2199.
 
 [DateAfterToday] On 2026-11-16 the date 2026-11-17 is picked.
-=> Not saved. That is after today, 2026-11-16. Pick today or an earlier day.
+=> Not saved. That is after today, 16 Nov. Pick today or an earlier day.
 
 The opening-balance form, under the amount box:
 
@@ -136,7 +136,7 @@ The operations' own refusals:
 => Not saved. An opening balance was entered while you were working.
 
 [DateAfterToday] On 2026-11-16 the opening balance of Assets:Checking is saved with the date 2026-11-17.
-=> Not saved. That is after today, 2026-11-16. Pick today or an earlier day.
+=> Not saved. That is after today, 16 Nov. Pick today or an earlier day.
 
 [TooLarge] The opening balance of Assets:Savings is saved with an amount past the limit.
 => Not saved. The most Nage takes is 999,999,999,999.99. Check for a typing mistake.

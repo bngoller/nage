@@ -210,15 +210,18 @@ fn serve_refuses_a_nage_trust_proxy_that_is_neither_true_nor_false() {
     }
 }
 
-/// The date the home page of a server started with `NAGE_TZ` = `zone` names as the day of
-/// its balances, with the dates that zone had just before the page was asked for and just
-/// after. The server is set up through its page with the starter accounts, so that the home
+/// The day the home page of a server started with `NAGE_TZ` = `zone` names as the day of its
+/// balances, as a page writes a day (`16 Nov`: the day is today, so it carries no year), with
+/// the days that zone had just before the page was asked for and just after, written alike. The server is set up through its page with the starter accounts, so that the home
 /// page has balances and names their day.
 fn day_shown(zone: &str) -> (String, [String; 2]) {
     let today = || {
         let named = jiff::tz::TimeZone::get(zone)
             .unwrap_or_else(|error| panic!("{zone} is no time zone: {error}"));
-        jiff::Timestamp::now().to_zoned(named).date().to_string()
+        jiff::Timestamp::now()
+            .to_zoned(named)
+            .strftime("%-d %b")
+            .to_string()
     };
     let mut server = serve().env("NAGE_TZ", zone).spawn();
     let addr = server.wait_listening();
@@ -251,7 +254,8 @@ fn day_shown(zone: &str) -> (String, [String; 2]) {
     let shown = body
         .split(LEAD)
         .nth(1)
-        .and_then(|rest| rest.get(..10))
+        .and_then(|rest| rest.split_once('.'))
+        .map(|(day, _)| day)
         .unwrap_or_else(|| panic!("the home page names no day:\n{body}"))
         .to_owned();
     (shown, [before, after])

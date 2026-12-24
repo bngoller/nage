@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&confirm_page(old_savings(false), true))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Old savings > Archive
 
 # Archive Old savings?

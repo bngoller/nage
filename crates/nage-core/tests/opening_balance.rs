@@ -1650,7 +1650,7 @@ fn opening_balance_refusals_explain_themselves() {
                 date: date("2026-11-10"),
                 today: date("2026-11-09"),
             },
-            "Not saved. That is after today, 2026-11-09. Pick today or an earlier day.",
+            "Not saved. That is after today, 9 Nov. Pick today or an earlier day.",
         ),
         (
             "TooLarge",
@@ -3932,7 +3932,7 @@ fn the_opening_balance_refusals_split_into_what_was_not_done_and_the_line() {
                 today: date("2026-11-16"),
             },
             saved,
-            "That is after today, 2026-11-16. Pick today or an earlier day.",
+            "That is after today, 16 Nov. Pick today or an earlier day.",
         ),
         (
             OpeningBalanceError::TooLarge {
@@ -4100,7 +4100,7 @@ fn the_opening_balance_refusals_split_into_what_was_not_done_and_the_line() {
             OpeningBoxRefusal::DateAfterToday {
                 today: date("2026-11-16"),
             },
-            "That is after today, 2026-11-16. Pick today or an earlier day.",
+            "That is after today, 16 Nov. Pick today or an earlier day.",
         ),
         (
             amount_refusal(ParseMoneyError::Empty),
@@ -4140,6 +4140,102 @@ fn the_opening_balance_refusals_split_into_what_was_not_done_and_the_line() {
         assert_eq!(failure.not_done(), None, "{failure:?}");
         assert_eq!(failure.line(), None, "{failure:?}");
     }
+}
+
+/// A day after today is refused with a line that writes today as a page does, its number and month
+/// and no year, whatever day was typed: from the form, under the date box, and from the operation,
+/// after Not saved.; on an ordinary day, on a day of one digit, and on a year's first and last day,
+/// where the day typed is of the next year and the line still names today without a year. Nothing
+/// is written.
+///
+/// Proves: SPEC decision 280: a day after today, saved through the form and through the operation, gets the line That is after today with today's number and month and no year, also at a year's first and last day
+#[tokio::test]
+async fn the_line_under_day_names_today_as_a_page_does() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "a day after today").await;
+    let checking = account_named(&mut tx, "Assets:Checking").await;
+    let before = ledger_rows(&mut tx).await;
+    for (today, typed, line) in [
+        (
+            "2026-11-16",
+            "2026-11-17",
+            "That is after today, 16 Nov. Pick today or an earlier day.",
+        ),
+        (
+            "2026-11-16",
+            "2027-02-03",
+            "That is after today, 16 Nov. Pick today or an earlier day.",
+        ),
+        (
+            "2026-09-05",
+            "2026-10-01",
+            "That is after today, 5 Sep. Pick today or an earlier day.",
+        ),
+        (
+            "2026-01-01",
+            "2026-01-02",
+            "That is after today, 1 Jan. Pick today or an earlier day.",
+        ),
+        (
+            "2026-12-31",
+            "2027-01-01",
+            "That is after today, 31 Dec. Pick today or an earlier day.",
+        ),
+    ] {
+        let label = format!("{typed} on {today}");
+        let refusals = box_refusals(
+            save_opening_balance_form(
+                &mut tx,
+                admin,
+                later(),
+                date(today),
+                checking,
+                &form(typed, "250.00", false, OpeningNamed::New),
+            )
+            .await,
+            &label,
+        );
+        assert_boxes(
+            &refusals,
+            Some(OpeningBoxRefusal::DateAfterToday { today: date(today) }),
+            None,
+            &label,
+        );
+        assert_eq!(
+            refusals
+                .date
+                .as_ref()
+                .map(OpeningBoxRefusal::line)
+                .as_deref(),
+            Some(line),
+            "{label}: the form's line"
+        );
+        let error = refusal(
+            create_opening_balance(
+                &mut tx,
+                admin,
+                later(),
+                date(today),
+                &new(checking, typed, 25_000),
+            )
+            .await,
+            &label,
+        );
+        assert_eq!(
+            error.two_parts(),
+            Some(TwoParts::new(NotDone::Saved, line)),
+            "{label}: the operation's two parts"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("Not saved. {line}"),
+            "{label}: the operation's sentence"
+        );
+    }
+    assert_eq!(ledger_rows(&mut tx).await, before, "something was written");
+    roll_back(tx, "a day after today").await;
+    storage.close().await;
 }
 
 /// A book kept in `code`, set up with the starter chart at [`now`] in a fresh database: the
@@ -4321,7 +4417,7 @@ async fn an_overdrawn_account_and_a_liability_get_the_same_lines() {
             TOMORROW_TEXT,
             "0",
             false,
-            "That is after today, 2026-11-09. Pick today or an earlier day.",
+            "That is after today, 9 Nov. Pick today or an earlier day.",
             "An account that starts at zero needs no opening balance. Type another amount, or press Cancel.",
         ),
         (

@@ -6,7 +6,7 @@
 {% if typed_zero %}
 <p class="typed">You typed 0. An account that starts at zero needs none.</p>
 {% endif %}
-<p class="gone"><span class="amount">{{ saved.amount.display(*account.minor_digits) }}</span> <span class="on">on {{ saved.date }}</span></p>
+<p class="gone"><span class="amount">{{ saved.amount.display(*account.minor_digits) }}</span> <span class="on">on {{ saved.date.on_a_page(*today) }}</span></p>
 <p>This takes the amount out of every balance. It cannot be brought back; note the amount and the day if you may need them.</p>
 <form class="bare" method="post" action="/accounts/{{ account.id }}/opening-balance/remove">
 <input type="hidden" name="entry" value="{{ saved.id }}">

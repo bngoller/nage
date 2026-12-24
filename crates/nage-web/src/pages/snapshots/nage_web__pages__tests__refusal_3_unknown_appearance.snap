@@ -2,11 +2,8 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&RefusalPage\n{\n    layout: Layout::embedded(), heading: CROSS_SITE_HEADING, message:\n    Refusal::UnknownTheme.to_string(),\n})"
 ---
-Browser tab: Nage
-Nage
+# Form not accepted
 
-# This form was not accepted
+Nage has no such appearance. Pick Automatic, Light or Dark.
 
-Nage did not change the appearance because the form asked for one that the menu does not offer. Go back to Nage and choose Automatic, Light or Dark in the menu.
-
-( Back to Nage )
+( Home )

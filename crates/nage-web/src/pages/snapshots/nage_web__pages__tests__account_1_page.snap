@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&account_page(savings(), None))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Savings
 
 # Savings
@@ -13,7 +10,7 @@ Assets › Savings
 
 Owner: Joint
 Balance: 9,350.00
-Opening balance: 250.00 on 2026-09-30
+Opening balance: 250.00 on 30 Sep
 
 ## Sub-accounts
   -> Emergency fund                   1,500.00

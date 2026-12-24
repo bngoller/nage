@@ -789,15 +789,15 @@ impl Read {
     /// The tag of the owner `user`; a database failure if the read does not hold the user,
     /// which the foreign key on `accounts.owner_user_id` rules out.
     fn owner_tag(&self, user: UserId) -> Result<OwnerTag, ChartError> {
-        let place = self
-            .users
+        self.users
             .iter()
-            .position(|candidate| candidate.id == user)
-            .ok_or(ChartError::Database(sqlx::Error::RowNotFound))?;
-        Ok(OwnerTag {
-            display_name: self.users[place].display_name.clone(),
-            colour: colour(place),
-        })
+            .find(|candidate| candidate.id == user)
+            .zip(user_colour(&self.users, user))
+            .map(|(owner, colour)| OwnerTag {
+                display_name: owner.display_name.clone(),
+                colour,
+            })
+            .ok_or(ChartError::Database(sqlx::Error::RowNotFound))
     }
 
     /// The line of `account` at `level`, with its figure when `figures`.
@@ -886,8 +886,37 @@ impl Read {
     }
 }
 
-/// The colour of the user at `place` in the order users were created (decision 138): 1 for the
-/// first, [`OWNER_COLOURS`] for the sixth, 1 again for the seventh.
+/// The colour of `user` among `users`, every user in the order they were created
+/// ([`users::users`]), which an owner's pill has (decision 138); `None` for a user the list does
+/// not hold.
+fn user_colour(users: &[User], user: UserId) -> Option<u8> {
+    users
+        .iter()
+        .position(|candidate| candidate.id == user)
+        .map(colour)
+}
+
+/// The colour of `user`, who exists, for the person's initial in the shell of the pages (decision
+/// 277): the one of the pill of an account that person owns. It counts the users created before
+/// that user (by id, the order of [`users::users`]) and reads no value of another user's row, so a
+/// row that cannot be read stops no one else.
+pub(crate) async fn colour_of(
+    conn: &mut sqlx::SqliteConnection,
+    user: UserId,
+) -> Result<u8, sqlx::Error> {
+    let before = sqlx::query_scalar!(
+        r#"SELECT COUNT(*) AS "count!: i64" FROM users WHERE id < ?1"#,
+        user
+    )
+    .fetch_one(conn)
+    .await?;
+    // A count is never below zero and fits.
+    Ok(colour(usize::try_from(before).unwrap_or_default()))
+}
+
+/// The colour of the user at `place` in the order users were created, the one rule for an owner's
+/// pill and for the person's initial (decisions 138 and 277): 1 for the first, [`OWNER_COLOURS`]
+/// for the sixth, 1 again for the seventh.
 fn colour(place: usize) -> u8 {
     place
         .checked_rem(usize::from(OWNER_COLOURS))

@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&edit_page(groceries_form(), typed_from(&groceries_form()), None,\nAccountProblems::default()))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Food > Groceries > Change
 
 # Change category

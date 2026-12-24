@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: rendered(&clash_on_the_name())
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Savings (joint) > Change
 
 >> Not saved. Its name was changed while you were working. <<

@@ -180,6 +180,77 @@ fn a_date_box_is_read_after_its_white_space_and_an_empty_one_is_refused() {
     }
 }
 
+/// A day as a page writes it: its number without a leading zero and the month's first three
+/// letters, for each of the twelve months, with the year after it only when it is not the year of
+/// today; the first and the last day of today's year carry none, and on both sides of a new year
+/// the day of the other year carries its own, however near it is.
+///
+/// Proves: SPEC decision 280: a day for a page is its number without a leading zero and the month's first three letters, all twelve months, with the year only when it is not the year of today, on the first and the last day of a year and on both sides of a new year
+#[test]
+fn a_page_writes_a_day_with_its_year_only_when_it_is_not_this_years() {
+    for (day, today, written) in [
+        ("2026-01-05", "2026-11-16", "5 Jan"),
+        ("2026-02-28", "2026-11-16", "28 Feb"),
+        ("2026-03-01", "2026-11-16", "1 Mar"),
+        ("2026-04-30", "2026-11-16", "30 Apr"),
+        ("2026-05-09", "2026-11-16", "9 May"),
+        ("2026-06-10", "2026-11-16", "10 Jun"),
+        ("2026-07-31", "2026-11-16", "31 Jul"),
+        ("2026-08-20", "2026-11-16", "20 Aug"),
+        ("2026-09-30", "2026-11-16", "30 Sep"),
+        ("2026-10-01", "2026-11-16", "1 Oct"),
+        ("2026-11-16", "2026-11-16", "16 Nov"),
+        ("2026-12-25", "2026-11-16", "25 Dec"),
+        // Another year than today's, before it and after it, the same day of the year included.
+        ("2025-09-30", "2026-11-16", "30 Sep 2025"),
+        ("2025-11-16", "2026-11-16", "16 Nov 2025"),
+        ("2027-02-03", "2026-11-16", "3 Feb 2027"),
+        ("1900-01-01", "2026-11-16", "1 Jan 1900"),
+        ("2199-12-31", "2026-11-16", "31 Dec 2199"),
+        // The first and the last day of today's year.
+        ("2026-01-01", "2026-12-31", "1 Jan"),
+        ("2026-12-31", "2026-01-01", "31 Dec"),
+        // Both sides of a new year.
+        ("2026-12-31", "2027-01-01", "31 Dec 2026"),
+        ("2027-01-01", "2026-12-31", "1 Jan 2027"),
+        ("2027-01-01", "2027-01-01", "1 Jan"),
+        ("2026-12-31", "2026-12-31", "31 Dec"),
+    ] {
+        assert_eq!(
+            date(day).on_a_page(date(today)),
+            written,
+            "{day}, today being {today}"
+        );
+    }
+}
+
+/// The form of a page changes no other form of a day: beside it, each edge day of the range still
+/// writes itself as `YYYY-MM-DD` and reads back as itself, from its text and from the date box;
+/// and what a page writes, with the year or without it, is refused as no day by both.
+///
+/// Proves: SPEC decision 280 with INV-6: a day's own form stays 2026-09-30 and reads back as itself, and the form of a page is never read as a day by the date box
+#[test]
+fn the_page_form_leaves_every_other_form_of_a_day_alone() {
+    assert_eq!(date("2026-09-30").to_string(), "2026-09-30");
+    let today = date("2026-11-16");
+    let days = EDGE_DATES
+        .iter()
+        .map(|&(year, month, day)| (year, month, day))
+        .chain([(2026, 9, 30), (2026, 11, 16)]);
+    for (year, month, number) in days {
+        let day = in_range(civil::date(year, month, number));
+        // Written without its year, and with it unless the day is of today's year.
+        for page in [day.on_a_page(day), day.on_a_page(today)] {
+            assert_eq!(Date::from_box(&page), Err(DateError::Format), "{page:?}");
+            assert_eq!(page.parse::<Date>(), Err(DateError::Format), "{page:?}");
+        }
+        let own = day.to_string();
+        assert_eq!(own, format!("{year:04}-{month:02}-{number:02}"));
+        assert_eq!(own.parse::<Date>(), Ok(day), "{own}");
+        assert_eq!(Date::from_box(&own), Ok(day), "{own}");
+    }
+}
+
 /// A date's neighbours step across month, year and leap-day boundaries (the non-leap Februaries
 /// of 1900 and 2100 included), reach the range's last day and stop at its ends; `Date::new`
 /// refuses a day that does not exist and a year outside the range.

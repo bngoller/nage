@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&account_page(old_savings(false),\nstatus(Notice::AccountUnarchived { name: String::from(\"Old savings\") })))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Old savings
 
 >> Old savings unarchived. <<

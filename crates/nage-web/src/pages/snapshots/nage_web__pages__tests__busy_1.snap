@@ -1,0 +1,9 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: "rendered(&BusyPage { layout: Layout::embedded(), })"
+---
+# Nage is busy
+
+Try again in a few seconds.
+
+( Home )

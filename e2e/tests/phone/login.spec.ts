@@ -16,14 +16,14 @@ test.use({ storageState: SIGNED_OUT });
 test('the sign-in page passes the phone check', async ({ page }) => {
     const response = await page.goto('/login');
     expect(response?.status()).toBe(200);
-    await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Nage' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in', exact: true })).toBeVisible();
     await expect(page.locator('form input:not([type="hidden"]), form button')).toHaveCount(3);
     await expectPhoneLayout(page);
 });
 
 /**
  * A refused sign-in still passes the full phone check: the page comes back with 422 and its
- * message above the form, and the long sentence causes no horizontal scroll.
+ * message above the heading, and the message causes no horizontal scroll.
  * Proves: SPEC 10.3 "Phone layout (G6)" for the sign-in page in its refused state; decision 121 (a
  * refused sign-in types a username that no other test uses).
  */

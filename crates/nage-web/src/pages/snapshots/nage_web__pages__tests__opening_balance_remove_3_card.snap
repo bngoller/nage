@@ -2,16 +2,13 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&remove_page(card_account(), card_opening_balance(), false, None))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Travel card > Remove opening balance
 
 # Remove the opening balance?
 
 Liabilities › Travel card
 
-1,204.80 on 2026-09-30
+1,204.80 on 30 Sep
 
 This takes the amount out of every balance. It cannot be brought back; note the amount and the day if you may need them.
 

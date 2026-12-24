@@ -16,12 +16,13 @@ use common::{body_text, header, start_tags};
 
 /// `storage::Error::Busy` with each queue cause and with a SQLite cause becomes
 /// `AppError::Busy` with that cause and answers 503 with `Retry-After: 5` and the HTML busy
-/// page on the base layout: the body names "busy", has one link, back to `/`, which looks
+/// page on the base layout: the body names "busy", says to try again in a few seconds, has one
+/// link, Home, back to `/`, which looks
 /// like the other pages' single button (the class `button`), loads its scripts by `src` only
 /// (the base layout legitimately loads htmx) and carries no inline style.
 ///
 /// Proves: SPEC 5.3, SPEC 5.4, decision 53, decision 123 (the busy page's way back looks like
-/// the other pages' single button).
+/// the other pages' single button), decision 279 (its line and its button's word).
 #[tokio::test]
 async fn busy_error_is_503_with_retry_after_and_the_page() {
     for cause in [
@@ -62,6 +63,11 @@ async fn busy_error_is_503_with_retry_after_and_the_page() {
             start_tags(&html, "<a "),
             [r#"<a class="button" href="/">"#],
             "the busy page for {cause:?} has not its one link back to /, as a button:\n{html}"
+        );
+        assert!(
+            html.contains("<p>Try again in a few seconds.</p>")
+                && html.contains(r#"<a class="button" href="/">Home</a>"#),
+            "the busy page for {cause:?} is not its one line and the button Home:\n{html}"
         );
         let scripts = start_tags(&lower, "<script");
         assert!(

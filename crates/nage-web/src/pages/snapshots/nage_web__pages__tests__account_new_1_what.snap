@@ -1,10 +1,7 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&NewWhatPage::new(sams(Some(Entry::Accounts), None)))"
+expression: "rendered(&NewWhatPage::new(accounts_layout(None)))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > New
 
 # New account or category

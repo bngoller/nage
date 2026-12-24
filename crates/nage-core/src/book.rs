@@ -76,10 +76,10 @@ pub async fn book(conn: &mut sqlx::SqliteConnection) -> Result<Option<Book>, Boo
     .transpose()
 }
 
-/// Why the book could not be written or read (decisions 96 and 114). `AlreadyInitialized` says
-/// what was refused, why and what to do (decision 102); a book name refused by the name rule is
-/// the line under its box ([`NameError::line`], milestone 3 slice 0); a corrupt book row and a
-/// database failure are not refusals and pass their message on.
+/// Why the book could not be written or read (decisions 96 and 114). `AlreadyInitialized` has two
+/// parts ([`BookError::two_parts`], decision 279): Not set up. and its line; a book name refused by
+/// the name rule is the line under its box ([`NameError::line`], milestone 3 slice 0); a corrupt
+/// book row and a database failure are not refusals and pass their message on.
 #[derive(Debug)]
 pub enum BookError {
     /// The book row exists already (INV-5: the currency is set once).
@@ -95,37 +95,39 @@ pub enum BookError {
 impl fmt::Display for BookError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AlreadyInitialized => f.write_str(
-                "The book was not set up because Nage already holds a book here, and a book is set up only once, since its currency never changes. Sign in to use that book; to start another one, run Nage with a new, empty data directory.",
-            ),
-            Self::Name(error) => f.write_str(&error.line()),
             Self::Corrupt(what) => write!(f, "the book row is corrupt: {what}"),
             Self::Database(error) => write!(f, "database error: {error}"),
+            refusal => match refusal.two_parts() {
+                Some(parts) => write!(f, "{parts}"),
+                None => Ok(()),
+            },
         }
     }
 }
 
 impl BookError {
-    /// The refusal's three parts (decision 150), which join into the sentence `Display` writes
-    /// above (`Display` keeps it as a literal of its own, and the words tests hold the two equal);
-    /// `None` for a corrupt book row or a database failure, which are not refusals, and for a book
-    /// name refused by the name rule, whose sentence is the line under its box since milestone 3
-    /// slice 0 ([`NameError::line`]).
-    pub fn parts(&self) -> Option<Parts> {
-        const WHAT: &str = "The book was not set up";
+    /// The refusal in two parts (decision 279): Not set up. and the line; a book name refused by
+    /// the name rule has the line alone, since the form gives what was not done. `None` for a
+    /// corrupt book row or a database failure, which are not refusals.
+    pub fn two_parts(&self) -> Option<TwoParts> {
         match self {
-            Self::AlreadyInitialized => Some(Parts::new(
-                WHAT,
-                "Nage already holds a book here, and a book is set up only once, since its currency never changes",
-                "Sign in to use that book; to start another one, run Nage with a new, empty data directory.",
+            Self::AlreadyInitialized => Some(TwoParts::new(
+                NotDone::SetUp,
+                "Nage already has its book. Sign in to use it.",
             )),
-            Self::Name(_) | Self::Corrupt(_) | Self::Database(_) => None,
+            Self::Name(error) => Some(TwoParts::line_alone(error.line())),
+            Self::Corrupt(_) | Self::Database(_) => None,
         }
     }
 
+    /// The line: the reason and what to do; `None` for a corrupt book row or a database failure.
+    pub fn line(&self) -> Option<String> {
+        self.two_parts().map(|parts| parts.line)
+    }
+
     /// The refusal as `nage init` says it at the terminal (decision 150 as the pause amended
-    /// it), beside the page's parts above: the data folder, never the data directory; `None` for
-    /// a corrupt book row or a database failure.
+    /// it), beside the page's two parts above: the data folder, never the data directory; `None`
+    /// for a corrupt book row or a database failure.
     pub fn at_the_terminal(&self) -> Option<AtTheTerminal> {
         match self {
             Self::AlreadyInitialized => Some(AtTheTerminal::new(
@@ -156,4 +158,4 @@ impl From<sqlx::Error> for BookError {
 
 use crate::fold;
 use crate::users::name_at_the_terminal;
-use crate::words::{AtTheTerminal, Parts};
+use crate::words::{AtTheTerminal, NotDone, TwoParts};

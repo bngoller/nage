@@ -1,6 +1,6 @@
 // The account pages in both chains (PLAN M2 slice 7, decisions 128 to 137 and 139, in the words
-// of SPEC decisions 273 to 276), with the state the set-up project saved: the menu's Accounts
-// entry, the list, creating an account and a category, changing one, the clash of two saves,
+// of SPEC decisions 273 to 276), with the state the set-up project saved: the room Accounts, the
+// list, creating an account and a category, changing one, the clash of two saves,
 // archiving and unarchiving with the pages that ask first, the Not yet of an account that holds
 // something and of a sub-category inside an archived one, a category's archive page, and a built-in
 // account's page; a test whose title begins
@@ -22,10 +22,11 @@ import {
     send,
     trail,
 } from '../lib/accounts';
-import { openMenu } from '../lib/menu';
+import { BALANCES_LINE } from '../lib/day';
 import { enter } from '../lib/opening-balance';
 import { ACCENT, groundOf, SEE_THROUGH } from '../lib/palette';
 import { expectPhoneLayout } from '../lib/phone';
+import { expectInView, rooms } from '../lib/rooms';
 import { expect, test } from '../lib/test';
 
 /** The box of `what`, or a box that fails every comparison of position when it is not shown. */
@@ -42,32 +43,29 @@ const ARCHIVE_CATEGORY =
     'It leaves the lists and takes no new entries. Its entries stay in every report. Nothing is deleted; you can bring it back.';
 
 /**
- * The menu lists Home, Accounts and Change password, and its Accounts entry leads to the list,
- * which the menu then marks as the page in view. The list's one yellow button reads New account or
+ * The rooms are Home and Accounts, on a computer's rail and on a phone's bar alike, and Accounts
+ * leads to the list, where it is the one marked as in view. The list's one yellow button reads New account or
  * category; the balances line names the day; the three groups are Accounts (Assets, Liabilities),
  * Categories (Income, Expenses) and Built in (Equity); + New account stands with Assets and
  * Liabilities, + New category with Income and Expenses, nothing with Equity; the starter accounts
  * under Assets show 0.00 and the section its total; categories and Equity show no figure; and the
  * built-in accounts Uncategorized, Opening Balances and Valuation Changes are marked built in, each
  * line a link to its account's page.
- * Proves: Decisions 129, 131 and 137 in Chromium and in WebKit: the menu's Accounts entry and the
- * list's groups.
+ * Proves: Decisions 129, 131 and 137 with SPEC decisions 277 and 280 in Chromium and in WebKit: the
+ * room Accounts, the list's groups and the day its balances are for.
  */
-test('the menu leads to Accounts, whose list shows the sections and the built-in accounts', async ({ page }) => {
+test('the room Accounts leads to the list, which shows the sections and the built-in accounts', async ({ page }) => {
     await page.goto('/');
-    const menu = await openMenu(page);
-    await expect(menu.getByRole('link')).toHaveText(['Home', 'Accounts', 'Change password']);
-    await menu.getByRole('link', { name: 'Accounts', exact: true }).click();
+    await expect(rooms(page).getByRole('link')).toHaveText(['Home', 'Accounts']);
+    await rooms(page).getByRole('link', { name: 'Accounts', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Accounts', exact: true })).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/accounts');
-    const marked = await openMenu(page);
-    await expect(marked.getByRole('link', { name: 'Accounts', exact: true })).toHaveAttribute('aria-current', 'page');
-    await expect(marked.getByRole('link', { name: 'Home', exact: true })).not.toHaveAttribute('aria-current');
+    await expectInView(page, 'Accounts');
 
     const main = page.locator('main');
     await expect(main.locator('a.button')).toHaveText(['New account or category']);
     await expect(main.locator('a.button')).toHaveAttribute('href', '/accounts/new');
-    await expect(main.getByText(/^Balances at the end of \d{4}-\d{2}-\d{2}\.$/)).toBeVisible();
+    await expect(main.getByText(BALANCES_LINE)).toBeVisible();
     await expect(main.locator('section.group > h2')).toHaveText(['Accounts', 'Categories', 'Built in']);
     await expect(main.locator('section.kind h3')).toHaveText(['Assets', 'Liabilities', 'Income', 'Expenses', 'Equity']);
     for (const [name, add] of [

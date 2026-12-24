@@ -1,0 +1,10 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: "rendered_as(&you_page(None), Device::Computer)"
+---
+# Sam
+
+You:
+Username: sam
+Appearance: ( Automatic ) (chosen)  ( Light )  ( Dark )
+  -> Change password

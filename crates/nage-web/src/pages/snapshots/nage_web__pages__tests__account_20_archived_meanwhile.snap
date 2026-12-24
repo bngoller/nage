@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: rendered(&archived)
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking
 
 >> Opening balance not saved. This account was archived while you were working. Unarchive it first. <<

@@ -1,0 +1,12 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: "shell_of(&home, Device::Phone)"
+---
+-> Nage
+-> S (read out as Sam)
+
+(the page)
+
+Rooms:
+  -> Home (this page)
+  -> Accounts

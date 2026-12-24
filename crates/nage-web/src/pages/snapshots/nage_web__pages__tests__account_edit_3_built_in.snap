@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&edit_page(opening_balances_form(),\ntyped_from(&opening_balances_form()), None, AccountProblems::default()))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Opening Balances > Change
 
 # Change name

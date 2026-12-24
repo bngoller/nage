@@ -6,6 +6,7 @@
 // today, which the form's novalidate lets through to Nage's line under the box (the pause's P4).
 // The suite is built last and proven by planted mistakes (decision 149).
 import { accountPath, create, notice, send, trail } from '../lib/accounts';
+import { pageDay } from '../lib/day';
 import {
     COMMA_OUT_OF_PLACE,
     DAY_HINT,
@@ -30,6 +31,10 @@ import { expect, test } from '../lib/test';
 
 /** The box of `what`, or a box that fails every comparison of position when it is not shown. */
 const NOWHERE = { x: Number.NaN, y: Number.NaN, width: Number.NaN, height: Number.NaN };
+
+/** The day most tests here type, 2026-09-30, and the day before it, as a page writes them (SPEC decision 280). */
+const SAVED_DAY = pageDay('2026-09-30');
+const DAY_BEFORE = pageDay('2026-09-29');
 
 /** An account page's four actions while it is neither archived nor built in (SPEC decision 276). */
 const ACTIONS = ['Opening balance', 'Change account', 'Add sub-account', 'Archive'];
@@ -86,14 +91,14 @@ test("an opening balance is entered from the account's page and the page says so
     await expect(notice(page)).toHaveText('Opening balance saved.');
     await expect(notice(page)).toHaveAttribute('role', 'status');
     await expect(facts(page).names).toHaveText(['Owner', 'Balance', 'Opening balance']);
-    await expect(facts(page).values).toHaveText(['Joint', '2,480.15', '2,480.15 on 2026-09-30']);
+    await expect(facts(page).values).toHaveText(['Joint', '2,480.15', `2,480.15 on ${SAVED_DAY}`]);
     await expect(actions(page)).toHaveText(ACTIONS);
     await expect(page.getByRole('link', { name: 'Opening balance', exact: true })).toHaveClass(/\boutline\b/);
     await expect(yellowAction(page), 'no yellow button once it has one').toHaveCount(0);
     await page.reload();
     await expect(page.getByRole('heading', { level: 1, name: 'Opening entered', exact: true })).toBeVisible();
     await expect(notice(page), 'the message shown once').toHaveCount(0);
-    await expect(facts(page).values).toHaveText(['Joint', '2,480.15', '2,480.15 on 2026-09-30']);
+    await expect(facts(page).values).toHaveText(['Joint', '2,480.15', `2,480.15 on ${SAVED_DAY}`]);
 });
 
 /**
@@ -144,7 +149,7 @@ test('a refused opening balance shows every problem at once and keeps what was t
     await amountBox(page).fill('25.00');
     expect(await send(page, page.getByRole('button', { name: 'Save', exact: true }))).toBe(303);
     await expect(notice(page)).toHaveText('Opening balance saved.');
-    await expect(facts(page).values, 'the corrected change saved').toHaveText(['Joint', '25.00', '25.00 on 2026-09-30']);
+    await expect(facts(page).values, 'the corrected change saved').toHaveText(['Joint', '25.00', `25.00 on ${SAVED_DAY}`]);
 
     if (testInfo.project.name !== 'chromium-desktop') {
         return;
@@ -181,7 +186,7 @@ test("an overdrawn account's opening balance is entered with the tick box", asyn
     await page.getByLabel(TICK.assets, { exact: true }).check();
     expect(await send(page, page.getByRole('button', { name: 'Save', exact: true }))).toBe(303);
     await expect(notice(page)).toHaveText('Opening balance saved.');
-    await expect(facts(page).values).toHaveText(['Joint', '-35.20', '-35.20 on 2026-09-30']);
+    await expect(facts(page).values).toHaveText(['Joint', '-35.20', `-35.20 on ${SAVED_DAY}`]);
 
     await page.getByRole('link', { name: 'Opening balance', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Opening balance', exact: true })).toBeVisible();
@@ -216,7 +221,7 @@ test('an opening balance is changed, and a zero asks to remove it', async ({ pag
     expect(await send(page, page.getByRole('button', { name: 'Save', exact: true }))).toBe(303);
     await expect(notice(page)).toHaveText('Opening balance saved.');
     expect(accountPath(page)).toBe(path);
-    await expect(facts(page).values).toHaveText(['Joint', '150.00', '150.00 on 2026-09-29']);
+    await expect(facts(page).values).toHaveText(['Joint', '150.00', `150.00 on ${DAY_BEFORE}`]);
 
     await page.getByRole('link', { name: 'Opening balance', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Opening balance', exact: true })).toBeVisible();
@@ -224,21 +229,21 @@ test('an opening balance is changed, and a zero asks to remove it', async ({ pag
     await expect(page.getByRole('heading', { level: 1, name: 'Opening changed', exact: true })).toBeVisible();
     expect(accountPath(page)).toBe(path);
     await expect(notice(page), 'nothing written, nothing said').toHaveCount(0);
-    await expect(facts(page).values).toHaveText(['Joint', '150.00', '150.00 on 2026-09-29']);
+    await expect(facts(page).values).toHaveText(['Joint', '150.00', `150.00 on ${DAY_BEFORE}`]);
 
     await page.getByRole('link', { name: 'Opening balance', exact: true }).click();
     await amountBox(page).fill('0');
     expect(await send(page, page.getByRole('button', { name: 'Save', exact: true })), 'the zero answers the Remove page').toBe(200);
     await expect(page.getByRole('heading', { level: 1, name: 'Remove the opening balance?', exact: true })).toBeVisible();
     await expect(page.locator('p.typed')).toHaveText(TYPED_ZERO);
-    await expect(page.locator('p.gone')).toHaveText('150.00 on 2026-09-29');
+    await expect(page.locator('p.gone')).toHaveText(`150.00 on ${DAY_BEFORE}`);
     await expect(page.getByText(REMOVING, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Cancel', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Opening changed', exact: true })).toBeVisible();
     expect(accountPath(page)).toBe(path);
     await expect(notice(page), 'nothing done, nothing said').toHaveCount(0);
-    await expect(facts(page).values, 'the figure kept').toHaveText(['Joint', '150.00', '150.00 on 2026-09-29']);
+    await expect(facts(page).values, 'the figure kept').toHaveText(['Joint', '150.00', `150.00 on ${DAY_BEFORE}`]);
 });
 
 /**
@@ -254,7 +259,7 @@ test('an opening balance is changed, and a zero asks to remove it', async ({ pag
 test('an opening balance is removed after its confirmation', async ({ page }) => {
     const path = await create(page, 'assets', 'Opening removed');
     await enter(page, path, { date: '2026-09-30', amount: '75.50' });
-    await expect(facts(page).values).toHaveText(['Joint', '75.50', '75.50 on 2026-09-30']);
+    await expect(facts(page).values).toHaveText(['Joint', '75.50', `75.50 on ${SAVED_DAY}`]);
 
     await page.getByRole('link', { name: 'Opening balance', exact: true }).click();
     await page.getByRole('link', { name: 'Remove', exact: true }).click();
@@ -263,7 +268,7 @@ test('an opening balance is removed after its confirmation', async ({ page }) =>
     await expect(trail(page).locator('li')).toHaveText(['Accounts', 'Opening removed', 'Remove opening balance']);
     await expect(page.locator('p.place')).toHaveText('Assets › Opening removed');
     await expect(page.locator('p.typed')).toHaveCount(0);
-    await expect(page.locator('p.gone')).toHaveText('75.50 on 2026-09-30');
+    await expect(page.locator('p.gone')).toHaveText(`75.50 on ${SAVED_DAY}`);
     await expect(page.getByText(REMOVING, { exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Cancel', exact: true })).toHaveAttribute('href', path);
 
@@ -278,7 +283,7 @@ test('an opening balance is removed after its confirmation', async ({ page }) =>
     await expect(page.getByRole('heading', { level: 1, name: 'Remove the opening balance?', exact: true })).toBeVisible();
     await expect(notice(page)).toHaveText('Not removed. It was changed while you were working.');
     await expect(notice(page)).toHaveAttribute('role', 'alert');
-    await expect(page.locator('p.gone')).toHaveText('80.00 on 2026-09-30');
+    await expect(page.locator('p.gone')).toHaveText(`80.00 on ${SAVED_DAY}`);
     await expect(page.locator('p.typed')).toHaveCount(0);
 
     expect(await send(page, page.getByRole('button', { name: 'Remove', exact: true }))).toBe(303);
@@ -331,7 +336,7 @@ test('two saves of one opening balance clash and the later one is shown what is 
     await expect(page.locator('p.place')).toHaveText('Assets › Opening clash');
     const saved = page.getByRole('region', { name: 'Saved now', exact: true });
     await expect(saved.locator('dt')).toHaveText(['Day', 'Balance']);
-    await expect(saved.locator('dd')).toHaveText(['2026-09-30', '600.00']);
+    await expect(saved.locator('dd')).toHaveText([SAVED_DAY, '600.00']);
     const yours = page.getByRole('region', { name: 'Your change', exact: true });
     await expect(dateBox(yours)).toHaveValue('2026-09-30');
     await expect(amountBox(yours)).toHaveValue('550.00');
@@ -342,7 +347,7 @@ test('two saves of one opening balance clash and the later one is shown what is 
     expect(await send(page, page.getByRole('button', { name: 'Save mine', exact: true }))).toBe(303);
     await expect(notice(page)).toHaveText('Opening balance saved.');
     expect(accountPath(page)).toBe(path);
-    await expect(facts(page).values).toHaveText(['Joint', '550.00', '550.00 on 2026-09-30']);
+    await expect(facts(page).values).toHaveText(['Joint', '550.00', `550.00 on ${SAVED_DAY}`]);
 
     // Removed meanwhile: another page removes it while the change form is open.
     await page.goto(`${path}/opening-balance`);
@@ -358,7 +363,7 @@ test('two saves of one opening balance clash and the later one is shown what is 
     await expect(page.getByRole('link', { name: 'Cancel', exact: true })).toHaveAttribute('href', path);
     expect(await send(page, page.getByRole('button', { name: 'Save mine', exact: true }))).toBe(303);
     await expect(notice(page)).toHaveText('Opening balance saved.');
-    await expect(facts(page).values).toHaveText(['Joint', '560.00', '560.00 on 2026-09-30']);
+    await expect(facts(page).values).toHaveText(['Joint', '560.00', `560.00 on ${SAVED_DAY}`]);
 
     // Entered meanwhile: two pages of the form that enters one, both saving.
     const fresh = await create(page, 'assets', 'Opening entered clash');
@@ -373,12 +378,12 @@ test('two saves of one opening balance clash and the later one is shown what is 
     await expect(page.getByRole('heading', { level: 1, name: 'Opening balance', exact: true })).toBeVisible();
     await expect(notice(page)).toHaveText('Not saved. An opening balance was entered while you were working.');
     await expect(trail(page).locator('li')).toHaveText(['Accounts', 'Opening entered clash', 'Opening balance']);
-    await expect(page.getByRole('region', { name: 'Saved now', exact: true }).locator('dd')).toHaveText(['2026-09-30', '70.00']);
+    await expect(page.getByRole('region', { name: 'Saved now', exact: true }).locator('dd')).toHaveText([SAVED_DAY, '70.00']);
     await expect(page.getByRole('link', { name: 'Cancel', exact: true })).toHaveAttribute('href', fresh);
     expect(await send(page, page.getByRole('button', { name: 'Save mine', exact: true }))).toBe(303);
     await expect(notice(page)).toHaveText('Opening balance saved.');
     expect(accountPath(page)).toBe(fresh);
-    await expect(facts(page).values).toHaveText(['Joint', '75.00', '75.00 on 2026-09-30']);
+    await expect(facts(page).values).toHaveText(['Joint', '75.00', `75.00 on ${SAVED_DAY}`]);
 });
 
 /**

@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&new_page(assets_form(), typed, notice, problems))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > New account
 
 >> Not created. One box needs a change. <<

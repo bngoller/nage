@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&opening_page(checking_account(), refused(), None,\nopening_typed(\"2026-11-17\", \"2,480.15\", false), OpeningProblems\n{\n    date:\n    problem(OpeningBoxRefusal::DateAfterToday { today: opening_today() }),\n    amount: None,\n}))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking > Opening balance
 
 >> Not saved. One box needs a change. <<
@@ -16,7 +13,7 @@ Assets › Checking · Sam
 Day
 [ 2026-11-17______________ ]
   The day before your first file starts. For a file from 1 Oct: 30 Sep.
-  ! That is after today, 2026-11-16. Pick today or an earlier day.
+  ! That is after today, 16 Nov. Pick today or an earlier day.
 
 Balance
 [ 2,480.15________________ ]

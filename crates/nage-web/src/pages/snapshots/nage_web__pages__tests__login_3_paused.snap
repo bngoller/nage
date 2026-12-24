@@ -1,13 +1,10 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "page(\"sam\", Some(Refusal::SignInPaused { seconds: 60 }), None)"
+expression: "page(\"sam\", alert(Refusal::SignInPaused { seconds: 60 }))"
 ---
-Browser tab: Nage
-Nage
+>> Not signed in. Too many wrong passwords. Wait 1 minute. <<
 
-# Sign in to Nage
-
->> You were not signed in because too many wrong passwords were tried for this username, so Nage has paused sign-ins for it. Wait 1 minute, then try again. <<
+# Sign in
 
 Username
 [ sam_____________________ ]

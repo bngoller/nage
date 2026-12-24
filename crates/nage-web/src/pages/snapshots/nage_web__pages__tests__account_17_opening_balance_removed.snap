@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: rendered(&removed)
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking
 
 >> Opening balance removed. <<

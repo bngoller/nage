@@ -405,14 +405,56 @@ fn hash_fails_without_panicking_on_parameters_argon2_refuses() {
     }
 }
 
-/// Each refusal of a new password says what was refused, why and what to do instead; the two
-/// do not share a message; a hash refused for its password has the rule's message, and a
+/// A password too short and one too long, each met by checking it and by hashing it, give one line
+/// each, the same from both and the whole of the refusal's sentence, with no word on what was not
+/// done, which the form that sets the password adds; a hasher that failed has no line.
+///
+/// Proves: SPEC decision 279: a password too short and one too long, checked and hashed, give the one line of each rule and nothing about what was not done, and a hasher that failed has no line
+#[test]
+fn a_password_refused_is_one_line_for_every_act() {
+    let short = "Too short. Use at least 10 characters.";
+    let long = "Too long. The most is about a thousand letters.";
+    for (password, line) in [
+        (String::new(), short),
+        (String::from("123456789"), short),
+        ("a".repeat(1025), long),
+        ("a".repeat(5000), long),
+    ] {
+        let label = format!("a password of {} bytes", password.len());
+        let checked = match password::check(&password) {
+            Ok(()) => panic!("{label} was accepted"),
+            Err(error) => error,
+        };
+        assert_eq!(checked.line(), line, "{label}, checked");
+        assert_eq!(checked.to_string(), line, "{label}, checked: its sentence");
+        let hashed = match password::hash(CHEAP_HASH_PARAMS, &password) {
+            Ok(hash) => panic!("{label} was hashed: {hash}"),
+            Err(error) => error,
+        };
+        assert_eq!(hashed.line(), Some(line), "{label}, hashed");
+        assert_eq!(hashed.to_string(), line, "{label}, hashed: its sentence");
+    }
+    let no_memory = HashParams {
+        memory_kib: 1,
+        passes: 1,
+        lanes: 1,
+    };
+    match password::hash(no_memory, PASSWORD) {
+        Err(error @ HashError::Hasher(_)) => {
+            assert_eq!(error.line(), None, "the line of {error:?}");
+        }
+        other => panic!("{no_memory:?} answered {other:?}"),
+    }
+}
+
+/// Each refusal of a new password is the line under its box, what is wrong and what to do; the
+/// two do not share a message; a hash refused for its password has the rule's message, and a
 /// failure of the hasher is named as one and passes the hasher's words on. The test prints
 /// each moment with its message
 /// (`cargo test -p nage-core --test password refusals_explain -- --nocapture` shows them).
 ///
-/// Proves: decisions 102 and 107 (the password rules' messages, each in its three parts, the
-/// same wherever a password is set).
+/// Proves: decisions 107 and 279 (the password rules' lines, the same wherever a password is
+/// set).
 #[test]
 fn password_refusals_explain_themselves() {
     let cases: [(&str, &str, PasswordError, &str); 2] = [
@@ -420,13 +462,13 @@ fn password_refusals_explain_themselves() {
             "PasswordError::TooShort",
             "On the set-up page, the password sesame12 is chosen, which has 8 characters.",
             PasswordError::TooShort,
-            "This password cannot be used because it has fewer than 10 characters, and a short password is easy to guess. Choose one with at least 10 characters; a few words in a row work well.",
+            "Too short. Use at least 10 characters.",
         ),
         (
             "PasswordError::TooLong",
             "On the change-password page, a text of two thousand letters is pasted in as the new password.",
             PasswordError::TooLong,
-            "This password cannot be used because it is longer than 1,024 bytes, about a thousand letters, which is the most Nage accepts. Choose a shorter one.",
+            "Too long. The most is about a thousand letters.",
         ),
     ];
     for (variant, moment, error, expected) in &cases {

@@ -1,15 +1,12 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&accounts_page(starter_chart(), false))"
+expression: rendered(&accounts_page(starter_chart()))
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 # Accounts
 
 ( New account or category )
 
-Balances at the end of 2026-11-16.
+Balances at the end of 16 Nov.
 
 ## Accounts
 

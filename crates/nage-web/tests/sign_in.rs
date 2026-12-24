@@ -18,7 +18,7 @@ use nage_web::messages::Refusal;
 
 use common::app::{
     ADMIN, App, DAY, Gate, OTHER, OTHER_PASSWORD, Options, PASSWORD, Reply, Req, WRONG_PASSWORD,
-    attribute, control, percent,
+    assert_one_alert, attribute, control, percent, unescape,
 };
 use common::start_tags;
 
@@ -79,8 +79,9 @@ async fn the_sign_in_page_shows_only_nage() {
         "the title of the sign-in page:\n{html}"
     );
     assert!(
-        reply.shows("Sign in to Nage"),
-        "the sign-in page does not name Nage:\n{html}"
+        html.contains("<h1>Sign in</h1>")
+            && html.contains(r#"<span class="brand-name">Nage</span>"#),
+        "the sign-in page is not headed Sign in under Nage's name:\n{html}"
     );
     assert!(
         !html.contains(TEST_BOOK_NAME),
@@ -347,6 +348,243 @@ async fn every_refused_sign_in_reads_the_same_and_writes_nothing() {
         app.session_rows().await,
         0,
         "sessions after six refused sign-ins"
+    );
+}
+
+/// An unknown username, a wrong password and a deactivated user who types the right one are each
+/// refused five times, every try before the pause: 422, and above the heading the one alert, which
+/// is the same every time, so no try is counted; no box is marked and the page has no rooms. All
+/// fifteen pages are the same to the letter but for the username in its box, so nothing in the
+/// page, seen or not, tells the three apart. No session is written.
+///
+/// Proves: SPEC decisions 106, 277 and 279 with INV-27: an unknown username, a wrong password and a deactivated user with the right one each get 422 and the same one alert above the heading, Not signed in. The username or the password is wrong., the same on every try before the pause, with no count of boxes or of tries, no box marked and no rooms
+#[tokio::test]
+async fn a_refused_sign_in_is_the_one_line_at_the_top_alone() {
+    let app = App::with_book().await;
+    let other = app.add_user(OTHER, OTHER_PASSWORD).await;
+    app.deactivate(other.id).await;
+    let mut pages = Vec::new();
+    for (username, password, cause) in [
+        ("nobody", PASSWORD, "an unknown username"),
+        (ADMIN, WRONG_PASSWORD, "a wrong password"),
+        (OTHER, OTHER_PASSWORD, "a deactivated user"),
+    ] {
+        for number in 1..=5 {
+            let what = format!("try {number} of {cause}");
+            let reply = app
+                .client()
+                .post("/login", &[("username", username), ("password", password)])
+                .await;
+            assert_eq!(
+                reply.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "status of {what}"
+            );
+            assert_one_alert(
+                &reply,
+                "Not signed in. The username or the password is wrong.",
+                &what,
+            );
+            assert_eq!(reply.refused_boxes(), [], "the boxes of {what}");
+            for absent in ["<nav", r#"<div class="shell">"#, r#"href="/account""#] {
+                assert!(
+                    !reply.body.contains(absent),
+                    "{what} carries {absent:?}, though the page has no rooms:\n{}",
+                    reply.body
+                );
+            }
+            assert!(
+                reply.set_cookies().is_empty(),
+                "{what} sets a cookie: {:?}",
+                reply.set_cookies()
+            );
+            let typed = format!(r#"value="{username}""#);
+            assert_eq!(
+                reply.body.matches(&typed).count(),
+                1,
+                "boxes of {what} that keep the username:\n{}",
+                reply.body
+            );
+            pages.push((what, reply.body.replace(&typed, r#"value="""#)));
+        }
+    }
+    let (_, first) = &pages[0];
+    for (what, page) in &pages[1..] {
+        assert_eq!(page, first, "the page of {what} beside the first refusal's");
+    }
+    assert_eq!(
+        app.session_rows().await,
+        0,
+        "sessions after the refused sign-ins"
+    );
+}
+
+/// Asserts that `reply` writes no password back: each of its `boxes` is a password box without a
+/// value, and none of `typed` stands anywhere in the page, as typed or as a page escapes it.
+fn assert_no_password_back(reply: &Reply, boxes: &[&str], typed: &[&str], what: &str) {
+    for name in boxes {
+        let tag = control(&reply.body, name);
+        assert_eq!(
+            (attribute(tag, "type").as_deref(), attribute(tag, "value")),
+            (Some("password"), None),
+            "the password box {name} of {what}: {tag}"
+        );
+    }
+    assert_eq!(
+        reply.body.matches(r#"type="password""#).count(),
+        boxes.len(),
+        "password boxes of {what}:\n{}",
+        reply.body
+    );
+    for password in typed {
+        assert!(
+            !reply.body.contains(password) && !unescape(&reply.body).contains(password),
+            "{what} holds the typed password {password:?}:\n{}",
+            reply.body
+        );
+    }
+}
+
+/// No refused form of the way in writes a password back. The set-up form, refused for its
+/// username and both passwords, keeps the book name, the currency, the username, the display name
+/// and the tick box as sent, ticked and not. The change form is refused for its new passwords with
+/// the right current one, and for all three. The sign-in form, refused for its password, keeps the
+/// username as typed and where it leads. During a pause the sign-in and the change form, the right
+/// password typed, do the same. In each, no password box holds a value and none of the typed
+/// passwords, some with characters a page escapes, stands anywhere in the page.
+///
+/// Proves: SPEC decisions 105, 106, 111 and 112: the set-up, sign-in and change-password forms, refused for what was typed and, the last two, during a pause, hold no value in any password box and none of the typed passwords anywhere in the page, while every other box keeps what was typed
+#[tokio::test]
+async fn no_refused_form_of_the_way_in_writes_a_password_back() {
+    const SHORT: &str = "Zq7<x&p\"9";
+    const DIFFERENT: &str = "Vb3>other & 'pw'";
+    const WRONG: &str = "Kd8<wrong> & 'pw'";
+    const CHANGE_BOXES: [&str; 3] = ["current_password", "new_password", "new_password_again"];
+
+    let fresh = App::start().await;
+    for ticked in [true, false] {
+        let mut form = vec![
+            ("book_name", "Our \"home\" book"),
+            ("currency", "EUR"),
+            ("username", " Sam:home"),
+            ("display_name", "Sam & Co"),
+            ("password", SHORT),
+            ("password_again", DIFFERENT),
+        ];
+        if ticked {
+            form.push(("starter_chart", "on"));
+        }
+        let what = format!("the refused set-up form, its tick box {ticked}");
+        let reply = fresh.client().post("/setup", &form).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of {what}"
+        );
+        assert_no_password_back(
+            &reply,
+            &["password", "password_again"],
+            &[SHORT, DIFFERENT],
+            &what,
+        );
+        for (name, typed) in [form[0], form[2], form[3]] {
+            assert_eq!(
+                attribute(control(&reply.body, name), "value").as_deref(),
+                Some(typed),
+                "what the box {name} of {what} keeps"
+            );
+        }
+        assert!(
+            reply.body.contains("<option selected>EUR</option>")
+                && reply.body.matches("<option selected>").count() == 1,
+            "{what} does not keep the currency:\n{}",
+            reply.body
+        );
+        assert_eq!(
+            control(&reply.body, "starter_chart").contains(" checked"),
+            ticked,
+            "the tick box of {what}"
+        );
+    }
+
+    let app = App::with_book().await;
+    let mut client = app.signed_in(ADMIN, PASSWORD).await;
+    for current in [PASSWORD, WRONG] {
+        let what = format!("the refused change form with the current password {current:?}");
+        let reply = client
+            .post(
+                "/account/password",
+                &[
+                    ("current_password", current),
+                    ("new_password", SHORT),
+                    ("new_password_again", DIFFERENT),
+                ],
+            )
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of {what}"
+        );
+        assert_no_password_back(&reply, &CHANGE_BOXES, &[current, SHORT, DIFFERENT], &what);
+    }
+
+    // The wrong current password was the first failure; these four make five and start the pause,
+    // which refuses the fifth sign-in, the right password and all.
+    for (number, password) in [
+        (1, WRONG),
+        (2, WRONG),
+        (3, WRONG),
+        (4, WRONG),
+        (5, PASSWORD),
+    ] {
+        let what = format!("sign-in {number}");
+        let reply = app
+            .client()
+            .post(
+                "/login",
+                &[
+                    ("username", "  SAM "),
+                    ("password", password),
+                    ("next", "/accounts?archived=shown"),
+                ],
+            )
+            .await;
+        let status = if number == 5 {
+            StatusCode::TOO_MANY_REQUESTS
+        } else {
+            StatusCode::UNPROCESSABLE_ENTITY
+        };
+        assert_eq!(reply.status, status, "status of {what}");
+        assert_no_password_back(&reply, &["password"], &[password], &what);
+        for (name, typed) in [("username", "  SAM "), ("next", "/accounts?archived=shown")] {
+            assert_eq!(
+                attribute(control(&reply.body, name), "value").as_deref(),
+                Some(typed),
+                "what {name} of {what} keeps"
+            );
+        }
+    }
+    let paused = client
+        .post(
+            "/account/password",
+            &[
+                ("current_password", PASSWORD),
+                ("new_password", DIFFERENT),
+                ("new_password_again", DIFFERENT),
+            ],
+        )
+        .await;
+    assert_eq!(
+        paused.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "status of the paused change form"
+    );
+    assert_no_password_back(
+        &paused,
+        &CHANGE_BOXES,
+        &[PASSWORD, DIFFERENT],
+        "the paused change form",
     );
 }
 
@@ -859,11 +1097,13 @@ async fn a_person_already_signed_in_is_sent_on_from_the_sign_in_page() {
 
 /// A sign-in made while signed in stays as slice 5 built it: `POST /login` with a valid
 /// session and the right password creates a second session and replaces the cookie, and the
-/// earlier session stays valid until it expires or is signed out.
+/// earlier session stays valid until it expires or is signed out. One refused for its password
+/// before it leaves the cookie as it is, and its page carries no rooms and nobody's name, since no
+/// page of the way in learns who is signed in.
 ///
 /// Proves: decision 118 (a POST to `/login` stays as decision 106 built it: a sign-in made
 /// while signed in creates a new session and replaces the cookie, while the earlier session
-/// stays valid).
+/// stays valid), decision 277 (a refused sign-in carries no rooms, also with a session).
 #[tokio::test]
 async fn a_sign_in_made_while_signed_in_opens_a_second_session() {
     let app = App::with_book().await;
@@ -872,6 +1112,21 @@ async fn a_sign_in_made_while_signed_in_opens_a_second_session() {
         .cookie
         .clone()
         .unwrap_or_else(|| panic!("the signed-in client holds no cookie"));
+    let refused = client
+        .post(
+            "/login",
+            &[("username", ADMIN), ("password", WRONG_PASSWORD)],
+        )
+        .await;
+    let what = "a sign-in refused while signed in";
+    assert_refused(&refused, ADMIN, WRONG_PASSWORD, what);
+    for absent in ["<nav", r#"<div class="shell">"#, r#"href="/account""#] {
+        assert!(
+            !refused.body.contains(absent),
+            "{what} carries {absent:?}, though the page has no rooms:\n{}",
+            refused.body
+        );
+    }
     let reply = client
         .post("/login", &[("username", ADMIN), ("password", PASSWORD)])
         .await;

@@ -16,9 +16,9 @@ fn form(new: &str, again: &str) -> PasswordForm {
 }
 
 /// The new password is checked by the core's rules, as typed, and the second box against
-/// the first; both problems are found at once, each for its own box, and neither names the
-/// current password or sets the notice, which are the handler's. A new password that is the
-/// same as the current one is not a problem.
+/// the first; both problems are found at once, each a line for its own box, and neither names
+/// the current password, which is the handler's. A new password that is the same as the current
+/// one is not a problem.
 ///
 /// Proves: decision 112 (the new password meets decision 107's rules; the form follows
 /// decision 105's rules).
@@ -42,7 +42,6 @@ fn the_new_password_is_checked_by_the_rules_and_against_its_second_box() {
     assert_eq!(
         check_new(&form("123456789", "1234567890")),
         PasswordProblems {
-            notice: None,
             current: None,
             new: Some(PasswordError::TooShort.to_string()),
             again: Some(Refusal::NewPasswordsDiffer.to_string()),

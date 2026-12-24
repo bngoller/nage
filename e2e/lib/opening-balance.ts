@@ -5,6 +5,7 @@
 // another test can change is read.
 import { expect, type Locator, type Page } from '@playwright/test';
 import { send } from './accounts';
+import { pageDay } from './day';
 
 /** The form's one hint, under Day (SPEC decision 276). */
 export const DAY_HINT = 'The day before your first file starts. For a file from 1 Oct: 30 Sep.';
@@ -20,9 +21,12 @@ export const EMPTY_DATE = 'Pick the day.';
 /** The line under an amount Nage cannot read, such as one whose comma is out of place, in a book of two decimals (decision 274). */
 export const COMMA_OUT_OF_PLACE = 'Nage cannot read that as an amount. Type it as 1,234.56.';
 
-/** The line under a day after today, `today` being the day the form names (decision 274). */
+/**
+ * The line under a day after today (decision 274), which names today as a page writes a day
+ * (decision 280); `today`, written as 2026-09-30, is the day the form takes as today.
+ */
 export function afterToday(today: string): string {
-    return `That is after today, ${today}. Pick today or an earlier day.`;
+    return `That is after today, ${pageDay(today)}. Pick today or an earlier day.`;
 }
 
 /** The line of the Remove page that a typed zero leads to (decision 276). */

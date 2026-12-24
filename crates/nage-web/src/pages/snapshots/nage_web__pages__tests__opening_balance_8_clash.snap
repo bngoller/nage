@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: rendered(&page)
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking > Opening balance
 
 >> Not saved. The opening balance was changed while you were working. <<
@@ -14,7 +11,7 @@ Trail: Accounts > Checking > Opening balance
 Assets › Checking · Sam
 
 ## Saved now
-Day: 2026-09-30
+Day: 30 Sep
 Balance: 2,500.00
 
 ## Your change

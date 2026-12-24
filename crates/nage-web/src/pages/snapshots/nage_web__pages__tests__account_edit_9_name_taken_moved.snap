@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: text
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Holiday fund > Change
 
 >> Not saved. One box needs a change. <<

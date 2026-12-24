@@ -1,8 +1,9 @@
 //! The appearance switch (milestone 2 slice 6a): the pages follow the device's light or dark
-//! setting unless the person chose one for this browser. The menu of every signed-in page
-//! carries a group labelled Appearance with three buttons, Automatic, Light and Dark, in a plain
-//! form that posts the field `theme` and the field `back` (the page to return to) to
-//! `POST /theme`; no script is involved. The choice is kept in the cookie `nage_theme`, which
+//! setting unless the person chose one for this browser. The page behind the person's name
+//! (`/account`, decision 278), and no other, carries a group labelled Appearance with three
+//! buttons, Automatic, Light and Dark, in a plain form that posts the field `theme` and the field
+//! `back` (the page to return to: that page's own address) to `POST /theme`; no script is
+//! involved. The choice is kept in the cookie `nage_theme`, which
 //! holds `light` or `dark` and nothing else (Automatic removes it), with `Path=/`, `HttpOnly`,
 //! `SameSite=Lax` and `Secure` as the session cookie has them (`cookie::is_secure`) and a
 //! lifetime of one year.
@@ -41,7 +42,7 @@ pub(crate) enum Theme {
 }
 
 impl Theme {
-    /// The choice the menu's buttons send in the field `theme`: exactly `automatic`, `light`
+    /// The choice the group's buttons send in the field `theme`: exactly `automatic`, `light`
     /// or `dark`. Any other value, an empty one, another spelling or another case of letters,
     /// is `None`, which the route refuses.
     pub(crate) fn from_form(value: &str) -> Option<Self> {
@@ -73,7 +74,7 @@ impl Theme {
         }
     }
 
-    /// The `aria-pressed` value of the menu's button for `button`: `true` on the one in force
+    /// The `aria-pressed` value of the group's button for `button`: `true` on the one in force
     /// and `false` on the other two.
     pub(crate) fn pressed(self, button: Self) -> &'static str {
         if self == button { "true" } else { "false" }
@@ -106,13 +107,13 @@ pub(crate) struct ThemeForm {
     /// `automatic`, `light` or `dark`.
     #[serde(default)]
     pub(crate) theme: String,
-    /// The page to return to, as the menu wrote it (`pages::Menu::back`).
+    /// The page to return to, as the page behind the name wrote it (`pages::YouPage`).
     #[serde(default)]
     pub(crate) back: String,
 }
 
-/// `POST /theme`, behind the session rule and the Origin check like every form. A choice the
-/// menu offers is kept in the cookie, or the cookie removed for Automatic, and the answer is
+/// `POST /theme`, behind the session rule and the Origin check like every form. A choice Nage
+/// offers is kept in the cookie, or the cookie removed for Automatic, and the answer is
 /// a 303 to the page named in `back` when it is a path on this site (`session::safe_next`),
 /// and to `/` otherwise. Any other choice is refused with 422 and the page that says what to
 /// do, setting no cookie; a body that is not a readable form gets `forms::unreadable`'s answer.
@@ -161,8 +162,8 @@ pub(crate) fn set_cookie(theme: Theme, secure: bool) -> HeaderValue {
     HeaderValue::from_static(value)
 }
 
-/// The answer to a choice the menu does not offer: 422 with the refusal page, which says what
-/// was refused, why and what to do (decision 102).
+/// The answer to a choice Nage does not offer: 422 with the refusal page, a heading, one line and
+/// the button Home (decision 279).
 fn refused() -> Response {
     render_with(
         StatusCode::UNPROCESSABLE_ENTITY,

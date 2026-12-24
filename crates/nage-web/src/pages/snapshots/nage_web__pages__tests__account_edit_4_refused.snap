@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&edit_page(savings_form(), typed, notice, problems))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Savings > Change
 
 >> Not saved. One box needs a change. <<

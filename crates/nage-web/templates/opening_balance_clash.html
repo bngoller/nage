@@ -6,7 +6,7 @@
 <div class="clash">
 <section class="panel" aria-labelledby="saved-h"><h2 id="saved-h">Saved now</h2>
 {% if let Some(saved) = clash.saved() %}
-<dl class="facts"><div><dt>Day</dt><dd>{{ saved.date }}</dd></div><div><dt>{{ self.amount_label() }}</dt><dd class="amount">{{ saved.amount.display(*account.minor_digits) }}</dd></div></dl>
+<dl class="facts"><div><dt>Day</dt><dd>{{ saved.date.on_a_page(*today) }}</dd></div><div><dt>{{ self.amount_label() }}</dt><dd class="amount">{{ saved.amount.display(*account.minor_digits) }}</dd></div></dl>
 {% else %}
 <p class="nothing">No opening balance</p>
 {% endif %}

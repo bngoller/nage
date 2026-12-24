@@ -1,0 +1,7 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: "shell_of(&sign_in, Device::Phone)"
+---
+Nage
+
+(the page)

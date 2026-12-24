@@ -11,14 +11,14 @@ use common::app::{ADMIN, App, PASSWORD, Req, assert_security_headers, main_of};
 use common::start_tags;
 
 /// With a valid session, `GET` of an address that no route answers gets 404 with a page on
-/// the layout: the title `Nage`, the heading, the message that says in three parts that Nage
-/// has no page at that address, and a button to the home page; the four response headers
+/// the layout: the title `Nage`, the heading, the one line that says that Nage
+/// has no page at that address, and the button Home; the four response headers
 /// are there, `Cache-Control: no-store` among them. `/static` without its slash is such an
 /// address too.
 ///
 /// Proves: decision 118 (a request with a valid session for an address no route answers gets
-/// 404 with a page that explains in three parts and offers the home page), decision 102,
-/// decision 73, decisions 40 and 119 (the headers on the fallback), decision 109 (`/static`
+/// 404 with a page that offers the home page), decision 279 (a heading, one line and the button
+/// Home), decision 73, decisions 40 and 119 (the headers on the fallback), decision 109 (`/static`
 /// without the slash is like any other address).
 #[tokio::test]
 async fn an_unknown_address_gets_the_page_of_the_404() {
@@ -55,8 +55,8 @@ async fn an_unknown_address_gets_the_page_of_the_404() {
             forms[0]
         );
         assert!(
-            main.contains(r#"<button type="submit">Go to the home page</button>"#),
-            "the page for {uri} has no button to the home page:\n{main}"
+            main.contains(r#"<button type="submit">Home</button>"#),
+            "the page for {uri} has no button Home:\n{main}"
         );
     }
 }

@@ -5,12 +5,15 @@
 //! pages of slice 7 (decisions 128 to 135): the list, the choice page, the create and change
 //! forms, an account's page, the clash page and the confirmations (`AccountsPage`,
 //! `NewWhatPage`, `AccountNewPage`, `AccountEditPage`, `AccountPage`, `AccountClashPage`,
-//! `AccountConfirmPage`), whose handlers live in `accounts`. The layout
-//! carries the bar with its menu on a page that knows who is signed in, and a one-time message
-//! at the top of the page that shows one. Every page keeps the title `Nage` (decision 73).
+//! `AccountConfirmPage`), whose handlers live in `accounts`; and since milestone 3 slice 0a the
+//! page behind a person's name (`YouPage`, decision 278), whose handler lives in `you`. The
+//! layout carries the shell on a page that knows who is signed in (decision 277): the rooms and
+//! the person, in one block for a phone and one for a computer (decision 281); and a one-time
+//! message at the top of the page that shows one. Every page keeps the title `Nage` (decision
+//! 73).
 
 use askama::Template;
-use axum::http::{StatusCode, Uri};
+use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use nage_core::accounts::{
     AccountBoxes, AccountId, BoxName, Clash, Kind, Sent, SentBoxes, SystemKey, Word,
@@ -22,8 +25,9 @@ use nage_core::currency::Currency;
 use nage_core::date::Date;
 use nage_core::home::{GroupHeading, Home, Line};
 use nage_core::money::MinorDigits;
+use nage_core::sessions::SignedIn;
 use nage_core::transactions::{OpeningBalance, OpeningClash, TransactionId};
-use nage_core::users::UserId;
+use nage_core::users::{self, UserId};
 
 use crate::assets;
 use crate::theme::{self, Theme};
@@ -33,7 +37,7 @@ mod tests;
 
 /// What the base layout holds: the content-hashed asset URLs it links (decision 46) with the
 /// two icons of the mark, the palette the browser's choice names (the appearance switch), the
-/// menu of a page that knows who is signed in (decision 116) and the one-time message of a
+/// shell of a page that knows who is signed in (decision 277) and the one-time message of a
 /// page that shows one (decision 117).
 pub(crate) struct Layout {
     pub(crate) htmx_js: &'static str,
@@ -43,17 +47,18 @@ pub(crate) struct Layout {
     /// The home-screen icon (PNG, 180 by 180).
     pub(crate) icon_png: &'static str,
     /// The appearance in force for this browser: `data-theme` on the page's `html` element
-    /// for Light or Dark, none for Automatic, and the menu's choice marked as pressed.
+    /// for Light or Dark, none for Automatic, and the choice marked as pressed on the page
+    /// behind the name.
     pub(crate) theme: Theme,
-    /// The bar with the mark, Nage's name and the menu. `Some` on the home page, the
-    /// change-password page, the page for an unknown address and every account page; `None` on
-    /// the sign-in page,
-    /// the set-up page and its closed page, the refusal pages and the busy page, which carry the
-    /// mark and the name alone. None of them knows a signed-in user but one: the 422 page that
-    /// refuses an appearance the menu does not offer (`theme::refused`) is answered only to a
-    /// signed-in person, since `POST /theme` stands behind the session rule, and is still a
-    /// refusal page without the menu (decisions 116, 124 and 125).
-    pub(crate) menu: Option<Menu>,
+    /// The rooms and the person, with the mark and Nage's name (decision 277). `Some` on the
+    /// home page, the page behind the name, the change-password page, the page for an unknown
+    /// address and every account page; `None` on the sign-in page, the set-up page and its
+    /// closed page, the refusal pages and the busy page, which carry the mark and the name
+    /// alone. None of them knows a signed-in user but one: the 422 page that refuses an
+    /// appearance Nage does not offer (`theme::refused`) is answered only to a signed-in person,
+    /// since `POST /theme` stands behind the session rule, and is still a refusal page without
+    /// rooms (decisions 116, 124 and 125).
+    pub(crate) shell: Option<Shell>,
     /// The trail at the top of a page of a place (decision 130): where the page stands, every
     /// step but the last a link back. Empty on the pages that have none; it stands before the
     /// message.
@@ -65,7 +70,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     /// The URLs of the embedded files and the appearance of the request being answered
-    /// (`theme::current`), with no menu, no trail and no message.
+    /// (`theme::current`), with no shell, no trail and no message.
     pub(crate) fn embedded() -> Self {
         Self {
             htmx_js: assets::linked("htmx.min.js"),
@@ -73,7 +78,7 @@ impl Layout {
             icon_svg: assets::linked("mark.svg"),
             icon_png: assets::linked("home-screen.png"),
             theme: theme::current(),
-            menu: None,
+            shell: None,
             trail: Vec::new(),
             message: None,
         }
@@ -88,42 +93,51 @@ pub(crate) struct Crumb {
     pub(crate) href: Option<String>,
 }
 
-/// The menu (decision 116, amended by 137): Home, Accounts, Change password, the appearance
-/// switch, who is signed in, and the Sign out button, which posts to `/logout`. It lists only
-/// pages that exist; a later page adds its entry in its own slice.
+/// The shell of a page that knows who is signed in (decision 277): on a phone the mark and
+/// Nage's name with the person's initial at the top and a tab for each room at the bottom, on a
+/// computer a rail with the mark and Nage's name, the rooms and, at its foot, the person's name
+/// and the Sign out button, which posts to `/logout`. The page carries both, each in a block
+/// marked for its device (`on-phone`, `on-computer`, decision 281). It lists only rooms that
+/// exist (decision 268); a later room joins in its own slice.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Menu {
+pub(crate) struct Shell {
     /// The display name of the signed-in user.
     pub(crate) display_name: String,
-    /// The entry of the page in view, which the menu marks; `None` on a page that has no
-    /// entry, such as the page for an unknown address.
-    pub(crate) current: Option<Entry>,
-    /// The page the appearance form returns to, in its hidden field `back`: the address of the
-    /// page the form stands on, on the pages of slices 5 and 6 its path with its query as the
-    /// request had them ([`here`]), which the template escapes like any text; on every account
-    /// page its own address as Nage writes it, never the request's text, so that no number from
-    /// a path or a query is printed (decision 128); `/` on the page for an unknown address, which
-    /// never holds its address (decision 118). `POST /theme` follows it only when it is a path
-    /// on this site (`session::safe_next`).
-    pub(crate) back: String,
+    /// The person's colour, 1 to 6: the colour of the pill an account they own carries
+    /// (decision 138, `SignedIn::colour`).
+    pub(crate) colour: u8,
+    /// What is in view, which the shell marks; `None` on the page for an unknown address.
+    pub(crate) in_view: Option<InView>,
 }
 
-/// The address of the page a request asks for, as the menu's appearance form returns to it:
-/// the request's path with its query, exactly as the request had them.
-pub(crate) fn here(uri: &Uri) -> String {
-    uri.path_and_query()
-        .map_or_else(|| uri.path().to_owned(), |path| path.as_str().to_owned())
+impl Shell {
+    /// The shell of `signed_in` with `in_view` marked.
+    pub(crate) fn of(signed_in: &SignedIn, in_view: Option<InView>) -> Self {
+        Self {
+            display_name: signed_in.user.display_name.clone(),
+            colour: signed_in.colour,
+            in_view,
+        }
+    }
+
+    /// The person's initial as the core reads it from the display name
+    /// ([`nage_core::users::initial`]): its first letter or digit as it is written, which the
+    /// style file shows in capitals. `None` for a name that holds neither: the circle is then an
+    /// empty element, in which the style file shows the person sign.
+    pub(crate) fn initial(&self) -> Option<String> {
+        users::initial(&self.display_name)
+    }
 }
 
-/// The pages the menu links.
+/// What the shell marks as in view (decision 277).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Entry {
-    /// `/`.
+pub(crate) enum InView {
+    /// The room Home: `/`.
     Home,
-    /// `/accounts` and every account page (decision 137).
+    /// The room Accounts: `/accounts` and every account and opening-balance page.
     Accounts,
-    /// `/account/password`.
-    ChangePassword,
+    /// The person's name or initial: `/account` and `/account/password`.
+    Person,
 }
 
 /// A one-time message as a page shows it (decision 117).
@@ -145,8 +159,15 @@ pub(crate) struct HomePage {
     pub(crate) home: Home,
 }
 
-/// The page of the 404 for an address no route answers (decision 118): what was not shown, why
-/// and what to do, with a button to the home page. It never holds the address.
+impl HomePage {
+    /// The day of the balances, which is today, as a page writes a day (decision 280).
+    pub(crate) fn balances_day(&self) -> String {
+        self.home.as_of.on_a_page(self.home.as_of)
+    }
+}
+
+/// The page of the 404 for an address no route answers (decision 118): a heading, one line and
+/// the button Home (decision 279). It never holds the address.
 #[derive(Template)]
 #[template(path = "not_found.html")]
 pub(crate) struct NotFoundPage {
@@ -154,8 +175,9 @@ pub(crate) struct NotFoundPage {
     pub(crate) message: String,
 }
 
-/// The 503 busy page (SPEC 5.4, decision 53): neutral about who holds the database, with a
-/// link back to `/`. Answered by [`crate::AppError`], never by a route of its own.
+/// The 503 busy page (SPEC 5.4, decision 53): a heading, one line that says when to try again and
+/// the link Home, drawn as a button (decision 279). Answered by [`crate::AppError`], never by a
+/// route of its own.
 #[derive(Template)]
 #[template(path = "busy.html")]
 pub(crate) struct BusyPage {
@@ -175,11 +197,11 @@ pub(crate) struct SetupView {
     pub(crate) starter_chart: bool,
 }
 
-/// The problems of a refused set-up form, each shown under its own box, all at once
-/// (decision 105). `notice` is the line above the form.
+/// The problems of a refused set-up form, each a line shown under its own box, all at once
+/// (decision 105). What was not done and the count of the refused boxes stand at the top, in
+/// the layout's message (decision 279).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SetupProblems {
-    pub(crate) notice: Option<String>,
     pub(crate) book_name: Option<String>,
     pub(crate) currency: Option<String>,
     pub(crate) username: Option<String>,
@@ -200,7 +222,7 @@ pub(crate) struct SetupPage {
 }
 
 /// The page `/setup` answers with 404 once a user exists (decision 105): Nage is already set
-/// up, with a button to the sign-in page.
+/// up, one line and the button Sign in, which leads to the sign-in page.
 #[derive(Template)]
 #[template(path = "setup_closed.html")]
 pub(crate) struct SetupClosedPage {
@@ -208,7 +230,9 @@ pub(crate) struct SetupClosedPage {
     pub(crate) message: String,
 }
 
-/// The sign-in page (decision 106): Nage's name and never the book's.
+/// The sign-in page (decision 106): Nage's name and never the book's. The one message of a
+/// refused sign-in, or the wait of a paused one, is the layout's message, above the heading
+/// (decision 279).
 #[derive(Template)]
 #[template(path = "login.html")]
 pub(crate) struct LoginPage {
@@ -217,37 +241,58 @@ pub(crate) struct LoginPage {
     pub(crate) username: String,
     /// Where a sign-in leads, already checked: a path on this site, or empty for `/`.
     pub(crate) next: String,
-    /// The one message of a refused sign-in, or the wait of a paused one.
-    pub(crate) problem: Option<String>,
 }
 
-/// The problems of a refused change of password, each under its own box (decision 112).
-/// `notice` is the line above the form.
+/// The problems of a refused change of password, each a line under its own box (decision 112).
+/// What was not done, with the count of the refused boxes or with the line of a refusal that
+/// belongs to no box, stands at the top, in the layout's message (decision 279).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PasswordProblems {
-    pub(crate) notice: Option<String>,
     pub(crate) current: Option<String>,
     pub(crate) new: Option<String>,
     pub(crate) again: Option<String>,
 }
 
-/// The change-password page at `/account/password` (decision 112): the current password and
-/// the new one twice, under the menu, whose Sign out button takes the place of the page's own
-/// (decision 116). The confirmation after a change is the layout's one-time message
-/// (decision 117).
+/// The page behind a person's name at `/account` (decision 278): the display name as its
+/// heading; one panel labelled You with the username, the Appearance group, whose form stands on
+/// this page alone and returns to it (`back` is this page's address, written in the template and
+/// never the request's text), and the line Change password; and Sign out in a phone's block,
+/// since a computer's rail holds it (decision 281).
+#[derive(Template)]
+#[template(path = "you.html")]
+pub(crate) struct YouPage {
+    pub(crate) layout: Layout,
+    /// Who is signed in: the name the pages show, and the one they sign in with.
+    pub(crate) display_name: String,
+    pub(crate) username: String,
+}
+
+/// The change-password page at `/account/password` (decisions 112 and 278): the trail of the
+/// person and Change password, the current password and the new one twice, the yellow Save and
+/// Cancel, which leads to the page behind the name. An accepted change leads there too, and that
+/// page confirms it.
 #[derive(Template)]
 #[template(path = "password.html")]
 pub(crate) struct PasswordPage {
     pub(crate) layout: Layout,
-    /// Who is signed in.
-    pub(crate) display_name: String,
-    pub(crate) username: String,
     pub(crate) problems: PasswordProblems,
 }
 
+impl PasswordPage {
+    /// The form under `layout`, with the trail from the page behind the name, by the signed-in
+    /// user's `display_name`, to Change password.
+    pub(crate) fn new(mut layout: Layout, display_name: &str, problems: PasswordProblems) -> Self {
+        layout.trail = vec![
+            crumb(display_name, Some(String::from("/account"))),
+            crumb("Change password", None),
+        ];
+        Self { layout, problems }
+    }
+}
+
 /// A page that only refuses: the 403 of the Origin check and the 413 of the body limit
-/// (decision 110), and the 422 of an appearance the menu does not offer (`theme`), each with a
-/// button back to Nage.
+/// (decision 110), and the 422 of an appearance Nage does not offer (`theme`), each a heading,
+/// one line and the button Home (decision 279).
 #[derive(Template)]
 #[template(path = "refusal.html")]
 pub(crate) struct RefusalPage {
@@ -267,20 +312,25 @@ pub(crate) struct AccountsPage {
 }
 
 impl AccountsPage {
-    /// The list under `layout`, its menu marking Accounts; the list has no trail.
+    /// The list under `layout`, its shell marking Accounts; the list has no trail.
     pub(crate) fn new(layout: Layout, chart: Chart) -> Self {
         Self {
             layout: place_layout(layout, Vec::new()),
             chart,
         }
     }
+
+    /// The day of the balances, which is today, as a page writes a day (decision 280).
+    pub(crate) fn balances_day(&self) -> String {
+        self.chart.as_of.on_a_page(self.chart.as_of)
+    }
 }
 
-/// `layout` as a page of the place Accounts wears it (decision 130): its menu marking
-/// Accounts as the entry in view, and `trail` at the top.
+/// `layout` as a page of the place Accounts wears it (decision 130): its shell marking
+/// Accounts as the room in view, and `trail` at the top.
 pub(crate) fn place_layout(mut layout: Layout, trail: Vec<Crumb>) -> Layout {
-    if let Some(menu) = layout.menu.as_mut() {
-        menu.current = Some(Entry::Accounts);
+    if let Some(shell) = layout.shell.as_mut() {
+        shell.in_view = Some(InView::Accounts);
     }
     layout.trail = trail;
     layout
@@ -432,13 +482,15 @@ impl AccountPage {
     }
 
     /// The fact Opening balance's figure, as SPEC 6.10 writes it with the book's digits (a
-    /// minus before an amount below zero), and its day; `None` when there is none yet or the
-    /// page shows no such fact (decision 141).
-    pub(crate) fn opening_entered(&self) -> Option<(String, Date)> {
+    /// minus before an amount below zero), and its day as a page writes a day (decision 280),
+    /// today being the day of the page's balances; `None` when there is none yet or the page
+    /// shows no such fact (decision 141).
+    pub(crate) fn opening_entered(&self) -> Option<(String, String)> {
         match self.view.opening_balance {
-            Some(OpeningFact::Entered { date, amount }) => {
-                Some((amount.display(self.view.minor_digits).to_string(), date))
-            }
+            Some(OpeningFact::Entered { date, amount }) => Some((
+                amount.display(self.view.minor_digits).to_string(),
+                date.on_a_page(self.view.as_of),
+            )),
             Some(OpeningFact::NoneYet) | None => None,
         }
     }
@@ -922,6 +974,8 @@ pub(crate) struct OpeningBalanceClashPage {
     pub(crate) typed: OpeningTyped,
     /// No problem shows on this page; the shared boxes read it.
     pub(crate) problems: OpeningProblems,
+    /// Today, the server's day in the configured zone: the day box's latest day, and the year
+    /// the day under Saved now is written without (decision 280).
     pub(crate) today: Date,
 }
 
@@ -989,6 +1043,9 @@ pub(crate) struct OpeningBalanceRemovePage {
     pub(crate) saved: OpeningBalance,
     /// Whether the page answers a zero typed on the form (decision 143).
     pub(crate) typed_zero: bool,
+    /// Today, the server's day in the configured zone: the year the entry's day is written
+    /// without (decision 280).
+    pub(crate) today: Date,
 }
 
 impl OpeningBalanceRemovePage {
@@ -999,6 +1056,7 @@ impl OpeningBalanceRemovePage {
         account: OpeningAccount,
         saved: OpeningBalance,
         typed_zero: bool,
+        today: Date,
     ) -> Self {
         let trail = account_trail(
             &account.trail,
@@ -1011,16 +1069,17 @@ impl OpeningBalanceRemovePage {
             account,
             saved,
             typed_zero,
+            today,
         }
     }
 }
 
-/// The heading of the Origin check's 403 page, which the refusal of an appearance the menu
-/// does not offer shares.
-pub(crate) const CROSS_SITE_HEADING: &str = "This form was not accepted";
+/// The heading of the Origin check's 403 page, which the refusal of an appearance Nage does
+/// not offer shares.
+pub(crate) const CROSS_SITE_HEADING: &str = "Form not accepted";
 
 /// The heading of the body limit's 413 page.
-pub(crate) const TOO_LARGE_HEADING: &str = "This form is too large";
+pub(crate) const TOO_LARGE_HEADING: &str = "Form too large";
 
 /// Renders `page` as [`render`] does and answers it with `status`; a failed render keeps its
 /// 500.

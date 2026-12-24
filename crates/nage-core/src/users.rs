@@ -36,7 +36,7 @@ pub struct User {
     pub created_by: Option<UserId>,
     pub created_at: Timestamp,
     /// Set together with `updated_at` at the first edit: a password change or reset
-    /// (decision 112), and milestone 8's edits.
+    /// (decision 112), and milestone 15's edits.
     pub updated_by: Option<UserId>,
     pub updated_at: Option<Timestamp>,
     /// Set together with `disabled_at` by a deactivation, cleared by a reactivation.
@@ -49,6 +49,33 @@ impl User {
     pub fn is_enabled(&self) -> bool {
         self.disabled_at.is_none()
     }
+}
+
+/// The initial of `display_name`, which a phone's shell shows for the person (decision 277): the
+/// first letter or digit, written as it is, with the combining marks (the accents) typed directly
+/// after it. Signs, spaces and emoji before it are passed over; `None` for a name that holds no
+/// letter and no digit.
+///
+/// An emoji that Unicode counts as a letter or a digit is passed over like any other, with the
+/// marks typed after it: one that lies in U+1F000 to U+1FAFF, the blocks of pictures, where no
+/// script keeps a letter or a digit (the red A button), and one with the emoji selector U+FE0F or
+/// the key cap sign U+20E3 right after it (the key cap one).
+pub fn initial(display_name: &str) -> Option<String> {
+    let mut rest = display_name.chars().peekable();
+    while let Some(first) = rest.find(|character| character.is_alphanumeric()) {
+        let is_emoji = ('\u{1F000}'..='\u{1FAFF}').contains(&first)
+            || matches!(rest.peek(), Some('\u{FE0F}' | '\u{20E3}'));
+        let mut initial = String::from(first);
+        while let Some(mark) =
+            rest.next_if(|mark| unicode_normalization::char::is_combining_mark(*mark))
+        {
+            initial.push(mark);
+        }
+        if !is_emoji {
+            return Some(initial);
+        }
+    }
+    None
 }
 
 /// What a new user is made of (W1, W14): the username and display name as typed, which
@@ -265,12 +292,12 @@ pub async fn users(conn: &mut sqlx::SqliteConnection) -> Result<Vec<User>, sqlx:
     .await
 }
 
-/// Why a user could not be created (decisions 96 and 114). Each message says what was refused,
-/// why and what to do (decision 102) and can be shown beside a form field (W2); a username or a
-/// display name refused by the name rule is the line under its box ([`NameError::line`],
-/// milestone 3 slice 0), the same line every name box shows. A command says each in its own
-/// words ([`UserError::at_the_terminal`]); a database failure is not a refusal and passes its
-/// message on.
+/// Why a user could not be created (decisions 96 and 114). Each refusal has two parts
+/// ([`UserError::two_parts`], decision 279): Not created. and the line, which stands under its box
+/// where a form shows it ([`UserError::line`]); a username or a display name refused by the name
+/// rule is the line alone ([`NameError::line`], milestone 3 slice 0), the same line every name box
+/// shows. A command says each in its own words ([`UserError::at_the_terminal`]); a database
+/// failure is not a refusal and passes its message on.
 #[derive(Debug)]
 pub enum UserError {
     /// The username is refused by the name rules.
@@ -296,79 +323,46 @@ pub enum UserError {
 impl fmt::Display for UserError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Username(error) | Self::DisplayName(error) => f.write_str(&error.line()),
-            Self::PasswordHashEmpty => f.write_str(
-                "The user was not created because no password was given, and every user needs one to sign in. Enter a password, then try again.",
-            ),
-            Self::FirstUserMustBeAdmin => f.write_str(
-                "The user was not created because the first user of a book must be an admin, since only an admin can add the other users. Create the first user as an admin.",
-            ),
-            Self::CreatorRequired => f.write_str(
-                "The user was not created because no admin was named as the one adding them, and every user after the first is added by an admin. Name the admin who is adding this user, then try again.",
-            ),
-            Self::NoSuchCreator => f.write_str(
-                "The user was not created because the admin named as the one adding them does not exist. Name an existing admin, then try again.",
-            ),
-            Self::CreatorNotAdmin { username } => write!(
-                f,
-                "The user was not created because {username}, who was named as the one adding them, is not an active admin, and only an active admin can add users. Name an active admin, then try again."
-            ),
-            Self::UsernameTaken => f.write_str(
-                "The user was not created because another user already has this username; usernames that differ only in capitals or extra spaces count as the same. Choose a different username, then try again.",
-            ),
             Self::Database(error) => write!(f, "database error: {error}"),
+            refusal => match refusal.two_parts() {
+                Some(parts) => write!(f, "{parts}"),
+                None => Ok(()),
+            },
         }
     }
 }
 
 impl UserError {
-    /// The refusal's three parts (decision 150), which join into the sentence `Display` writes
-    /// above (`Display` keeps it as a literal of its own, and the words tests hold the two equal);
-    /// `None` for a database failure, which is not a refusal, and for a username or a display name
-    /// refused by the name rule, whose sentence is the line under its box since milestone 3 slice
-    /// 0 ([`NameError::line`]).
-    pub fn parts(&self) -> Option<Parts> {
-        const WHAT: &str = "The user was not created";
+    /// The refusal in two parts (decision 279): Not created. and the line; a username or a display
+    /// name refused by the name rule has the line alone, since the form gives what was not done.
+    /// `None` for a database failure, which is not a refusal.
+    pub fn two_parts(&self) -> Option<TwoParts> {
+        let not_created = |line: &str| TwoParts::new(NotDone::Created, line);
         Some(match self {
-            Self::Username(_) | Self::DisplayName(_) => return None,
-            Self::PasswordHashEmpty => Parts::new(
-                WHAT,
-                "no password was given, and every user needs one to sign in",
-                "Enter a password, then try again.",
-            ),
-            Self::FirstUserMustBeAdmin => Parts::new(
-                WHAT,
-                "the first user of a book must be an admin, since only an admin can add the other users",
-                "Create the first user as an admin.",
-            ),
-            Self::CreatorRequired => Parts::new(
-                WHAT,
-                "no admin was named as the one adding them, and every user after the first is added by an admin",
-                "Name the admin who is adding this user, then try again.",
-            ),
-            Self::NoSuchCreator => Parts::new(
-                WHAT,
-                "the admin named as the one adding them does not exist",
-                "Name an existing admin, then try again.",
-            ),
-            Self::CreatorNotAdmin { username } => Parts::new(
-                WHAT,
-                format!(
-                    "{username}, who was named as the one adding them, is not an active admin, and only an active admin can add users"
-                ),
-                "Name an active admin, then try again.",
-            ),
-            Self::UsernameTaken => Parts::new(
-                WHAT,
-                "another user already has this username; usernames that differ only in capitals or extra spaces count as the same",
-                "Choose a different username, then try again.",
+            Self::Username(error) | Self::DisplayName(error) => TwoParts::line_alone(error.line()),
+            Self::PasswordHashEmpty => not_created("Type a password."),
+            Self::FirstUserMustBeAdmin => not_created("The first user must be an admin."),
+            Self::CreatorRequired => not_created("Name the admin who adds this user."),
+            Self::NoSuchCreator => {
+                not_created("The admin named as adding this user does not exist.")
+            }
+            Self::CreatorNotAdmin { username } => not_created(&format!(
+                "{username} is not an active admin. Only an active admin adds users."
+            )),
+            Self::UsernameTaken => not_created(
+                "Another user has this username. Capitals and extra spaces do not count. Pick another.",
             ),
             Self::Database(_) => return None,
         })
     }
 
+    /// The line: the reason and what to do; `None` for a database failure.
+    pub fn line(&self) -> Option<String> {
+        self.two_parts().map(|parts| parts.line)
+    }
+
     /// The refusal as a command says it at the terminal (decision 150 as the pause amended it),
-    /// beside the page's parts above: `None` for a database failure, and for the refusals no
+    /// beside the page's two parts above: `None` for a database failure, and for the refusals no
     /// command meets, since `nage init` and `nage user add` find the admin and hash the password
     /// before they create a user (`PasswordHashEmpty`, `FirstUserMustBeAdmin`, `CreatorRequired`,
     /// `NoSuchCreator`).
@@ -438,10 +432,10 @@ pub(crate) fn name_at_the_terminal(subject: &str, option: &str, error: NameError
     AtTheTerminal::new(format!("The {subject} {error}."), now)
 }
 
-/// Why a password was not changed or reset (decision 112). Each message says what was
-/// refused, why and what to do (decision 102), naming the user, where it names one, by username
-/// where the user is known and by number where it is not; a database failure is not a refusal
-/// and passes its message on.
+/// Why a password was not changed or reset (decision 112). Each refusal has two parts
+/// ([`PasswordChangeError::two_parts`], decision 279): Not saved. and the line, which names the
+/// user, where it names one, by username where the user is known and by number where it is not; a
+/// database failure is not a refusal and passes its message on.
 #[derive(Debug)]
 pub enum PasswordChangeError {
     /// The user whose password was to change does not exist.
@@ -464,85 +458,43 @@ pub enum PasswordChangeError {
 impl fmt::Display for PasswordChangeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoSuchUser { user } => write!(
-                f,
-                "The password was not changed because the user it belongs to does not exist (user number {user}). Check which user was meant, then try again."
-            ),
-            Self::Deactivated { username } => write!(
-                f,
-                "The password was not changed because {username} has been deactivated, and a deactivated user cannot sign in or change a password. Ask an admin to reactivate {username} first."
-            ),
-            Self::ChangedMeanwhile { username } => write!(
-                f,
-                "The password was not changed because {username}'s password was changed or reset somewhere else a moment ago, after the current password had been checked. Sign in again with the password that is valid now, then change it if you still want to."
-            ),
-            Self::NoSuchAdmin { admin } => write!(
-                f,
-                "The password was not changed because the admin named as the one resetting it does not exist (user number {admin}). Name an existing admin, then try again."
-            ),
-            Self::NotAnAdmin { username } => write!(
-                f,
-                "The password was not changed because {username}, who was named as the one resetting it, is not an active admin, and only an active admin can reset a password. Name an active admin, then try again."
-            ),
-            Self::PasswordHashEmpty => f.write_str(
-                "The password was not changed because no new password was given, and every user needs one to sign in. Enter a new password, then try again.",
-            ),
             Self::Database(error) => write!(f, "database error: {error}"),
+            refusal => match refusal.two_parts() {
+                Some(parts) => write!(f, "{parts}"),
+                None => Ok(()),
+            },
         }
     }
 }
 
 impl PasswordChangeError {
-    /// The refusal's three parts (decision 150), which join into the sentence `Display` writes
-    /// above (`Display` keeps it as a literal of its own, and the words tests hold the two equal);
-    /// `None` for a database failure, which is not a refusal.
-    pub fn parts(&self) -> Option<Parts> {
-        const WHAT: &str = "The password was not changed";
-        Some(match self {
-            Self::NoSuchUser { user } => Parts::new(
-                WHAT,
-                format!("the user it belongs to does not exist (user number {user})"),
-                "Check which user was meant, then try again.",
+    /// The refusal in two parts (decision 279): Not saved. and the line. `None` for a database
+    /// failure, which is not a refusal. The sign-in page shows the line of `ChangedMeanwhile`
+    /// after New password not saved. ([`NotDone::naming`]), since that page is not the form.
+    pub fn two_parts(&self) -> Option<TwoParts> {
+        let line = match self {
+            Self::NoSuchUser { user } => format!("No user has the number {user}."),
+            Self::Deactivated { username } => format!("{username} is deactivated. Ask an admin."),
+            Self::ChangedMeanwhile { .. } => String::from(
+                "Your password was changed or reset elsewhere a moment ago. Sign in with the password from that change.",
             ),
-            Self::Deactivated { username } => Parts::new(
-                WHAT,
-                format!(
-                    "{username} has been deactivated, and a deactivated user cannot sign in or change a password"
-                ),
-                format!("Ask an admin to reactivate {username} first."),
+            Self::NoSuchAdmin { admin } => format!("No admin has the number {admin}."),
+            Self::NotAnAdmin { username } => format!(
+                "{username} is not an active admin. Only an active admin resets a password."
             ),
-            Self::ChangedMeanwhile { username } => Parts::new(
-                WHAT,
-                format!(
-                    "{username}'s password was changed or reset somewhere else a moment ago, after the current password had been checked"
-                ),
-                "Sign in again with the password that is valid now, then change it if you still want to.",
-            ),
-            Self::NoSuchAdmin { admin } => Parts::new(
-                WHAT,
-                format!(
-                    "the admin named as the one resetting it does not exist (user number {admin})"
-                ),
-                "Name an existing admin, then try again.",
-            ),
-            Self::NotAnAdmin { username } => Parts::new(
-                WHAT,
-                format!(
-                    "{username}, who was named as the one resetting it, is not an active admin, and only an active admin can reset a password"
-                ),
-                "Name an active admin, then try again.",
-            ),
-            Self::PasswordHashEmpty => Parts::new(
-                WHAT,
-                "no new password was given, and every user needs one to sign in",
-                "Enter a new password, then try again.",
-            ),
+            Self::PasswordHashEmpty => String::from("Type a new password."),
             Self::Database(_) => return None,
-        })
+        };
+        Some(TwoParts::new(NotDone::Saved, line))
+    }
+
+    /// The line: the reason and what to do; `None` for a database failure.
+    pub fn line(&self) -> Option<String> {
+        self.two_parts().map(|parts| parts.line)
     }
 
     /// The refusal as `nage user reset-password` says it at the terminal (decision 150 as the
-    /// pause amended it), beside the page's parts above: `None` for a database failure, and for the
+    /// pause amended it), beside the page's two parts above: `None` for a database failure, and for the
     /// refusals the command never meets, since it finds both users and hashes the password before
     /// the reset (`NoSuchUser`, `NoSuchAdmin`, `PasswordHashEmpty`), and one's own change is the
     /// page's alone (`Deactivated`, `ChangedMeanwhile`).
@@ -580,7 +532,7 @@ impl From<sqlx::Error> for PasswordChangeError {
 }
 
 use crate::fold;
-use crate::words::{AtTheTerminal, Parts};
+use crate::words::{AtTheTerminal, NotDone, TwoParts};
 
 /// A row of `users` with its stored hash, as [`user_by_username`] and [`credentials`] select it.
 struct CredentialsRow {

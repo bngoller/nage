@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&opening_page(checking_account(), refused_in(2), None,\nopening_typed(\"\", \"1.234,56\", false), OpeningProblems\n{\n    date: problem(OpeningBoxRefusal::Date(DateError::Empty)), amount:\n    problem(OpeningBoxRefusal::Amount\n    { error: ParseMoneyError::MisplacedComma, digits: MinorDigits::TWO, }),\n}))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking > Opening balance
 
 >> Not saved. Two boxes need a change. <<

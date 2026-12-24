@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&opening_page(checking_account(), None, None,\nOpeningTyped::default(), OpeningProblems::default()))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking > Opening balance
 
 # Opening balance

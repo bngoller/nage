@@ -126,7 +126,7 @@ third the sign-in cookie isn't marked `Secure`.
 
 ### When a form is refused
 
-The page says "This form was not accepted" and the log shows `status=403`. Check that the first log
+The page says "Form not accepted" and the log shows `status=403`. Check that the first log
 line ends with `trust_proxy=true` and that the proxy passes on the name your browser shows.
 
 ### When the page doesn't load
@@ -143,7 +143,7 @@ Success: alex (Alex) was added.
 What now: Tell alex the password; alex can sign in now and change it afterwards.
 ```
 
-Nage asks for alex's password twice first. Alex changes it after signing in (Menu, Change password).
+Nage asks for alex's password twice first. Alex changes it after signing in (their name or initial, then Change password).
 
 ## Reset a password
 

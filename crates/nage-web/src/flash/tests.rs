@@ -1,7 +1,8 @@
 //! The one-time message's codes, its cookie's text and what a page does about it, without a
 //! server (decision 117).
 
-use axum::http::{HeaderMap, HeaderValue, Method, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::IntoResponse as _;
 use nage_core::accounts::AccountId;
 
 use super::{Flash, MAX_AGE_SECONDS, Pending, clear, pending, set};
@@ -88,8 +89,8 @@ fn each_message_has_one_fixed_code_and_only_that_code_names_it() {
         "password-changed-",
         "signed_out",
         "0",
-        "You are signed out.",
-        "Your password was changed.",
+        "Signed out.",
+        "Password changed.",
     ] {
         assert_eq!(
             Flash::from_code(other),
@@ -225,10 +226,12 @@ fn the_message_cookie_is_written_with_its_attributes() {
 /// cleared all the same; without the cookie nothing is shown and nothing cleared, and a cookie
 /// whose name only resembles the message's is not it. Of two cookies of that name the first
 /// counts. On a HEAD and on a POST nothing is shown and nothing cleared, whatever the cookie
-/// holds.
+/// holds. A page answered with 200 or 404 clears a cookie that was sent; one that could not be
+/// rendered, a 500, leaves it.
 ///
 /// Proves: decision 117 (a page that reads the message shows it on a GET and clears the
-/// cookie; a HEAD reads nothing; a code Nage does not know is ignored and cleared).
+/// cookie; a HEAD reads nothing; a code Nage does not know is ignored and cleared; a failure
+/// leaves the message as it is).
 #[test]
 fn a_get_shows_and_clears_the_message_and_no_other_method_reads_it() {
     let shown = |flash| Pending {
@@ -289,6 +292,33 @@ fn a_get_shows_and_clears_the_message_and_no_other_method_reads_it() {
             pending(&method, &cookies("nage_message=signed-out")),
             untouched,
             "what a {method} does with a message"
+        );
+    }
+    for (pending, status, cookies) in [
+        (shown(Flash::SignedOut), StatusCode::OK, vec![clear(false)]),
+        (
+            shown(Flash::SignedOut),
+            StatusCode::NOT_FOUND,
+            vec![clear(false)],
+        ),
+        (only_cleared, StatusCode::OK, vec![clear(false)]),
+        (
+            shown(Flash::SignedOut),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            vec![],
+        ),
+        (untouched, StatusCode::OK, vec![]),
+    ] {
+        let answer = pending.settle(status.into_response(), false);
+        let set: Vec<HeaderValue> = answer
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(
+            set, cookies,
+            "the cookies of a page of status {status} with {pending:?}"
         );
     }
 }

@@ -9,6 +9,7 @@
 // WebKit report the browser's own parts of the date box or of the tick box, nothing is set
 // aside; the builder halts and quotes the report word for word (the pause's P11).
 import { create, notice, send, trail } from '../../lib/accounts';
+import { pageDay } from '../../lib/day';
 import {
     DAY_HINT,
     LARGEST,
@@ -126,7 +127,7 @@ test('the Remove confirmation and the clash page pass the phone check', async ({
     await page.goto(`${path}/opening-balance/remove`);
     await expect(page.getByRole('heading', { level: 1, name: 'Remove the opening balance?', exact: true })).toBeVisible();
     await expect(page.locator('p.place')).toHaveText(`Assets › ${name}`);
-    await expect(page.locator('p.gone')).toHaveText(`${LARGEST} on 2026-09-30`);
+    await expect(page.locator('p.gone')).toHaveText(`${LARGEST} on ${pageDay('2026-09-30')}`);
     await expectPhoneLayout(page);
 
     await page.goto(`${path}/opening-balance`);
@@ -144,7 +145,7 @@ test('the Remove confirmation and the clash page pass the phone check', async ({
     await amountBox(page).fill('999,999,999,999.00');
     expect(await send(page, page.getByRole('button', { name: 'Save', exact: true }))).toBe(409);
     await expect(notice(page)).toHaveText('Not saved. The opening balance was changed while you were working.');
-    await expect(page.getByRole('region', { name: 'Saved now', exact: true }).locator('dd')).toHaveText(['2026-09-29', LARGEST]);
+    await expect(page.getByRole('region', { name: 'Saved now', exact: true }).locator('dd')).toHaveText([pageDay('2026-09-29'), LARGEST]);
     await expect(amountBox(page.getByRole('region', { name: 'Your change', exact: true }))).toHaveValue('999,999,999,999.00');
     await expect(page.getByRole('button', { name: 'Save mine', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Cancel', exact: true })).toBeVisible();
@@ -176,7 +177,7 @@ test("an account's page with its opening balance passes the phone check", async 
     await enter(page, funded, { date: '2026-09-30', amount: LARGEST });
     await page.reload();
     await expect(facts(page).names).toHaveText(['Owner', 'Balance', 'Opening balance']);
-    await expect(facts(page).values).toHaveText(['Joint', LARGEST, `${LARGEST} on 2026-09-30`]);
+    await expect(facts(page).values).toHaveText(['Joint', LARGEST, `${LARGEST} on ${pageDay('2026-09-30')}`]);
     await expect(page.getByRole('link', { name: 'Opening balance', exact: true })).toHaveClass(/\boutline\b/);
     await expect(yellowAction(page)).toHaveCount(0);
     await expect(tickBox(page)).toHaveCount(0);

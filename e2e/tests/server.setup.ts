@@ -4,8 +4,8 @@
 // `/setup` in the browser, as the household's would, and the signed-in state it leaves is saved to
 // that server's own file under `playwright/.auth/`, which git ignores.
 import { readFileSync } from 'node:fs';
-import { openMenu } from '../lib/menu';
-import { HOUSEHOLD, SESSION_COOKIE, saveSignedInState, setUp } from '../lib/session';
+import { person } from '../lib/rooms';
+import { SESSION_COOKIE,saveSignedInState, setUp } from '../lib/session';
 import { expect, test } from '../lib/test';
 
 /**
@@ -25,8 +25,7 @@ test('the set-up page sets the server up, signs its first user in, and the state
     await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/');
     await expect(page.locator('section.balances li')).toHaveCount(4);
-    const menu = await openMenu(page);
-    await expect(menu.getByText(`Signed in as ${HOUSEHOLD.displayName}`)).toBeVisible();
+    await expect(person(page), 'the shell names the person signed in').toBeVisible();
 
     await saveSignedInState(page, stateFile);
     const session = (await page.context().cookies()).find((cookie) => cookie.name === SESSION_COOKIE);

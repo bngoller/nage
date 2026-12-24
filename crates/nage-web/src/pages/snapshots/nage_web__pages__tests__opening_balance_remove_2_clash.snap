@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: rendered(&page)
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking > Remove opening balance
 
 >> Not removed. It was changed while you were working. <<
@@ -13,7 +10,7 @@ Trail: Accounts > Checking > Remove opening balance
 
 Assets › Checking · Sam
 
-2,500.00 on 2026-09-30
+2,500.00 on 30 Sep
 
 This takes the amount out of every balance. It cannot be brought back; note the amount and the day if you may need them.
 

@@ -87,6 +87,32 @@ impl Date {
     pub fn today(zone: &TimeZone, now: Timestamp) -> Result<Date, DateError> {
         Date::try_from(zone.to_datetime(now).date())
     }
+
+    /// The day as a page writes it (SPEC decisions 249 and 280): the day's number without a
+    /// leading zero and the month's first three letters, `16 Nov`, with the year after it only
+    /// when it is not the year of `today`, `30 Sep 2025`. The caller hands `today` in, the day in
+    /// the configured zone. A box, a file, the log and the terminal keep `Display`'s form.
+    pub fn on_a_page(self, today: Date) -> String {
+        let month = match self.month() {
+            1 => "Jan",
+            2 => "Feb",
+            3 => "Mar",
+            4 => "Apr",
+            5 => "May",
+            6 => "Jun",
+            7 => "Jul",
+            8 => "Aug",
+            9 => "Sep",
+            10 => "Oct",
+            11 => "Nov",
+            _ => "Dec",
+        };
+        if self.year() == today.year() {
+            format!("{} {month}", self.day())
+        } else {
+            format!("{} {month} {}", self.day(), self.year())
+        }
+    }
 }
 
 impl TryFrom<civil::Date> for Date {

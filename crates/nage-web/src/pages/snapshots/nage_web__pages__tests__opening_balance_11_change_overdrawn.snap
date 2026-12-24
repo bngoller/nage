@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&opening_page(checking_account(), None, Some(overdrawn_entry()),\nopening_typed(\"2026-09-30\", \"35.20\", true), OpeningProblems::default()))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking > Opening balance
 
 # Opening balance

@@ -74,6 +74,9 @@ pub struct Session {
 pub struct SignedIn {
     pub session: Session,
     pub user: User,
+    /// The user's colour, 1 to [`crate::chart::OWNER_COLOURS`], by the order users were created:
+    /// the colour of the pill of an account they own (decisions 138 and 277).
+    pub colour: u8,
 }
 
 /// Creates a session for `user` at `now` under `token_hash` (decisions 92 and 108):
@@ -137,8 +140,11 @@ pub async fn sign_in(
 
 /// The valid session stored under `token_hash`, with its user, or `None` (SPEC 5.3, decision
 /// 108): the hash is known, the session has not expired (`now` is before `expires_at`; at
-/// `expires_at` itself it has) and its user is active. A read: nothing is written, an expired
-/// row stays until a sign-in, or a reset or an own change of its user's password, deletes it.
+/// `expires_at` itself it has) and its user is active. The user's colour comes with them, by a
+/// count of its own (`chart::colour_of`, decision 277): no value of another user's row is read, so
+/// a row that cannot be read stops only the user it belongs to. A read: nothing is written, an
+/// expired row stays until a sign-in, or a reset or an own change of its user's password, deletes
+/// it.
 pub async fn valid_session(
     conn: &mut sqlx::SqliteConnection,
     token_hash: &TokenHash,
@@ -158,10 +164,16 @@ pub async fn valid_session(
     else {
         return Ok(None);
     };
-    let user = users::user(conn, session.user_id).await?;
-    Ok(user
-        .filter(User::is_enabled)
-        .map(|user| SignedIn { session, user }))
+    let user = users::user(&mut *conn, session.user_id).await?;
+    let Some(user) = user.filter(User::is_enabled) else {
+        return Ok(None);
+    };
+    let colour = chart::colour_of(conn, user.id).await?;
+    Ok(Some(SignedIn {
+        session,
+        user,
+        colour,
+    }))
 }
 
 /// Records a use of the session `id` at `now` (SPEC 5.3's sliding refresh, decision 92):
@@ -258,7 +270,7 @@ pub async fn end_other_sessions(
     Ok(deleted)
 }
 
-use crate::users;
+use crate::{chart, users};
 
 /// `from` plus `seconds` (a positive count), or [`Timestamp::MAX`] when that lies past the last
 /// instant a timestamp can hold (decision 98), so that an expiry is never out of range.

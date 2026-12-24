@@ -1,14 +1,14 @@
-// The appearance switch in a browser (milestone 2 slice 6a, SPEC decisions 123 and 124), in both
-// chains with the state the set-up project saved: each choice made in the menu, the palette the
-// page then wears and the choice marked, and Automatic following the device's setting. Every test
-// has its browser context of its own, so the appearance cookie a test sets is seen by no other
+// The appearance switch in a browser (SPEC decisions 123, 124 and 278), in both chains with the
+// state the set-up project saved: each choice made on the page behind the person's name, the palette
+// the pages then wear and the choice marked, and Automatic following the device's setting. Every
+// test has its browser context of its own, so the appearance cookie a test sets is seen by no other
 // test; the device's setting is emulated with `page.emulateMedia`.
 import type { Page } from '@playwright/test';
-import { openMenu } from '../lib/menu';
-import { PALETTES, type Palette, painted } from '../lib/palette';
+import { ACCENT, PALETTES, type Palette, groundOf, painted } from '../lib/palette';
+import { HOUSEHOLD } from '../lib/session';
 import { expect, test } from '../lib/test';
 
-/** The three choices of the Appearance group, in the order the menu shows them. */
+/** The three choices of the Appearance group, in the order the page shows them. */
 const CHOICES = ['Automatic', 'Light', 'Dark'] as const;
 
 type Choice = (typeof CHOICES)[number];
@@ -21,16 +21,12 @@ async function expectPainted(page: Page, palette: Palette, message: string): Pro
     await expect.poll(() => painted(page), { message }).toEqual(PALETTES[palette]);
 }
 
-/** The yellow the choice in force is filled with, the accent of both palettes (`#ffd300`). */
-const ACCENT = 'rgb(255, 211, 0)';
-
 /**
- * The Appearance group of the menu as the screen shows it, opening the menu on a phone: its three
- * choices in order, side by side in one row of equal parts that spans the group.
+ * The Appearance group of the page behind the name, which is in view: its three choices in order,
+ * side by side in one row of equal parts, each joined to the one before it.
  */
 async function appearance(page: Page) {
-    const menu = await openMenu(page);
-    const group = menu.getByRole('group', { name: 'Appearance' });
+    const group = page.getByRole('main').getByRole('group', { name: 'Appearance', exact: true });
     const buttons = group.getByRole('button');
     await expect(buttons, 'the three choices of the Appearance group').toHaveText([...CHOICES]);
     const boxes: { x: number; y: number; width: number; height: number }[] = [];
@@ -44,12 +40,17 @@ async function appearance(page: Page) {
         const previous = boxes[index - 1];
         if (previous !== undefined) {
             expect(box.x, `${CHOICES[index]} right of ${CHOICES[index - 1]}`).toBeGreaterThan(previous.x);
+            // The two share the 2 px edge between them.
+            expect(
+                Math.abs(box.x - (previous.x + previous.width)),
+                `${CHOICES[index]} joined to ${CHOICES[index - 1]}, with no gap`,
+            ).toBeLessThanOrEqual(2.5);
         }
     }
     return group;
 }
 
-/** The menu marks `chosen` as the appearance in force, filled with the accent, and the other two as not. */
+/** The group marks `chosen` as the appearance in force, filled with the accent, and the other two as not. */
 async function expectMarked(page: Page, chosen: Choice): Promise<void> {
     const group = await appearance(page);
     for (const choice of CHOICES) {
@@ -58,7 +59,7 @@ async function expectMarked(page: Page, chosen: Choice): Promise<void> {
             'aria-pressed',
             choice === chosen ? 'true' : 'false',
         );
-        const fill = await button.evaluate((element) => getComputedStyle(element).backgroundColor);
+        const fill = await groundOf(button);
         if (choice === chosen) {
             expect(fill, `${choice}, the choice in force, filled with the accent`).toBe(ACCENT);
         } else {
@@ -67,59 +68,71 @@ async function expectMarked(page: Page, chosen: Choice): Promise<void> {
     }
 }
 
-/** Presses `choice` in the menu's Appearance group. */
+/** Presses `choice` in the Appearance group of the page behind the name, which is in view. */
 async function choose(page: Page, choice: Choice): Promise<void> {
     await (await appearance(page)).getByRole('button', { name: choice, exact: true }).click();
 }
 
+/** Checks that the page in view is the page behind the name. */
+async function expectBehindTheName(page: Page): Promise<void> {
+    expect(new URL(page.url()).pathname, 'the page after the choice').toBe('/account');
+    await expect(page.getByRole('heading', { level: 1, name: HOUSEHOLD.displayName, exact: true })).toBeVisible();
+}
+
+/** Opens the home page, checks that it paints `palette`, and returns to the page behind the name. */
+async function expectHomePainted(page: Page, palette: Palette, message: string): Promise<void> {
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1, name: 'Home', exact: true })).toBeVisible();
+    await expectPainted(page, palette, message);
+    await page.goto('/account');
+}
+
 /**
- * On a device set to dark the home page is dark with no choice made; Light chosen in the menu
- * (the rail on a computer, the open menu on a phone), whose three choices stand in one row of
- * equal parts, brings the person back to the home page, which then carries `data-theme="light"`,
- * paints the light palette although the device is dark, and marks Light as the choice in force,
- * filled with the accent while the other two are not. On a device set to light, Dark chosen on the
- * change-password page stays on that page, which carries `data-theme="dark"`, paints the dark
- * palette although the device is light and marks Dark; Automatic chosen then removes the mark, so
- * the page follows the light device again and marks Automatic.
- * Proves: decision 124 and decision 123: Light chosen in the rail on an emulated dark device and
- * Dark on an emulated light device set data-theme, mark the button and change the colours the page
- * really paints, so a missing data-theme block cannot pass; Automatic chosen removes the mark
+ * On a device set to dark the page behind the name is dark with no choice made; Light chosen there,
+ * among three choices that stand in one row of equal parts, brings the person back to the same page,
+ * which then carries `data-theme="light"`, paints the light palette although the device is dark, and
+ * marks Light as the choice in force, filled with the accent while the other two are not; the home
+ * page is light too. On a device set to light, Dark chosen there does the same with the dark palette;
+ * Automatic chosen then removes the mark, so both pages follow the light device again, and is marked.
+ * Proves: SPEC decisions 123, 124 and 278 in Chromium and in WebKit: Light on a dark device, Dark on
+ * a light one and Automatic, chosen on /account, each lead back to it, paint its palette there and on
+ * the home page, and stand marked and filled with the accent, the other two not, the three buttons in
+ * one row of equal parts.
  */
-test('each appearance chosen in the menu paints the pages and is marked as chosen', async ({ page }) => {
+test('each appearance chosen on the page behind the name paints the pages and keeps the person there', async ({ page }) => {
     const html = page.locator('html');
 
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.goto('/');
-    await expectPainted(page, 'dark', 'the home page on a dark device before any choice');
+    await page.goto('/account');
+    await expectPainted(page, 'dark', 'the page behind the name on a dark device before any choice');
 
     await choose(page, 'Light');
     await expectPainted(page, 'light', 'the page wears the palette chosen: Light on a dark device');
     await expect(html).toHaveAttribute('data-theme', 'light');
-    expect(new URL(page.url()).pathname, 'the page after the choice').toBe('/');
-    await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
+    await expectBehindTheName(page);
     await expectMarked(page, 'Light');
+    await expectHomePainted(page, 'light', 'the home page wears the palette chosen: Light on a dark device');
 
     await page.emulateMedia({ colorScheme: 'light' });
-    await page.goto('/account/password');
-    await expect(page.getByRole('heading', { level: 1, name: 'Change your password' })).toBeVisible();
     await choose(page, 'Dark');
     await expectPainted(page, 'dark', 'the page wears the palette chosen: Dark on a light device');
     await expect(html).toHaveAttribute('data-theme', 'dark');
-    expect(new URL(page.url()).pathname, 'the page after the choice').toBe('/account/password');
-    await expect(page.getByRole('heading', { level: 1, name: 'Change your password' })).toBeVisible();
+    await expectBehindTheName(page);
     await expectMarked(page, 'Dark');
+    await expectHomePainted(page, 'dark', 'the home page wears the palette chosen: Dark on a light device');
 
     await choose(page, 'Automatic');
     await expect(html, 'no palette mark once Automatic is chosen').not.toHaveAttribute('data-theme');
     await expectPainted(page, 'light', 'the page follows the light device once Automatic is chosen');
-    expect(new URL(page.url()).pathname, 'the page after the choice').toBe('/account/password');
+    await expectBehindTheName(page);
     await expectMarked(page, 'Automatic');
+    await expectHomePainted(page, 'light', 'the home page follows the light device once Automatic is chosen');
 });
 
 /**
- * With no choice made, the home page carries no palette mark, marks Automatic as in force and
- * paints the dark palette on a device set to dark and the light one when the device turns light;
- * a page without a menu, the closed set-up page, follows the device the same way.
+ * With no choice made, the page behind the name carries no palette mark, marks Automatic as in force
+ * and paints the dark palette on a device set to dark and the light one when the device turns light;
+ * a page without rooms, the closed set-up page, follows the device the same way.
  * Proves: decision 124 and decision 123: without a choice the page is dark or light as the
  * emulated device prefers
  */
@@ -127,7 +140,7 @@ test("Automatic follows the device's setting", async ({ page }) => {
     const html = page.locator('html');
 
     await page.emulateMedia({ colorScheme: 'dark' });
-    await page.goto('/');
+    await page.goto('/account');
     await expectPainted(page, 'dark', "the page follows the device's setting: dark");
     await page.emulateMedia({ colorScheme: 'light' });
     await expectPainted(page, 'light', "the page follows the device's setting: light");

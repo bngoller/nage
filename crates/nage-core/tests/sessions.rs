@@ -129,8 +129,9 @@ async fn create_session_starts_a_session_at_the_instant_given_for_thirty_days() 
         Some(SignedIn {
             session: created.clone(),
             user: stored(&mut tx, sam).await,
+            colour: 2,
         }),
-        "the session found under its token hash"
+        "the session found under its token hash, the second user's colour with it"
     );
     assert_eq!(valid(&mut tx, 2, at).await, None, "another token hash");
 
@@ -207,6 +208,7 @@ async fn a_session_is_valid_until_it_expires_and_only_for_an_active_user() {
             Some(SignedIn {
                 session: created.clone(),
                 user: sam_row.clone(),
+                colour: 2,
             }),
             "{label}"
         );
@@ -649,6 +651,7 @@ async fn sign_in_creates_the_session_and_deletes_every_expired_one() {
         Some(SignedIn {
             session: signed_in,
             user: verified.user.clone(),
+            colour: 2,
         }),
         "the new session, found under its token hash"
     );

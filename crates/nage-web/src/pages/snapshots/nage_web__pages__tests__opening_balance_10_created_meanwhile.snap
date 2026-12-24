@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&opening_clash_page(checking_account(), entered,\nopening_typed(\"2026-09-30\", \"2,450.00\", false)))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking > Opening balance
 
 >> Not saved. An opening balance was entered while you were working. <<
@@ -14,7 +11,7 @@ Trail: Accounts > Checking > Opening balance
 Assets › Checking · Sam
 
 ## Saved now
-Day: 2026-09-30
+Day: 30 Sep
 Balance: 2,480.15
 
 ## Your change

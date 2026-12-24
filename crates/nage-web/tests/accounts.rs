@@ -20,9 +20,10 @@ use nage_core::words::NotDone;
 use nage_web::messages::{Notice, Refusal};
 
 use common::app::{
-    ADMIN, App, Client, Options, PASSWORD, Reply, Req, assert_security_headers, attribute, control,
-    main_of, unescape,
+    ADMIN, App, Client, OTHER_PASSWORD, Options, PASSWORD, Reply, Req, assert_security_headers,
+    attribute, control, main_of, unescape,
 };
+use common::start_tags;
 
 /// A book set up with the starter accounts, and Sam, its admin, signed in.
 async fn household() -> (App, Client) {
@@ -255,12 +256,12 @@ fn refused_on(name: &str, action: Action) -> Refused {
 
 /// Without a session every account address, GET and POST, leads to the sign-in page and
 /// changes nothing, each answer with `Cache-Control: no-store`; signed in, `/accounts` is the
-/// list, Accounts marked in both copies of the menu, an archived account hidden and counted,
+/// list, Accounts marked in a phone's bar and in a computer's rail, an archived account hidden and counted,
 /// and `?archived=shown` shows it in its place.
 ///
 /// Proves: INV-27 and decisions 128, 131 and 137 with P12: every account address, GET and POST, without a session leads to the sign-in page; GET /accounts marks Accounts and shows archived ones on request.
 #[tokio::test]
-async fn the_list_answers_behind_the_sign_in_with_the_menu_entry() {
+async fn the_list_answers_behind_the_sign_in_as_the_room_in_view() {
     let (app, mut sam) = household().await;
     let checking = app.account("Assets:Checking").await;
     let jar = app.add_account("Assets", "Old jar", None).await;
@@ -309,10 +310,10 @@ async fn the_list_answers_behind_the_sign_in_with_the_menu_entry() {
     assert_security_headers(&list, "the list");
     assert_eq!(
         list.body
-            .matches(r#"<a href="/accounts" aria-current="page">Accounts</a>"#)
+            .matches(r#"<a href="/accounts" aria-current="page">"#)
             .count(),
         2,
-        "the menu's two copies marking Accounts on the list:\n{}",
+        "a phone's bar and a computer's rail marking Accounts on the list:\n{}",
         list.body
     );
     let main = main_of(&list.body);
@@ -429,15 +430,6 @@ async fn the_create_pages_answer_by_section() {
     ] {
         assert!(main.contains(&expected), "{uri} lacks {what}:\n{main}");
     }
-    let backs: Vec<String> = common::start_tags(&reply.body, "<input")
-        .into_iter()
-        .filter(|tag| tag.contains(r#"name="back""#))
-        .map(|tag| attribute(tag, "value").unwrap_or_default())
-        .collect();
-    assert!(
-        !backs.is_empty() && backs.iter().all(|back| *back == uri),
-        "the appearance form of {uri} does not return to it, Savings's number as Nage prints it: {backs:?}"
-    );
     let assets = app.account("Assets").await;
     let uri = format!("/accounts/new?under=assets&inside={assets}");
     let reply = sam.get(&uri).await;
@@ -1020,10 +1012,9 @@ async fn crafted_fields_are_refused_or_not_read() {
 /// An account number no account has, a section's, one written with a sign or a leading zero,
 /// one too large for 64 bits, a negative one, zero, one with letters, an account's own number
 /// written with percent-escapes and an escape that is no UTF-8 get the page for an unknown
-/// address at every account address, GET and POST, which never prints the number, the
-/// menu's appearance form leading home, a section's change that changes nothing included; the
-/// list opened with a number in its query neither prints it nor hands it to its appearance
-/// form; an `inside` that names no place leads to the address without it; a create with no
+/// address at every account address, GET and POST, which never prints the number, a section's
+/// change that changes nothing included; the list opened with a number in its query does not
+/// print it; an `inside` that names no place leads to the address without it; a create with no
 /// section or with Equity gets the page for an unknown address. Nothing is written.
 ///
 /// Proves: Decisions 118 and 128 with P6: an unknown, root, signed, zero-led, too large or percent-escaped number at every account address answers the 404 page, and no such number from a path or a query is printed.
@@ -1073,15 +1064,6 @@ async fn an_unknown_or_malformed_account_number_gets_the_page_for_an_unknown_add
                 "{what} prints the number:\n{}",
                 reply.body
             );
-            for tag in common::start_tags(&reply.body, "<input") {
-                if tag.contains(r#"name="back""#) {
-                    assert_eq!(
-                        attribute(tag, "value").as_deref(),
-                        Some("/"),
-                        "the appearance form of {what}"
-                    );
-                }
-            }
         }
     }
     let uri = format!("/accounts/{assets}/edit");
@@ -1099,12 +1081,9 @@ async fn an_unknown_or_malformed_account_number_gets_the_page_for_an_unknown_add
         &reply,
         &format!("POST {uri} that changes nothing of the section"),
     );
-    for (uri, back) in [
-        ("/accounts?archived=987654", "/accounts"),
-        (
-            "/accounts?archived=shown&inside=987654",
-            "/accounts?archived=shown",
-        ),
+    for uri in [
+        "/accounts?archived=987654",
+        "/accounts?archived=shown&inside=987654",
     ] {
         let reply = sam.get(uri).await;
         assert_eq!(reply.status, StatusCode::OK, "status of {uri}");
@@ -1112,15 +1091,6 @@ async fn an_unknown_or_malformed_account_number_gets_the_page_for_an_unknown_add
             !text_of(&reply.body).contains("987654"),
             "{uri} prints the number:\n{}",
             reply.body
-        );
-        let backs: Vec<String> = common::start_tags(&reply.body, "<input")
-            .into_iter()
-            .filter(|tag| tag.contains(r#"name="back""#))
-            .map(|tag| attribute(tag, "value").unwrap_or_default())
-            .collect();
-        assert!(
-            !backs.is_empty() && backs.iter().all(|value| value == back),
-            "the appearance form of {uri}: {backs:?}"
         );
     }
     let reply = sam.get("/accounts/new?under=assets&inside=987654").await;
@@ -2590,22 +2560,9 @@ fn assert_can_do(reply: &Reply, id: AccountId, heading: &str, says: &str, button
 
 /// Asserts that `reply` is the page of Archive or Unarchive of `id` that cannot do it yet: the
 /// status `status`, its heading `heading`, Not yet. and `line`, the one button Back, no form that
-/// posts, the Appearance switch returning to the page's own address (the archive address for a
-/// heading that begins Archive, else the unarchive address) and no message cookie.
+/// posts and no message cookie.
 fn assert_not_yet(reply: &Reply, id: AccountId, status: StatusCode, heading: &str, line: &str) {
     assert_eq!(reply.status, status, "status of {heading}:\n{}", reply.body);
-    let action = if heading.starts_with("Archive") {
-        "archive"
-    } else {
-        "unarchive"
-    };
-    let back = format!(r#"<input type="hidden" name="back" value="/accounts/{id}/{action}">"#);
-    assert_eq!(
-        reply.body.matches(&back).count(),
-        2,
-        "the Appearance switches of {heading} do not return to its own address:\n{}",
-        reply.body
-    );
     let main = main_of(&reply.body);
     assert!(
         reply.shows(heading)
@@ -3229,8 +3186,9 @@ async fn a_name_with_either_new_sign_is_refused_under_the_name_box() {
 
 /// Names that hold markup are written as text: in the Not yet. line of an archive page, in the
 /// line after an archive, and, for a person whose display name holds markup, in a place line, in
-/// a pick list's line and in a sentence that names the holder, under Name on the create form and
-/// on the change form; no tag of them reaches a page.
+/// their pill on the list and in the list of what an account holds, in a pick list's line and in a
+/// sentence that names the holder, under Name on the create form and on the change form; no tag of
+/// them reaches a page.
 ///
 /// Proves: Milestone 3 slice 0 web rule 4: an account holding a sub-account whose name holds markup shows that name escaped in the Not yet. line of its archive page, and an account whose name holds markup, archived through its page, is named escaped in the line after the change, and a person whose display name holds markup is written escaped in a place line, in a pick list's line and in a sentence that names a holder; no tag of any of these names reaches the page as markup
 #[tokio::test]
@@ -3284,6 +3242,21 @@ async fn a_name_with_markup_is_written_as_text_in_a_line_and_in_a_notice() {
         page.body
     );
     no_tag(&page, "the page of Coins");
+    // An owner's pill, on the list and in the list of what an account holds.
+    for (uri, what) in [
+        (String::from("/accounts"), "the list with Kim's pills"),
+        (format!("/accounts/{purse}"), "the page of Purse"),
+    ] {
+        let page = sam.get(&uri).await;
+        assert!(
+            main_of(&page.body).contains(
+                r#"<span class="name">Coins</span><small class="tag owner owner-2">&#60;u&#62;Kim&#60;/u&#62;</small>"#
+            ),
+            "{what} does not write the pill beside Coins as text:\n{}",
+            page.body
+        );
+        no_tag(&page, what);
+    }
 
     let form = sam.get("/accounts/new?under=assets").await;
     let line = option(&form, "inside", &purse.to_string()).unwrap_or_default();
@@ -3431,4 +3404,348 @@ async fn a_name_with_markup_is_written_as_text_in_a_line_and_in_a_notice() {
         reply.body
     );
     no_tag(&reply, "the Remove page of Pouch");
+}
+
+/// The name of an account that holds markup, quotes and an ampersand, and how a page writes it as
+/// text.
+const MARKED: &str = r#"<b>"Tom's" & tin</b>"#;
+const MARKED_AS_TEXT: &str = "&#60;b&#62;&#34;Tom&#39;s&#34; &#38; tin&#60;/b&#62;";
+
+/// Asserts that `reply`, the form `what` sent for the place [`MARKED`] archived meanwhile,
+/// answers 422 with the line under Inside alone, which writes the name as text, and that the name
+/// makes no element anywhere on the page.
+fn assert_marked_place_refused(reply: &Reply, what: &str) {
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "status of {what}:\n{}",
+        reply.body
+    );
+    let line = format!("{MARKED} is archived. Pick another place, or unarchive that one first.");
+    assert_boxes(
+        reply,
+        [
+            ("name", None),
+            ("inside", Some(line.as_str())),
+            ("owner", None),
+        ],
+        what,
+    );
+    assert!(
+        main_of(&reply.body).contains(&format!(
+            r#"<small class="problem">{MARKED_AS_TEXT} is archived. Pick another place, or unarchive that one first.</small>"#
+        )),
+        "the line under Inside of {what} does not write the name as text:\n{}",
+        reply.body
+    );
+    for tag in ["<b>", "</b>"] {
+        assert!(
+            !reply.body.contains(tag),
+            "{what} writes {tag} of the name as markup:\n{}",
+            reply.body
+        );
+    }
+    assert_no_message(reply, what);
+}
+
+/// The create form under Assets is opened while the place whose name holds markup is offered;
+/// another window archives that place; the form, sent for it, comes back refused under Inside
+/// with the name written as text, and writes nothing.
+///
+/// Proves: SPEC 5.3 with decision 282: the create form sent for a place archived meanwhile, whose name holds markup and quotes, answers 422 with the name written as text in the line under Inside, and no element comes from it
+#[tokio::test]
+async fn a_place_with_markup_is_text_in_the_line_under_inside_on_the_create_form() {
+    let (app, mut sam) = household().await;
+    let tin = app.add_account("Assets", MARKED, None).await;
+    let mut sent = fields(&sam.get("/accounts/new?under=assets").await);
+    archive(&app, tin).await;
+    set(&mut sent, "name", "Coins");
+    set(&mut sent, "inside", &tin.to_string());
+    let before = rows(&app).await;
+    let reply = sam.post("/accounts/new?under=assets", &pairs(&sent)).await;
+    assert_marked_place_refused(&reply, "the create form");
+    assert_eq!(rows(&app).await, before, "the accounts after the refusal");
+}
+
+/// The change form of Checking is opened while the place whose name holds markup is offered;
+/// another window archives that place; the form, sent for it, comes back refused under Inside
+/// with the name written as text, and writes nothing.
+///
+/// Proves: SPEC 5.3 with decision 282: the change form sent for a place archived meanwhile, whose name holds markup and quotes, answers 422 with the name written as text in the line under Inside, and no element comes from it
+#[tokio::test]
+async fn a_place_with_markup_is_text_in_the_line_under_inside_on_the_change_form() {
+    let (app, mut sam) = household().await;
+    let checking = app.account("Assets:Checking").await;
+    let tin = app.add_account("Assets", MARKED, None).await;
+    let edit = format!("/accounts/{checking}/edit");
+    let mut sent = fields(&sam.get(&edit).await);
+    archive(&app, tin).await;
+    set(&mut sent, "inside", &tin.to_string());
+    let before = rows(&app).await;
+    let reply = sam.post(&edit, &pairs(&sent)).await;
+    assert_marked_place_refused(&reply, "the change form");
+    assert_eq!(rows(&app).await, before, "the accounts after the refusal");
+}
+
+/// What `html` holds after `open`, which it must hold exactly once, up to the next `close`: a
+/// block of the shell.
+fn block<'a>(html: &'a str, open: &str, close: &str) -> &'a str {
+    assert_eq!(html.matches(open).count(), 1, "blocks {open} in:\n{html}");
+    html.split(open)
+        .nth(1)
+        .and_then(|rest| rest.split(close).next())
+        .unwrap_or_default()
+}
+
+/// The addresses the shell of `reply` marks as in view, in the HTML's order: on a phone (its top
+/// and its bar) and on a computer (its rail).
+fn in_view(reply: &Reply) -> [Vec<String>; 2] {
+    let marked = |block: &str| -> Vec<String> {
+        start_tags(block, "<a ")
+            .into_iter()
+            .filter(|tag| tag.contains(r#"aria-current="page""#))
+            .map(|tag| attribute(tag, "href").unwrap_or_default())
+            .collect()
+    };
+    let html = &reply.body;
+    let top = block(html, r#"<header class="bar on-phone">"#, "</header>");
+    let bar = block(html, r#"<nav class="tabs on-phone""#, "</nav>");
+    let rail = block(html, r#"<header class="bar on-computer">"#, "</header>");
+    [[marked(top), marked(bar)].concat(), marked(rail)]
+}
+
+/// Over HTTP, every answer of the account and opening-balance addresses that is a page: the
+/// list, the choice of what to add, an account's, a category's and a built-in account's page, the
+/// forms, those refused with 422, the pages of a change and of an opening balance that met another
+/// save with 409, and the confirmations, those that cannot be done yet and a refused archive
+/// among them. Each marks Accounts, and nothing else, in a phone's bar and in a computer's rail;
+/// the page for an account number no account has marks nothing.
+///
+/// Proves: SPEC decision 277: over HTTP the accounts list, the choice of what to add, an account's page, the account and opening balance forms, a form refused with 422, a clash answered with 409 and the confirmations each mark Accounts, and nothing else, in a phone's bar and in a computer's rail, while the page for an account number no account has marks nothing
+#[tokio::test]
+async fn the_account_pages_mark_accounts_in_every_answer() {
+    let (app, mut sam) = household().await;
+    let checking = app.account("Assets:Checking").await;
+    let cash = app.account("Assets:Cash").await;
+    let savings = app.account("Assets:Savings").await;
+    let groceries = app.account("Expenses:Groceries").await;
+    let opening = app.account("Equity:Opening Balances").await;
+    let old = app.add_account("Assets", "Old savings", None).await;
+    archive(&app, old).await;
+    app.open_balance(checking, "2026-09-30", 248_015).await;
+    let edit = format!("/accounts/{cash}/edit");
+    let mut stale = fields(&sam.get(&edit).await);
+    rename(&app, cash, "Wallet").await;
+    set(&mut stale, "name", "Purse");
+
+    let mut answers: Vec<(String, StatusCode, Reply)> = Vec::new();
+    for uri in [
+        String::from("/accounts"),
+        String::from("/accounts?archived=shown"),
+        String::from("/accounts/new"),
+        String::from("/accounts/new?under=assets"),
+        String::from("/accounts/new?under=expenses"),
+        format!("/accounts/new?under=assets&inside={savings}"),
+        format!("/accounts/{checking}"),
+        format!("/accounts/{groceries}"),
+        format!("/accounts/{opening}"),
+        format!("/accounts/{old}"),
+        format!("/accounts/{checking}/edit"),
+        format!("/accounts/{old}/edit"),
+        format!("/accounts/{savings}/archive"),
+        format!("/accounts/{checking}/archive"),
+        format!("/accounts/{old}/unarchive"),
+        format!("/accounts/{savings}/opening-balance"),
+        format!("/accounts/{checking}/opening-balance"),
+        format!("/accounts/{checking}/opening-balance/remove"),
+    ] {
+        let reply = sam.get(&uri).await;
+        answers.push((format!("GET {uri}"), StatusCode::OK, reply));
+    }
+    let entering = [("date", "2026-09-29"), ("amount", "12.00")];
+    let refused = [("date", ""), ("amount", "12.00")];
+    let empty = [("name", ""), ("shown_name", "Checking")];
+    let (unprocessable, conflict) = (StatusCode::UNPROCESSABLE_ENTITY, StatusCode::CONFLICT);
+    for (uri, form, status) in [
+        (
+            String::from("/accounts/new?under=assets"),
+            vec![("name", "")],
+            unprocessable,
+        ),
+        (
+            format!("/accounts/{checking}/edit"),
+            empty.to_vec(),
+            unprocessable,
+        ),
+        (edit, pairs(&stale), conflict),
+        (
+            format!("/accounts/{checking}/archive"),
+            Vec::new(),
+            unprocessable,
+        ),
+        (
+            format!("/accounts/{savings}/opening-balance"),
+            refused.to_vec(),
+            unprocessable,
+        ),
+        (
+            format!("/accounts/{checking}/opening-balance"),
+            entering.to_vec(),
+            conflict,
+        ),
+        (
+            format!("/accounts/{checking}/opening-balance/remove"),
+            vec![("entry", "987654"), ("version", "1")],
+            conflict,
+        ),
+    ] {
+        let reply = sam.post(&uri, &form).await;
+        answers.push((format!("POST {uri}"), status, reply));
+    }
+    for (what, status, reply) in &answers {
+        assert_eq!(reply.status, *status, "status of {what}:\n{}", reply.body);
+        assert_eq!(
+            in_view(reply),
+            [["/accounts"], ["/accounts"]],
+            "what {what} marks as in view on a phone and on a computer"
+        );
+    }
+
+    let unknown = sam.get("/accounts/987654").await;
+    assert_unknown(&unknown, "the page of an account number no account has");
+    assert_eq!(
+        in_view(&unknown),
+        [Vec::<String>::new(), Vec::new()],
+        "what the page of an account number no account has marks as in view"
+    );
+}
+
+/// The classes `owner-N` among the words of the class of the start tag `tag`.
+fn owner_colours(tag: &str) -> Vec<String> {
+    attribute(tag, "class")
+        .unwrap_or_default()
+        .split_whitespace()
+        .filter(|word| word.starts_with("owner-"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Seven people, in the order they were added, each signed in on the page of an account they
+/// own: the initial at a phone's top has one colour, the one the account's pill has on that page,
+/// on the page of the joint account that holds it and on the list, which is 1 for the first
+/// person, 2 for the second and so on, and 1 again for the seventh.
+///
+/// Proves: SPEC decisions 138 and 277: the initial at a phone's top carries the same owner colour as the pill of an account that person owns, colour 1 for the first user, 2 for the second and 1 again for the seventh
+#[tokio::test]
+async fn the_initial_wears_the_colour_of_the_persons_pill() {
+    let (app, sam) = household().await;
+    let mut people = vec![("Sam", admin(&app).await, sam)];
+    for (username, display_name) in [
+        ("alex", "Alex"),
+        ("robin", "Robin"),
+        ("kim", "Kim"),
+        ("lee", "Lee"),
+        ("jo", "Jo"),
+        ("max", "Max"),
+    ] {
+        let user = app.add_named_user(username, display_name).await;
+        let client = app.signed_in(username, OTHER_PASSWORD).await;
+        people.push((display_name, user.id, client));
+    }
+    let shelf = app.add_account("Assets", "Shelf", None).await;
+    for ((name, id, mut client), colour) in people.into_iter().zip([1, 2, 3, 4, 5, 6, 1]) {
+        let account = app
+            .add_account("Assets:Shelf", &format!("Jar of {name}"), Some(id))
+            .await;
+        let expected = [format!("owner-{colour}")];
+        for uri in [
+            format!("/accounts/{account}"),
+            format!("/accounts/{shelf}"),
+            String::from("/accounts"),
+        ] {
+            let page = client.get(&uri).await;
+            assert_eq!(page.status, StatusCode::OK, "status of {uri} for {name}");
+            let top = block(&page.body, r#"<header class="bar on-phone">"#, "</header>");
+            let initial = start_tags(top, "<a ")
+                .into_iter()
+                .find(|tag| attribute(tag, "href").as_deref() == Some("/account"))
+                .unwrap_or_else(|| panic!("no initial on {uri} for {name}:\n{top}"));
+            assert_eq!(
+                owner_colours(initial),
+                expected,
+                "the colour of the initial of {name} on {uri}: {initial}"
+            );
+            let main = main_of(&page.body);
+            let pill = start_tags(main, "<small ")
+                .into_iter()
+                .find(|tag| main.contains(&format!("{tag}{name}</small>")))
+                .unwrap_or_else(|| panic!("no pill of {name} on {uri}:\n{main}"));
+            assert_eq!(
+                owner_colours(pill),
+                expected,
+                "the colour of the pill of {name} on {uri}: {pill}"
+            );
+        }
+    }
+}
+
+/// The rail of the home page and of the accounts list holds one form, with one button, Sign out,
+/// and no field. Sent as a browser sends it from the page, it ends the session, clears the cookie
+/// and leads to the sign-in page; a request with the old cookie then leads there too.
+///
+/// Proves: SPEC decision 277 with INV-27: the one form of the rail, read from the home page and from the accounts list and sent as a browser sends it, ends the session and leads to the sign-in page, and the next request with the old cookie leads there too
+#[tokio::test]
+async fn sign_out_from_the_rail_ends_the_session() {
+    let (app, first) = household().await;
+    let second = app.signed_in(ADMIN, PASSWORD).await;
+    for (uri, mut client) in [("/", first), ("/accounts", second)] {
+        let page = client.get(uri).await;
+        assert_eq!(page.status, StatusCode::OK, "status of {uri}");
+        let rail = block(
+            &page.body,
+            r#"<header class="bar on-computer">"#,
+            "</header>",
+        );
+        let forms = start_tags(rail, "<form");
+        assert!(
+            forms.len() == 1
+                && attribute(forms[0], "method").as_deref() == Some("post")
+                && !rail.contains("<input")
+                && rail.matches("<button").count() == 1
+                && rail.contains(r#"<button type="submit">Sign out</button></form>"#),
+            "the rail of {uri} does not hold the one form of Sign out:\n{rail}"
+        );
+        let action = attribute(forms[0], "action").unwrap_or_default();
+        let token = client
+            .cookie
+            .clone()
+            .unwrap_or_else(|| panic!("the client of {uri} holds no session cookie"));
+        assert!(
+            app.session_of(&token).await.is_some(),
+            "the session before Sign out from {uri}"
+        );
+
+        let reply = client.post(&action, &[]).await;
+        assert_see_other(&reply, "/login", &format!("Sign out from {uri}"));
+        assert!(
+            reply.clears_the_cookie(),
+            "Sign out from {uri} does not clear the cookie: {:?}",
+            reply.set_cookies()
+        );
+        assert!(
+            app.session_of(&token).await.is_none(),
+            "the session after Sign out from {uri}"
+        );
+        client.cookie = Some(token);
+        let after = client.get(uri).await;
+        assert!(
+            after.status == StatusCode::SEE_OTHER
+                && after
+                    .location()
+                    .is_some_and(|to| to == "/login" || to.starts_with("/login?next=")),
+            "{uri} with the old cookie answers {} and leads to {:?}",
+            after.status,
+            after.location()
+        );
+    }
 }

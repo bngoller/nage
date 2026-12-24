@@ -2,9 +2,6 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&opening_page(checking_account(), refused(), None,\nopening_typed(\"2026-09-30\", \"-35.20\", true), OpeningProblems\n{ date: None, amount: problem(OpeningBoxRefusal::TwoSigns), }))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Checking > Opening balance
 
 >> Not saved. One box needs a change. <<

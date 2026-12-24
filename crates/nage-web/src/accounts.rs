@@ -18,9 +18,7 @@
 //! account's archive and unarchive addresses, and a `POST /accounts/new` with a missing or
 //! unknown section get the page for an unknown address (decision 118), which never prints
 //! them; an `inside` without `under`, or one the form's list does not offer, answers 303 to the
-//! same address without it, so no such number is ever printed, the menu's appearance form
-//! included: each page's appearance form returns to the page's own address as Nage writes it,
-//! never to the request's text.
+//! same address without it, so no such number is ever printed.
 //!
 //! Every form is a plain post with no htmx attribute (decision 116): 303 after a save, 422 with
 //! the form again and every problem under its box, what was typed kept, a refusal that belongs
@@ -34,7 +32,7 @@
 //! first write, and a refused, clashing, busy or failed one changes no row and sets no one-time
 //! message (INV-28); a save that wrote something sets one of the account messages with the
 //! account's number (decision 137, P7), which that account's page shows once. Every page
-//! carries the menu with Accounts marked; every other page a GET renders here clears a waiting
+//! carries the shell with Accounts marked; every other page a GET renders here clears a waiting
 //! account message unseen, while a message of the three older codes shows on every account
 //! page, the account's own included. The opening balance's pages under `/accounts/<number>`
 //! live in `opening_balance` (decisions 140 to 146).
@@ -59,8 +57,8 @@ use crate::flash::{self, Flash};
 use crate::messages::Refusal;
 use crate::pages::{
     AccountClashPage, AccountConfirmPage, AccountEditPage, AccountNewPage, AccountPage,
-    AccountProblems, AccountTyped, AccountsPage, Entry, Layout, Menu, Message, NewWhatPage, render,
-    render_with, shown_from_saved,
+    AccountProblems, AccountTyped, AccountsPage, InView, Layout, Message, NewWhatPage, Shell,
+    render, render_with, shown_from_saved,
 };
 use crate::{AppError, Ctx, clock, cookie, forms, not_found};
 
@@ -135,15 +133,7 @@ pub(crate) async fn get_list(
         chart::chart(&mut read, today, archived_shown).await?
     };
     let pending = flash::pending(&method, &headers);
-    let back = if archived_shown {
-        "/accounts?archived=shown"
-    } else {
-        "/accounts"
-    };
-    let page = AccountsPage::new(
-        layout(&signed_in, back.to_owned(), pending.message(true)),
-        chart,
-    );
+    let page = AccountsPage::new(layout(&signed_in, pending.message(true)), chart);
     let secure = cookie::is_secure(&headers, ctx.state.trust_proxy);
     Ok(pending.settle(render(&page), secure))
 }
@@ -168,17 +158,12 @@ pub(crate) async fn get_new(
             return Ok(see_other(NEW_PATH));
         }
         let pending = flash::pending(&method, &headers);
-        let page = NewWhatPage::new(layout(
-            &signed_in,
-            NEW_PATH.to_owned(),
-            pending.message(true),
-        ));
+        let page = NewWhatPage::new(layout(&signed_in, pending.message(true)));
         return Ok(pending.settle(render(&page), secure));
     };
     let Some(kind) = section(under) else {
         return Ok(unknown(&ctx, &signed_in, method, headers).await);
     };
-    let here = new_address(kind);
     let mut read = ctx.state.storage.begin_read().await?;
     let form = chart::new_form(&mut read, kind, Kept::default()).await?;
     let mut chosen = form.section.id;
@@ -187,7 +172,7 @@ pub(crate) async fn get_new(
         let offered = well_formed_number(inside)
             .filter(|id| *id == form.section.id || form.places.iter().any(|place| place.id == *id));
         let Some(id) = offered else {
-            return Ok(see_other(&here));
+            return Ok(see_other(&new_address(kind)));
         };
         chosen = id;
         if id != form.section.id {
@@ -196,18 +181,13 @@ pub(crate) async fn get_new(
         }
     }
     drop(read);
-    let back = if path.is_empty() {
-        here
-    } else {
-        format!("{here}&inside={chosen}")
-    };
     let typed = AccountTyped {
         inside: chosen.to_string(),
         ..AccountTyped::default()
     };
     let pending = flash::pending(&method, &headers);
     let page = AccountNewPage::new(
-        layout(&signed_in, back, pending.message(true)),
+        layout(&signed_in, pending.message(true)),
         form,
         typed,
         AccountProblems::default(),
@@ -289,13 +269,8 @@ pub(crate) async fn post_new(
                 None => Vec::new(),
             };
             drop(tx);
-            let here = new_address(kind);
-            let back = match path.last() {
-                Some(step) => format!("{here}&inside={}", step.id),
-                None => here,
-            };
             let page = AccountNewPage::new(
-                layout(&signed_in, back, alert(message)),
+                layout(&signed_in, alert(message)),
                 new_form,
                 typed,
                 problems,
@@ -331,7 +306,7 @@ pub(crate) async fn get_account(
     };
     let pending = flash::pending(&method, &headers);
     let message = pending.account_message(id, &view.name);
-    let page = AccountPage::new(layout(&signed_in, account_address(id), message), view);
+    let page = AccountPage::new(layout(&signed_in, message), view);
     let secure = cookie::is_secure(&headers, ctx.state.trust_proxy);
     Ok(pending.settle(render(&page), secure))
 }
@@ -372,7 +347,7 @@ pub(crate) async fn get_edit(
     let shown = shown_from_saved(&form.saved);
     let pending = flash::pending(&method, &headers);
     let page = AccountEditPage::new(
-        layout(&signed_in, edit_address(id), pending.message(true)),
+        layout(&signed_in, pending.message(true)),
         form,
         typed,
         AccountProblems::default(),
@@ -475,12 +450,7 @@ pub(crate) async fn post_edit(
                 return Ok(unknown(&ctx, &signed_in, method, headers).await);
             };
             let message = alert(clash.to_string());
-            let page = AccountClashPage::new(
-                layout(&signed_in, edit_address(id), message),
-                form,
-                *clash,
-                typed,
-            );
+            let page = AccountClashPage::new(layout(&signed_in, message), form, *clash, typed);
             Ok(render_with(StatusCode::CONFLICT, &page))
         }
         Err(ChangeError::Refused(refusals)) => {
@@ -500,7 +470,7 @@ pub(crate) async fn post_edit(
             let typed = typed_or_saved(typed, &wanted, &saved);
             let shown = unsent_as_saved(&shown, &wanted, &saved);
             let page = AccountEditPage::new(
-                layout(&signed_in, edit_address(id), alert(message)),
+                layout(&signed_in, alert(message)),
                 form,
                 typed,
                 problems,
@@ -600,11 +570,7 @@ async fn confirm(
     let not_yet = look(ctx, id, archive).await?;
     let pending = flash::pending(&method, &headers);
     let page = AccountConfirmPage::new(
-        layout(
-            signed_in,
-            action_address(id, archive),
-            pending.message(true),
-        ),
+        layout(signed_in, pending.message(true)),
         view,
         archive,
         not_yet,
@@ -685,8 +651,7 @@ struct Refused<'a> {
 /// `tx` dropped uncommitted once the account is read in it as it stands now
 /// (`chart::account_view` as of today); the same page the GET shows when it cannot be done yet,
 /// saying Not yet. with the refusal's line (`AccountError::line`) and the one button Back, with
-/// status 422, the appearance form returning to the archive (or unarchive) address and no
-/// message cookie; never the account's page. An account gone meanwhile gets the page for an
+/// status 422 and no message cookie; never the account's page. An account gone meanwhile gets the page for an
 /// unknown address.
 async fn answer_refused(
     ctx: &Ctx,
@@ -712,12 +677,7 @@ async fn answer_refused(
             "an archive or unarchive was refused without a line: {refusal}"
         )));
     };
-    let page = AccountConfirmPage::new(
-        layout(signed_in, action_address(id, archive), None),
-        view,
-        archive,
-        Some(line),
-    );
+    let page = AccountConfirmPage::new(layout(signed_in, None), view, archive, Some(line));
     Ok(render_with(StatusCode::UNPROCESSABLE_ENTITY, &page))
 }
 
@@ -803,26 +763,11 @@ pub(crate) fn account_address(id: AccountId) -> String {
     format!("/accounts/{id}")
 }
 
-/// The change form of the account `id`.
-fn edit_address(id: AccountId) -> String {
-    format!("/accounts/{id}/edit")
-}
-
-/// The confirmation of Archive (`archive`) or Unarchive of the account `id`.
-fn action_address(id: AccountId, archive: bool) -> String {
-    let action = if archive { "archive" } else { "unarchive" };
-    format!("/accounts/{id}/{action}")
-}
-
-/// The layout of an account page for `signed_in`, its appearance form returning to `back`,
-/// with `message` at the top; the page's constructor marks Accounts in the menu.
-pub(crate) fn layout(signed_in: &SignedIn, back: String, message: Option<Message>) -> Layout {
+/// The layout of an account page for `signed_in`, the room Accounts marked in its shell, with
+/// `message` at the top.
+pub(crate) fn layout(signed_in: &SignedIn, message: Option<Message>) -> Layout {
     Layout {
-        menu: Some(Menu {
-            display_name: signed_in.user.display_name.clone(),
-            current: Some(Entry::Accounts),
-            back,
-        }),
+        shell: Some(Shell::of(signed_in, Some(InView::Accounts))),
         message,
         ..Layout::embedded()
     }

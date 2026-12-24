@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block content %}
+<header class="head"><h1>{{ display_name }}</h1></header>
+<section class="panel you" aria-labelledby="you-h">
+<div class="panel-head"><h3 id="you-h">You</h3></div>
+<dl class="fact"><dt>Username</dt><dd>{{ username }}</dd></dl>
+<form class="bare" method="post" action="/theme"><fieldset class="switch">
+<legend>Appearance</legend>
+<input type="hidden" name="back" value="/account">
+<div class="choices">
+<button type="submit" name="theme" value="automatic" aria-pressed="{{ layout.theme.pressed(Theme::Automatic) }}">Automatic</button>
+<button type="submit" name="theme" value="light" aria-pressed="{{ layout.theme.pressed(Theme::Light) }}">Light</button>
+<button type="submit" name="theme" value="dark" aria-pressed="{{ layout.theme.pressed(Theme::Dark) }}">Dark</button>
+</div>
+</fieldset></form>
+<ul class="rows"><li><a href="/account/password"><span class="what"><span class="name">Change password</span></span></a></li></ul>
+</section>
+<div class="on-phone">
+<form class="bare" method="post" action="/logout"><div class="actions leave"><button type="submit" class="outline">Sign out</button></div></form>
+</div>
+{% endblock %}

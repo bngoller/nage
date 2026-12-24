@@ -2,12 +2,9 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&home_page(Some(starter_accounts()), None))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 # Home
 
-Balances at the end of 2026-11-16.
+Balances at the end of 16 Nov.
 
 ## Assets                                 0.00
   Cash                                    0.00

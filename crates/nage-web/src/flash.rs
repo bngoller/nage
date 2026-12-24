@@ -13,11 +13,12 @@
 //!   three older codes as every other page does. A form
 //!   refused for what was typed, a busy answer and a failure leave no message. The messages
 //!   share the one cookie, so a message set while another is still waiting replaces it.
-//! - **Shown and cleared** by the next page a GET renders: the home page, the change-password
-//!   page, the page for an unknown address, the sign-in page, the set-up page and its closed
-//!   page, and every account page (the list, the choice page, the create and change forms, the
-//!   confirmations and an account's page), of which only the page of the account whose number
-//!   an account message carries shows it; every other one, another account's page included,
+//! - **Shown and cleared** by the next page a GET renders: the home page, the page behind the
+//!   name (where an accepted change leads, decision 278), the change-password page, the page
+//!   for an unknown address, the sign-in page, the set-up page and its closed page, and every
+//!   account page (the list, the choice page, the create and change forms, the confirmations
+//!   and an account's page), of which only the page of the account whose number an account
+//!   message carries shows it; every other one, another account's page included,
 //!   clears it unseen (decision 137). A message of the three older codes shows on an account's
 //!   page as on every other page. A message shows only on a page where it is true
 //!   (`Flash::shown`): the sign-out's on

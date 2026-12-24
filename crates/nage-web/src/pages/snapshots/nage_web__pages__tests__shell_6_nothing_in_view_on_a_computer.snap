@@ -1,0 +1,14 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: "shell_of(&unknown, Device::Computer)"
+---
+-> Nage
+
+Rooms:
+  -> Home
+  -> Accounts
+
+-> Sam
+( Sign out )
+
+(the page)

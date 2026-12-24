@@ -131,7 +131,7 @@ pub(crate) async fn get_form(
     };
     let pending = flash::pending(&method, &headers);
     let page = OpeningBalancePage::new(
-        layout(&signed_in, form_address(id), pending.message(true)),
+        layout(&signed_in, pending.message(true)),
         page_account(&account),
         entry,
         typed,
@@ -196,17 +196,18 @@ pub(crate) async fn post_form(
         Ok(OpeningSaved::AskRemove(saved)) => {
             drop(tx);
             let page = OpeningBalanceRemovePage::new(
-                layout(&signed_in, remove_address(id), None),
+                layout(&signed_in, None),
                 page_account(&account),
                 saved,
                 true,
+                today,
             );
             Ok(render(&page))
         }
         Err(OpeningFormError::Clash(clash)) => {
             drop(tx);
             let page = OpeningBalanceClashPage::new(
-                layout(&signed_in, form_address(id), alert(clash.to_string())),
+                layout(&signed_in, alert(clash.to_string())),
                 page_account(&account),
                 *clash,
                 typed,
@@ -221,7 +222,7 @@ pub(crate) async fn post_form(
             drop(tx);
             let (problems, top) = refused_lines(refusals.date.as_ref(), refusals.amount.as_ref());
             let page = OpeningBalancePage::new(
-                layout(&signed_in, form_address(id), alert(top)),
+                layout(&signed_in, alert(top)),
                 page_account(&account),
                 account
                     .opening_balance
@@ -251,6 +252,7 @@ pub(crate) async fn get_remove(
     let Some(id) = path_number(&uri) else {
         return Ok(unknown(&ctx, &signed_in, method, headers).await);
     };
+    let today = clock::today(&ctx.state.clock, &ctx.state.zone)?;
     let found = {
         let mut read = ctx.state.storage.begin_read().await?;
         chart::opening_balance_account(&mut read, id).await?
@@ -264,10 +266,11 @@ pub(crate) async fn get_remove(
     };
     let pending = flash::pending(&method, &headers);
     let page = OpeningBalanceRemovePage::new(
-        layout(&signed_in, remove_address(id), pending.message(true)),
+        layout(&signed_in, pending.message(true)),
         page_account(&account),
         saved,
         false,
+        today,
     );
     let secure = cookie::is_secure(&headers, ctx.state.trust_proxy);
     Ok(pending.settle(render(&page), secure))
@@ -289,6 +292,7 @@ pub(crate) async fn post_remove(
         return Ok(unknown(&ctx, &signed_in, method, headers).await);
     };
     let now = ctx.state.clock.now()?;
+    let today = clock::today(&ctx.state.clock, &ctx.state.zone)?;
     let secure = cookie::is_secure(&headers, ctx.state.trust_proxy);
     let mut tx = ctx.state.storage.begin_write().await?;
     let found = chart::opening_balance_account(&mut tx, id).await?;
@@ -334,10 +338,11 @@ pub(crate) async fn post_remove(
                 )));
             };
             let page = OpeningBalanceRemovePage::new(
-                layout(&signed_in, remove_address(id), alert(clash.to_string())),
+                layout(&signed_in, alert(clash.to_string())),
                 page_account(&account),
                 saved,
                 false,
+                today,
             );
             Ok(render_with(StatusCode::CONFLICT, &page))
         }
@@ -437,19 +442,10 @@ fn saved_typed(saved: &OpeningBalance, account: &OpeningBalanceAccount) -> Openi
     }
 }
 
-/// `date` as Nage writes dates.
+/// `date` as the date box takes and sends it, `2026-09-30`; a page's text writes a day through
+/// `Date::on_a_page` (decision 280).
 fn date_text(date: Date) -> String {
     date.to_string()
-}
-
-/// The form's address of the account `id`.
-fn form_address(id: AccountId) -> String {
-    format!("/accounts/{id}/opening-balance")
-}
-
-/// The confirmation's address of the account `id`.
-fn remove_address(id: AccountId) -> String {
-    format!("/accounts/{id}/opening-balance/remove")
 }
 
 /// The answer to a save or a removal that met the account `id` archived meanwhile (decision
@@ -469,10 +465,7 @@ async fn archived_meanwhile(
     let Some(view) = view else {
         return Ok(unknown(ctx, signed_in, method, headers).await);
     };
-    let page = AccountPage::new(
-        layout(signed_in, account_address(id), alert(top.to_string())),
-        view,
-    );
+    let page = AccountPage::new(layout(signed_in, alert(top.to_string())), view);
     Ok(render_with(StatusCode::UNPROCESSABLE_ENTITY, &page))
 }
 

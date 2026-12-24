@@ -5,7 +5,10 @@
 //! since milestone 2 slice 7 the owners' colours, the parts of a place in a phone design and a
 //! computer design, the outlined button beside the one yellow action and the Accounts sign; and
 //! since milestone 2 slice 7a the opening balance's pages in both designs, the tick box in the
-//! outline colour, and a section's label that never breaks inside a word beside a wide figure.
+//! outline colour, and a section's label that never breaks inside a word beside a wide figure; and
+//! since milestone 3 slice 0a the shell (a phone's top and bar, a computer's rail), the blocks only
+//! one device shows, the lines and tabs that show they are pressed, and the messages of the pages
+//! without rooms.
 
 mod common;
 
@@ -171,8 +174,9 @@ const TEXT: f64 = 4.5;
 const LARGE: f64 = 3.0;
 
 /// Every pair decision 123 lists: the colour in front, the ground, the least ratio and what the
-/// pair is.
-const PAIRS: [(&str, &str, f64, &str); 30] = [
+/// pair is; and the panel's colour as the ink on each owner's colour, the initial's circle filled
+/// while its page is in view (decision 277).
+const PAIRS: [(&str, &str, f64, &str); 36] = [
     ("--n-text", "--n-page", TEXT, "text on the page"),
     ("--n-text", "--n-panel", TEXT, "text on a panel"),
     ("--n-text", "--n-raised", TEXT, "text on a raised ground"),
@@ -249,7 +253,7 @@ const PAIRS: [(&str, &str, f64, &str); 30] = [
         LARGE,
         "the select's drawn arrow on a box ground",
     ),
-    ("--n-text", "--n-panel", LARGE, "a menu sign on a panel"),
+    ("--n-text", "--n-panel", LARGE, "a room's sign on a panel"),
     (
         "--n-current-ink",
         "--n-current-bg",
@@ -260,7 +264,7 @@ const PAIRS: [(&str, &str, f64, &str); 30] = [
         "--n-quiet",
         "--n-panel",
         LARGE,
-        "the person sign on a panel",
+        "the angle of the person's line on a panel",
     ),
     (
         "--n-on-accent",
@@ -268,6 +272,55 @@ const PAIRS: [(&str, &str, f64, &str); 30] = [
         LARGE,
         "Nage's mark, its navy on its accent",
     ),
+    (
+        "--n-panel",
+        "--n-owner-1",
+        TEXT,
+        "the initial on its circle filled in teal",
+    ),
+    (
+        "--n-panel",
+        "--n-owner-2",
+        TEXT,
+        "the initial on its circle filled in violet",
+    ),
+    (
+        "--n-panel",
+        "--n-owner-3",
+        TEXT,
+        "the initial on its circle filled in blue",
+    ),
+    (
+        "--n-panel",
+        "--n-owner-4",
+        TEXT,
+        "the initial on its circle filled in green",
+    ),
+    (
+        "--n-panel",
+        "--n-owner-5",
+        TEXT,
+        "the initial on its circle filled in orange",
+    ),
+    (
+        "--n-panel",
+        "--n-owner-6",
+        TEXT,
+        "the initial on its circle filled in orchid",
+    ),
+];
+
+/// The custom property that holds the colour of the owner or the person an element stands for,
+/// one of [`OWNERS`] by the element's class.
+const OWN: &str = "--n-own";
+
+/// The signs of the shell (decision 277): the selector whose class chooses each, and the sign.
+const SIGNS: [(&str, &str); 5] = [
+    ("nav li.home", "var(--n-sign-home)"),
+    ("nav li.accounts", "var(--n-sign-accounts)"),
+    ("a.me", "var(--n-sign-person)"),
+    ("a.who", "var(--n-sign-person)"),
+    ("form.sign-out", "var(--n-sign-leave)"),
 ];
 
 /// The one width query of the style file, the 48rem switch point, without white space.
@@ -1118,10 +1171,20 @@ fn the_style_file_defines_every_colour_once_by_name_for_both_palettes() {
     );
 }
 
+/// The colours `name` may stand for: the six owner colours for [`OWN`], else `name` itself.
+fn owner_names(name: &str) -> Vec<&str> {
+    if name == OWN {
+        OWNERS.iter().map(|(owner, ..)| *owner).collect()
+    } else {
+        vec![name]
+    }
+}
+
 /// Every pair of colours decision 123 lists meets its least contrast in every palette block,
 /// recomputed from the colours the block names: 4.5 to 1 for text, 3 to 1 for large text and
 /// the edges of boxes and buttons; and every rule that paints a named colour on a named ground
-/// (`color` with `background` or `background-color`) paints one of the listed pairs.
+/// (`color` with `background` or `background-color`) paints one of the listed pairs, a rule that
+/// takes the element's own owner colour all six of them.
 ///
 /// Proves: decision 123: 4.5 to 1 for text and 3 to 1 for large text and edges, recomputed from
 /// the named colours of every palette block for every pair the row lists
@@ -1183,10 +1246,14 @@ fn every_listed_pair_of_colours_meets_its_contrast_in_both_palettes() {
             .find(|(declared, _)| declared == "background" || declared == "background-color")
             .and_then(|(_, value)| by_name(value));
         let front = rule.value("color").and_then(by_name);
-        if let (Some(front), Some(ground)) = (front, ground)
-            && !listed.contains(&(front.as_str(), ground.as_str()))
-        {
-            unlisted.push(format!("{} paints {front} on {ground}", rule.selector));
+        if let (Some(front), Some(ground)) = (front, ground) {
+            for front in owner_names(&front) {
+                for ground in owner_names(&ground) {
+                    if !listed.contains(&(front, ground)) {
+                        unlisted.push(format!("{} paints {front} on {ground}", rule.selector));
+                    }
+                }
+            }
         }
     }
     assert!(
@@ -1352,7 +1419,7 @@ fn the_style_file_names_each_font_at_its_served_address() {
     );
     let labels = found(
         &[],
-        "section.balances h2 .name,section.balances h3,p.net-worth .name,li.look legend,.field>label:not(.tick)",
+        "section.balances h2 .name,section.balances h3,p.net-worth .name,.switch legend,.field>label:not(.tick)",
     );
     for (name, expected) in [
         ("font-family", "var(--n-mono)"),
@@ -1369,7 +1436,7 @@ fn the_style_file_names_each_font_at_its_served_address() {
 
 /// The rules of the look that no browser test measures: no Pico; no outside address and no
 /// import; no box-drawing character or its escape; no sign selected by an address, in any case
-/// of letters, and each menu sign set by its entry's class; no text colour of the light palette
+/// of letters, and each sign of the shell set by its line's class; no text colour of the light palette
 /// a yellow (the accent or the accent on hover); htmx's two indicator rules as htmx would inject
 /// them; every width query exactly `min-width: 48rem`, the e2e suite's 768 px, and the root at
 /// 100% outside it and 93.75% inside it (16 px on a phone, 15 px on a computer); every
@@ -1437,26 +1504,11 @@ fn the_style_file_keeps_the_rules_of_the_look() {
         }
     }
 
-    let mut signs: Vec<(String, String)> = sheet
-        .rules
-        .iter()
-        .filter_map(|rule| normed(rule, "--n-sign").map(|sign| (norm(&rule.selector), sign)))
-        .collect();
-    signs.sort();
-    let mut expected_signs: Vec<(String, String)> = [
-        ("header.bar li.home>a", "var(--n-sign-home)"),
-        ("header.bar li.accounts>a", "var(--n-sign-accounts)"),
-        ("header.bar li.password>a", "var(--n-sign-lock)"),
-        ("header.bar li.who", "var(--n-sign-person)"),
-        ("header.bar li.sign-out button", "var(--n-sign-leave)"),
-    ]
-    .into_iter()
-    .map(|(selector, sign)| (norm(selector), sign.to_owned()))
-    .collect();
-    expected_signs.sort();
+    let signs = chosen_signs(&sheet);
+    let expected_signs = listed_signs();
     if signs != expected_signs {
         problems.push(format!(
-            "the menu's signs do not follow their entries' classes (a house for li.home, a ledger for li.accounts, a lock for li.password, a person for li.who, an arrow leaving a door for li.sign-out): {signs:?}"
+            "the shell's signs do not follow their lines' classes, {expected_signs:?}: {signs:?}"
         ));
     }
 
@@ -1624,7 +1676,7 @@ fn the_style_file_keeps_the_rules_of_the_look() {
     match rule_at(
         &sheet,
         &[],
-        ":is(a,button,summary,input,select,textarea):focus-visible",
+        ":is(a,button,input,select,textarea):focus-visible",
     ) {
         Ok(focus) => {
             if normed(focus, "outline").as_deref() != Some("2pxsolidvar(--n-focus)")
@@ -1650,11 +1702,7 @@ fn the_style_file_keeps_the_rules_of_the_look() {
             "a button does not press 3 px onto its shadow: --n-press is {press:?}"
         ));
     }
-    match rule_at(
-        &sheet,
-        &[],
-        r#"button:active,a.button:active,header.bar details>summary[role="button"]:active"#,
-    ) {
+    match rule_at(&sheet, &[], "button:active,a.button:active") {
         Ok(active) => {
             if normed(active, "transform").as_deref()
                 != Some("translate(var(--n-press),var(--n-press))")
@@ -1728,17 +1776,43 @@ fn the_style_file_keeps_the_rules_of_the_look() {
     );
 }
 
-/// The parts of `selector` separated by its top-level commas, each without white space and
-/// quotes.
-fn selector_parts(selector: &str) -> Vec<String> {
+/// The parts of `selector` separated by its top-level commas, as they are written.
+fn written_parts(selector: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut from = 0;
     while let Some((at, _)) = find_stop(selector, from, &[',']) {
-        parts.push(norm(&selector[from..at]));
+        parts.push(selector[from..at].trim());
         from = at + 1;
     }
-    parts.push(norm(&selector[from..]));
+    parts.push(selector[from..].trim());
     parts
+}
+
+/// The parts of `selector` separated by its top-level commas, each without white space and
+/// quotes.
+fn selector_parts(selector: &str) -> Vec<String> {
+    written_parts(selector).into_iter().map(norm).collect()
+}
+
+/// Every rule that chooses a sign (sets `--n-sign`), as its selector and the sign, sorted.
+fn chosen_signs(sheet: &Sheet) -> Vec<(String, String)> {
+    let mut signs: Vec<(String, String)> = sheet
+        .rules
+        .iter()
+        .filter_map(|rule| normed(rule, "--n-sign").map(|sign| (norm(&rule.selector), sign)))
+        .collect();
+    signs.sort();
+    signs
+}
+
+/// [`SIGNS`] as [`chosen_signs`] gives them.
+fn listed_signs() -> Vec<(String, String)> {
+    let mut signs: Vec<(String, String)> = SIGNS
+        .iter()
+        .map(|(selector, sign)| (norm(selector), (*sign).to_owned()))
+        .collect();
+    signs.sort();
+    signs
 }
 
 /// The fraction a percentage such as `14%` stands for.
@@ -2344,7 +2418,7 @@ const YELLOW_GROUNDS: [&str; 8] = [
     "main a.button:hover",
     "main .actions>button[type=submit]",
     "main .actions>button[type=submit]:hover",
-    "header.bar li.look button[aria-pressed=true]",
+    ".switch button[aria-pressed=true]",
     "::selection",
 ];
 
@@ -2445,12 +2519,13 @@ fn only_the_main_action_is_yellow() {
 
 /// The Accounts entry's sign, a ledger, is the custom property `--n-sign-accounts`, named once
 /// among the named sizes and signs as a drawing in a `data:` address that paints only in black
-/// or nothing (a mask); the entry's class `li.accounts` sets the menu's `--n-sign` to it; and the
-/// menu's signs are drawn by one rule as a mask over the entry's own ink.
+/// or nothing (a mask); the entry's class `li.accounts` sets the shell's `--n-sign` to it, in the
+/// rail and on a phone's bar alike; and the shell's signs are drawn by one rule as a mask over the
+/// entry's own ink.
 ///
 /// Proves: Decisions 123 and 137: the Accounts entry's ledger sign is a named custom property tied to its class and painted as a mask.
 #[test]
-fn the_menu_sign_for_accounts_is_a_named_mask() {
+fn the_sign_for_accounts_is_a_named_mask() {
     const STUB: &str = "look: the Accounts sign is not named";
     const SIGN: &str = "--n-sign-accounts";
     let sheet = Sheet::load();
@@ -2497,7 +2572,7 @@ fn the_menu_sign_for_accounts_is_a_named_mask() {
         )),
     }
 
-    match rule_at(&sheet, &[], "header.bar li.accounts>a") {
+    match rule_at(&sheet, &[], "nav li.accounts") {
         Ok(rule) => {
             if normed(rule, "--n-sign").as_deref() != Some("var(--n-sign-accounts)") {
                 problems.push(format!(
@@ -2516,7 +2591,7 @@ fn the_menu_sign_for_accounts_is_a_named_mask() {
             rule.groups.is_empty()
                 && selector_parts(&rule.selector)
                     .iter()
-                    .any(|part| part == "header.barli>a::before")
+                    .any(|part| *part == norm("nav.rail li>a::before"))
         })
         .collect();
     match drawing.as_slice() {
@@ -2524,20 +2599,20 @@ fn the_menu_sign_for_accounts_is_a_named_mask() {
             for property in ["mask", "-webkit-mask"] {
                 if !normed(rule, property).is_some_and(|mask| mask.starts_with("var(--n-sign)")) {
                     problems.push(format!(
-                        "the menu's signs are not drawn as a mask of var(--n-sign) by {property}: {:?}",
+                        "the shell's signs are not drawn as a mask of var(--n-sign) by {property}: {:?}",
                         rule.value(property)
                     ));
                 }
             }
             if normed(rule, "background").as_deref() != Some("currentColor") {
                 problems.push(format!(
-                    "the menu's signs are not painted in the entry's own ink: {:?}",
+                    "the shell's signs are not painted in the entry's own ink: {:?}",
                     rule.value("background")
                 ));
             }
         }
         _ => problems.push(format!(
-            "the menu's signs are not drawn by one rule for header.bar li>a::before: {} rule(s)",
+            "the shell's signs are not drawn by one rule for nav.rail li>a::before: {} rule(s)",
             drawing.len()
         )),
     }
@@ -3464,6 +3539,1828 @@ fn a_section_label_never_breaks_inside_a_word_and_its_figure_moves_below() {
             rule.value("white-space")
         )),
         Err(problem) => problems.push(format!("the figures: {problem}")),
+    }
+
+    assert!(problems.is_empty(), "{STUB}:\n{}", problems.join("\n"));
+}
+
+/// The rail's lines at rest: the rooms, the person's name and Sign out, one rule for the three.
+const RAIL_LINES: &str = "nav.rail li>a,a.who,form.sign-out button";
+
+/// The shell on a phone, its top and its bar, outside every media query (decision 277).
+const SHELL_PHONE: &[Part] = &[
+    (
+        "the mark with the name and the initial stand in one line",
+        "header.bar.on-phone>.bar-inner",
+        "display",
+        "flex",
+    ),
+    (
+        "the mark with the name stands at the left and the initial at the right",
+        "header.bar.on-phone>.bar-inner",
+        "justify-content",
+        "space-between",
+    ),
+    (
+        "the mark with the name and the initial are level",
+        "header.bar.on-phone>.bar-inner",
+        "align-items",
+        "center",
+    ),
+    (
+        "the initial is as wide as a tap target",
+        "a.me",
+        "width",
+        "var(--n-tap)",
+    ),
+    (
+        "the initial is as tall as a tap target",
+        "a.me",
+        "height",
+        "var(--n-tap)",
+    ),
+    ("the initial is never squeezed", "a.me", "flex", "none"),
+    ("the initial is a circle", "a.me", "border-radius", "50%"),
+    (
+        "the initial stands in the middle of its circle's height",
+        "a.me",
+        "align-items",
+        "center",
+    ),
+    (
+        "the initial stands in the middle of its circle's width",
+        "a.me",
+        "justify-content",
+        "center",
+    ),
+    (
+        "the initial is shown in capitals",
+        "a.me",
+        "text-transform",
+        "uppercase",
+    ),
+    ("the bar stays in view", "nav.tabs", "position", "fixed"),
+    ("the bar is at the bottom", "nav.tabs", "bottom", "0"),
+    ("the bar begins at the left edge", "nav.tabs", "left", "0"),
+    ("the bar ends at the right edge", "nav.tabs", "right", "0"),
+    ("the bar stands over the page", "nav.tabs", "z-index", "5"),
+    (
+        "the tabs stand side by side",
+        "nav.tabs ul",
+        "display",
+        "grid",
+    ),
+    (
+        "each tab adds a column",
+        "nav.tabs ul",
+        "grid-auto-flow",
+        "column",
+    ),
+    (
+        "the tabs share the bar in equal parts",
+        "nav.tabs ul",
+        "grid-auto-columns",
+        "minmax(0,1fr)",
+    ),
+    (
+        "the bar keeps clear of the device's own edge",
+        "nav.tabs ul",
+        "padding",
+        ".375rem.25remcalc(.375rem+env(safe-area-inset-bottom,0px))",
+    ),
+    (
+        "no list dot stands beside a tab",
+        "nav.tabs ul",
+        "list-style",
+        "none",
+    ),
+    (
+        "a tab lays out its sign and its word",
+        "nav.tabs a",
+        "display",
+        "flex",
+    ),
+    (
+        "a tab's sign stands over its word",
+        "nav.tabs a",
+        "flex-direction",
+        "column",
+    ),
+    (
+        "a tab's sign is centred over its word",
+        "nav.tabs a",
+        "align-items",
+        "center",
+    ),
+    (
+        "the sign of the tab in view has a ring",
+        "nav.tabs a[aria-current=\"page\"]>.sign",
+        "box-shadow",
+        "inset000var(--n-outline-width)var(--n-current-bar)",
+    ),
+    (
+        "the content ends with room for the bar",
+        ".shell>main.content",
+        "padding",
+        "1.5remvar(--n-gutter)calc(var(--n-bar-room)+env(safe-area-inset-bottom,0px))",
+    ),
+];
+
+/// The rail's lines, which only a computer shows, outside every media query with the states that
+/// paint them (decision 277).
+const SHELL_LINES: &[Part] = &[
+    (
+        "a line of the rail holds its sign and its words",
+        RAIL_LINES,
+        "display",
+        "flex",
+    ),
+    (
+        "a line of the rail begins at the left",
+        RAIL_LINES,
+        "justify-content",
+        "flex-start",
+    ),
+    (
+        "a line of the rail is as wide as the rail",
+        RAIL_LINES,
+        "width",
+        "100%",
+    ),
+    (
+        "a line of the rail is a compact row",
+        RAIL_LINES,
+        "min-height",
+        "var(--n-row)",
+    ),
+    (
+        "Sign out in the rail has no edge",
+        RAIL_LINES,
+        "border",
+        "0",
+    ),
+    (
+        "Sign out in the rail has no shadow",
+        RAIL_LINES,
+        "box-shadow",
+        "none",
+    ),
+    (
+        "Sign out in the rail does not move when pressed",
+        RAIL_LINES,
+        "transform",
+        "none",
+    ),
+    (
+        "the line of the rail in view has a bar at its left",
+        RAIL_IN_VIEW,
+        "box-shadow",
+        "inset4px00var(--n-current-bar)",
+    ),
+];
+
+/// The shell on a computer, its rail, from 48rem on (decision 277).
+const SHELL_COMPUTER: &[Part] = &[
+    (
+        "the rail and the page stand side by side",
+        ".shell",
+        "display",
+        "grid",
+    ),
+    (
+        "the rail stands at the left of the page",
+        ".shell",
+        "grid-template-columns",
+        "var(--n-rail)minmax(0,1fr)",
+    ),
+    (
+        "the rail lays its parts out as a column",
+        "header.bar.on-computer>.bar-inner",
+        "flex-direction",
+        "column",
+    ),
+    (
+        "the rail's column is laid out",
+        "header.bar.on-computer>.bar-inner",
+        "display",
+        "flex",
+    ),
+    (
+        "the rail is as tall as the window",
+        "header.bar.on-computer>.bar-inner",
+        "height",
+        "calc(100vh-var(--n-gap)*2)",
+    ),
+    (
+        "a rail taller than a low window scrolls to its foot",
+        "header.bar.on-computer>.bar-inner",
+        "overflow-y",
+        "auto",
+    ),
+    (
+        "the rail stays in view",
+        "header.bar.on-computer>.bar-inner",
+        "position",
+        "sticky",
+    ),
+    (
+        "the rail, kept in view, stands a gap below the window's top",
+        "header.bar.on-computer>.bar-inner",
+        "top",
+        "var(--n-gap)",
+    ),
+    (
+        "the rooms stand one under another",
+        "nav.rail ul",
+        "flex-direction",
+        "column",
+    ),
+    (
+        "no list dot stands beside a room",
+        "nav.rail ul",
+        "list-style",
+        "none",
+    ),
+    (
+        "the person and Sign out stand at the rail's foot",
+        "header.bar .foot",
+        "margin-top",
+        "auto",
+    ),
+    (
+        "Sign out stands under the person",
+        "header.bar .foot",
+        "flex-direction",
+        "column",
+    ),
+    (
+        "the content needs no room for a bar",
+        ".shell>main.content",
+        "padding",
+        "2.25rem2.25rem3rem",
+    ),
+];
+
+/// The length `value` stands for on a phone, in CSS px (16 to the rem), a named size looked up.
+fn px(sheet: &Sheet, value: &str) -> Option<f64> {
+    let value = value.trim();
+    if let Some(name) = value
+        .strip_prefix("var(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return sheet
+            .rules
+            .iter()
+            .filter(|rule| rule.groups.is_empty() && norm(&rule.selector) == ":root")
+            .find_map(|rule| rule.value(name))
+            .and_then(|value| px(sheet, value));
+    }
+    match value.strip_suffix("px") {
+        Some(number) => number.parse().ok(),
+        None => rem(value).map(|number| number * 16.0),
+    }
+}
+
+/// The shell in both designs. On a phone: the mark with the name at the left and the initial at
+/// the right of one line, the initial a circle of the tap target's width and height that is never
+/// squeezed, its letter in the middle and shown in capitals; the bar fixed at the bottom from edge
+/// to edge over the page, its tabs equal columns,
+/// each a sign over its word and at least a tap target tall; and a page's content ending with more
+/// room than the bar is tall, the bar's height added up from its tab (its least height or what it
+/// holds, the taller), its padding and its edge. What is in view is marked by a bar at the left of
+/// its line and by a ring around its tab's sign.
+/// From 48rem: the rail in a column of its own at the left of the page, as tall as the window and
+/// staying in view, since nothing around it ends before the page does or cuts it off, and
+/// scrolling in a lower window; its rooms one under another, the person with Sign out under it
+/// pushed to its foot, its lines compact rows with Sign out drawn as one of them and not as a button; and the
+/// content with no room for a bar.
+///
+/// Proves: SPEC decision 277: on a phone the mark and the name stand in one line with the initial, a circle at least as wide and tall as a tap target, the bar is fixed at the bottom with its tabs in equal parts across it, each a sign over its word and a tap target tall at least, and the content ends with room for the bar; from 48rem the rail stands at the left with the person and Sign out at its foot, and the content needs no such room.
+#[test]
+fn the_shell_is_styled_for_a_phone_and_a_computer() {
+    const STUB: &str = "look: the shell is not styled";
+    let sheet = Sheet::load();
+    let mut problems: Vec<String> = Vec::new();
+    check_parts(&sheet, "on a phone", &[], SHELL_PHONE, &mut problems);
+    check_parts(&sheet, "in the rail", &[], SHELL_LINES, &mut problems);
+    check_parts(
+        &sheet,
+        "on a computer",
+        &[SWITCH],
+        SHELL_COMPUTER,
+        &mut problems,
+    );
+
+    // The two rules of the content weigh the same, so the later one holds on a computer.
+    let content: Vec<bool> = sheet
+        .rules
+        .iter()
+        .filter(|rule| norm(&rule.selector) == ".shell>main.content")
+        .map(|rule| rule.groups.is_empty())
+        .collect();
+    if content != [true, false] {
+        problems.push(format!(
+            "the content's rule for a phone does not stand once before its rule for a computer: outside every media query {content:?}"
+        ));
+    }
+
+    let length = |selector: &str, property: &str| {
+        rule_at(&sheet, &[], selector)
+            .ok()
+            .and_then(|rule| rule.value(property))
+            .and_then(|value| value.split_whitespace().next())
+            .and_then(|value| px(&sheet, value))
+    };
+    // The rail stays in view only while the header around it is as tall as the page beside it and
+    // nothing around it cuts it off.
+    for rule in &sheet.rules {
+        let around_the_rail = selector_parts(&rule.selector)
+            .iter()
+            .any(|part| [".shell", ".on-computer", "header.bar.on-computer"].contains(&&**part));
+        for (declared, value) in &rule.decls {
+            let undoes = declared.starts_with("align-")
+                || declared.starts_with("place-")
+                || declared.starts_with("overflow")
+                || declared.ends_with("height") && !declared.starts_with("min-");
+            if around_the_rail && undoes {
+                problems.push(format!(
+                    "{} keeps the rail from staying in view: {declared} {value}",
+                    rule.selector
+                ));
+            }
+        }
+    }
+
+    let tap = px(&sheet, "var(--n-tap)");
+    // A tab is as tall as its least height or as what it holds: its sign, the gap and its word.
+    let word = length("nav.tabs a", "font-size").zip(
+        rule_at(&sheet, &[], "nav.tabs a")
+            .ok()
+            .and_then(|rule| rule.value("line-height"))
+            .and_then(|value| value.parse::<f64>().ok()),
+    );
+    let held = length("nav.tabs .sign", "height")
+        .zip(length("nav.tabs a", "gap"))
+        .zip(word)
+        .map(|((sign, gap), (font, line))| sign + gap + font * line);
+    let least = length("nav.tabs a", "min-height");
+    let tab = least.zip(held).map(|(least, held)| least.max(held));
+    let padding = length("nav.tabs ul", "padding");
+    let edge = length("nav.tabs", "border-top");
+    let room = px(&sheet, "var(--n-bar-room)");
+    if tap != Some(44.0) {
+        problems.push(format!("a tap target is not 44 px: {tap:?}"));
+    }
+    match (tap, least) {
+        (Some(tap), Some(least)) if least >= tap => {}
+        _ => problems.push(format!(
+            "a tab of the bar is {least:?} px tall, not a tap target of {tap:?} px at least"
+        )),
+    }
+    match (tab, padding, edge, room) {
+        (Some(tab), Some(padding), Some(edge), Some(room))
+            if room >= tab + 2.0 * padding + edge + 16.0 => {}
+        _ => problems.push(format!(
+            "the room under a page's content, {room:?} px, does not clear the bar by 16 px: a tab of {tab:?} px, twice {padding:?} px of padding and an edge of {edge:?} px"
+        )),
+    }
+
+    assert!(problems.is_empty(), "{STUB}:\n{}", problems.join("\n"));
+}
+
+/// An element of a template: its name and its classes.
+#[derive(Clone, Debug)]
+struct Element {
+    name: String,
+    classes: BTreeSet<String>,
+}
+
+impl Element {
+    /// The element a start tag's text (between its angles) writes.
+    fn read(tag: &str) -> Self {
+        let name = tag
+            .split(|ch: char| ch.is_whitespace() || ch == '/')
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        let classes = tag
+            .split_once("class=\"")
+            .and_then(|(_, rest)| rest.split('"').next())
+            .unwrap_or("")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        Self { name, classes }
+    }
+}
+
+/// One compound of a selector: the name and the classes it asks for, and its pseudo-element.
+/// Attributes and pseudo-classes are left out, so a compound reads as reaching more elements than
+/// it does, never fewer.
+#[derive(Default)]
+struct Compound {
+    name: Option<String>,
+    classes: BTreeSet<String>,
+    pseudo: Option<String>,
+}
+
+impl Compound {
+    /// Whether the compound may stand for `element`.
+    fn reaches(&self, element: &Element) -> bool {
+        self.pseudo.is_none()
+            && self.name.as_ref().is_none_or(|name| *name == element.name)
+            && self.classes.is_subset(&element.classes)
+    }
+
+    /// Whether the two compounds may stand for one element, one asking for no more than the other.
+    fn overlaps(&self, other: &Self) -> bool {
+        let names = match (&self.name, &other.name) {
+            (Some(one), Some(two)) => one == two,
+            _ => true,
+        };
+        names
+            && self.pseudo == other.pseudo
+            && (self.classes.is_subset(&other.classes) || other.classes.is_subset(&self.classes))
+    }
+}
+
+/// The compounds of one part of a selector, its subject last; a compound before `+` or `~`, which
+/// stands beside the subject and not around it, is left out.
+fn compounds(part: &str) -> Vec<Compound> {
+    fn ident(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+        let mut word = String::new();
+        while let Some(ch) =
+            chars.next_if(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        {
+            word.push(ch);
+        }
+        word
+    }
+    let mut done: Vec<Compound> = Vec::new();
+    let mut current = Compound::default();
+    let mut chars = part.trim().chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '.' => {
+                current.classes.insert(ident(&mut chars));
+            }
+            '[' => while chars.next().is_some_and(|ch| ch != ']') {},
+            '(' => {
+                let mut depth = 1;
+                while depth > 0 {
+                    match chars.next() {
+                        Some('(') => depth += 1,
+                        Some(')') => depth -= 1,
+                        Some(_) => {}
+                        None => break,
+                    }
+                }
+            }
+            ':' if chars.next_if_eq(&':').is_some() => current.pseudo = Some(ident(&mut chars)),
+            ':' => {
+                ident(&mut chars);
+            }
+            '*' => {}
+            ch if ch.is_whitespace() || matches!(ch, '>' | '+' | '~') => {
+                let mut beside = matches!(ch, '+' | '~');
+                while let Some(ch) =
+                    chars.next_if(|ch| ch.is_whitespace() || matches!(ch, '>' | '+' | '~'))
+                {
+                    beside |= matches!(ch, '+' | '~');
+                }
+                let before = std::mem::take(&mut current);
+                if !beside {
+                    done.push(before);
+                }
+            }
+            ch => current.name = Some(format!("{ch}{}", ident(&mut chars))),
+        }
+    }
+    done.push(current);
+    done
+}
+
+/// `html` with the template's own code (`{% %}`, `{{ }}` and `{# #}`) replaced by `gap`.
+fn without_code(html: &str, gap: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(at) = rest.find(['{']) {
+        let close = match rest[at + 1..].chars().next() {
+            Some('%') => "%}",
+            Some('{') => "}}",
+            Some('#') => "#}",
+            _ => {
+                out.push_str(&rest[..=at]);
+                rest = &rest[at + 1..];
+                continue;
+            }
+        };
+        out.push_str(&rest[..at]);
+        out.push_str(gap);
+        rest = rest[at..]
+            .find(close)
+            .map_or("", |end| &rest[at + end + close.len()..]);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// A block of a template that one device shows: the file, the class that marks it, the element
+/// and the elements around it.
+struct DeviceBlock {
+    file: String,
+    device: &'static str,
+    element: Element,
+    around: Vec<Element>,
+}
+
+/// The two classes that mark a block for one device (decision 281).
+const DEVICES: [&str; 2] = ["on-phone", "on-computer"];
+
+/// Every block of every template marked for one device. Both branches of a condition are read as
+/// written, and a page's own template as standing in the shell and in the page without rooms, so
+/// that a block has every element around it that it may have.
+fn device_blocks() -> Vec<DeviceBlock> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()))
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "html"))
+        .collect();
+    files.sort();
+    let mut blocks = Vec::new();
+    for path in files {
+        let file = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let html = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+        let html = without_code(&html, " ");
+        let mut open: Vec<Element> = if file == "base.html" {
+            Vec::new()
+        } else {
+            [
+                "body",
+                "div class=\"shell lone\"",
+                "main class=\"content panel\"",
+            ]
+            .into_iter()
+            .map(Element::read)
+            .collect()
+        };
+        let mut rest = html.as_str();
+        while let Some(at) = rest.find('<') {
+            let Some(end) = rest[at..].find('>') else {
+                break;
+            };
+            let tag = &rest[at + 1..at + end];
+            rest = &rest[at + end + 1..];
+            if tag.starts_with('!') {
+                continue;
+            }
+            if let Some(name) = tag.strip_prefix('/') {
+                if let Some(at) = open.iter().rposition(|element| element.name == name.trim()) {
+                    open.truncate(at);
+                }
+                continue;
+            }
+            let element = Element::read(tag);
+            for device in DEVICES {
+                if element.classes.contains(device) {
+                    blocks.push(DeviceBlock {
+                        file: file.clone(),
+                        device,
+                        element: element.clone(),
+                        around: open.clone(),
+                    });
+                }
+            }
+            open.push(element);
+        }
+    }
+    blocks
+}
+
+/// The two device classes are the only way a block is shown on one device and hidden on the
+/// other. `.on-computer` is hidden outside every media query and shown again under the 48rem
+/// switch point, `.on-phone` is hidden under it, each by one rule, the later ones after the
+/// earlier; every width query of the sheet is that switch point, never one inside another group.
+/// Every block the templates mark is read with the elements around it, and no other rule gives
+/// one a `display` that would show it where its device hides it. Under the switch point nothing
+/// else is hidden, by its display, its visibility or a way of taking it off the screen (a place far
+/// outside it, a clip, no opacity, no size), and what another rule hides outside it is not shown
+/// again under it; no `display` is marked `!important` but the one of `[hidden]`. The sheet has no
+/// other media query than the switch point, the light palette's and reduced motion's, so nothing
+/// tells the devices apart by touch or by a pointer.
+///
+/// Proves: SPEC decision 281: a computer's blocks are hidden outside every media query and a phone's under the 48rem width rule, the only width rule of the sheet, and no other rule of either design shows a block that its device hides, and no other selector is hidden on one device and shown on the other: inside the width rule nothing but a phone's blocks is hidden, and nothing that is hidden outside it is shown again inside it but a computer's blocks.
+#[test]
+fn each_device_hides_the_other_devices_blocks_under_the_one_width_rule() {
+    const STUB: &str = "look: a device shows the other device's blocks";
+    let sheet = Sheet::load();
+    let mut problems: Vec<String> = Vec::new();
+
+    let place = |groups: &[&str], selector: &str| {
+        rule_at(&sheet, groups, selector).map(|rule| {
+            let at = sheet
+                .rules
+                .iter()
+                .position(|other| std::ptr::eq(other, rule))
+                .unwrap_or(usize::MAX);
+            (at, normed(rule, "display").unwrap_or_default())
+        })
+    };
+    match (
+        place(&[], ".on-computer"),
+        place(&[SWITCH], ".on-computer"),
+        place(&[SWITCH], ".on-phone"),
+    ) {
+        (Ok((hidden_at, hidden)), Ok((shown_at, shown)), Ok((_, phone))) => {
+            if hidden != "none" {
+                problems.push(format!(
+                    "a computer's blocks are not hidden on a phone: display {hidden}"
+                ));
+            }
+            if shown.is_empty() || shown.starts_with("none") || shown_at < hidden_at {
+                problems.push(format!(
+                    "a computer's blocks are not shown again from 48rem on, after the rule that hides them: display {shown}"
+                ));
+            }
+            if phone != "none" {
+                problems.push(format!(
+                    "a phone's blocks are not hidden from 48rem on: display {phone}"
+                ));
+            }
+        }
+        (one, two, three) => {
+            for problem in [one, two, three].into_iter().filter_map(Result::err) {
+                problems.push(problem);
+            }
+        }
+    }
+
+    let in_width = |rule: &Rule| rule.groups.iter().any(|group| group.contains("width"));
+    for rule in sheet.rules.iter().filter(|rule| in_width(rule)) {
+        let groups: Vec<String> = rule.groups.iter().map(|group| norm(group)).collect();
+        if groups != [SWITCH] {
+            problems.push(format!(
+                "{} stands under another width rule than {SWITCH}: {groups:?}",
+                rule.selector
+            ));
+        }
+    }
+
+    // No other media query may tell the devices apart, by touch or by a pointer say.
+    for group in &sheet.groups {
+        let group = norm(group);
+        if group.starts_with("@media")
+            && ![SWITCH, REDUCED, "@media(prefers-color-scheme:light)"].contains(&group.as_str())
+        {
+            problems.push(format!(
+                "{group} is neither the switch point, the palette's nor reduced motion's"
+            ));
+        }
+    }
+    // Under the switch point nothing is taken off the screen without display either.
+    let far_away = |value: &str| {
+        value
+            .split(|ch: char| ch.is_whitespace() || matches!(ch, '(' | ')' | ','))
+            .filter_map(|length| px(&sheet, length))
+            .any(|length| length < -100.0)
+    };
+    for rule in sheet.rules.iter().filter(|rule| in_width(rule)) {
+        for (declared, value) in &rule.decls {
+            let number = value.trim().trim_end_matches("px").parse::<f64>();
+            let nothing = number.is_ok_and(|number| number == 0.0);
+            let gone = match declared.as_str() {
+                "clip" | "clip-path" | "content-visibility" => true,
+                "opacity" | "width" | "height" | "max-width" | "max-height" | "font-size"
+                | "zoom" | "scale" => nothing,
+                _ => far_away(value),
+            };
+            if gone {
+                problems.push(format!(
+                    "{} is taken off a computer's screen without a phone's mark: {declared} {value}",
+                    rule.selector
+                ));
+            }
+        }
+    }
+
+    let blocks = device_blocks();
+    for (device, name) in [
+        ("on-phone", "header"),
+        ("on-phone", "nav"),
+        ("on-phone", "div"),
+        ("on-computer", "header"),
+    ] {
+        if !blocks
+            .iter()
+            .any(|block| block.device == device && block.element.name == name)
+        {
+            problems.push(format!("no template marks a {name} as {device}"));
+        }
+    }
+
+    let mut hidden_outside: Vec<&str> = Vec::new();
+    let mut shown_inside: Vec<&str> = Vec::new();
+    for rule in &sheet.rules {
+        let inside = in_width(rule);
+        if inside && normed(rule, "visibility").is_some_and(|value| value.starts_with("hidden")) {
+            problems.push(format!(
+                "{} is hidden from 48rem on by its visibility",
+                rule.selector
+            ));
+        }
+        let Some(display) = normed(rule, "display") else {
+            continue;
+        };
+        for part in written_parts(&rule.selector) {
+            let name = norm(part);
+            if display.contains("!important") && name != "[hidden]" {
+                problems.push(format!("{part} marks its display !important: {display}"));
+            }
+            if display.starts_with("none") {
+                if inside && name != ".on-phone" {
+                    problems.push(format!(
+                        "{part} is hidden from 48rem on without a phone's mark"
+                    ));
+                }
+                if !inside && name != ".on-computer" {
+                    hidden_outside.push(part);
+                }
+                continue;
+            }
+            if inside && name == ".on-computer" {
+                continue;
+            }
+            if inside {
+                shown_inside.push(part);
+            }
+            let parts = compounds(part);
+            let Some((subject, around)) = parts.split_last() else {
+                continue;
+            };
+            for block in &blocks {
+                let reaches = subject.reaches(&block.element)
+                    && around
+                        .iter()
+                        .all(|outer| block.around.iter().any(|element| outer.reaches(element)));
+                if reaches {
+                    problems.push(format!(
+                        "{part} gives display {display} to a block of {} marked {}: {:?}",
+                        block.file, block.device, block.element
+                    ));
+                }
+            }
+        }
+    }
+    for hidden in hidden_outside {
+        let Some(gone) = compounds(hidden).pop() else {
+            continue;
+        };
+        if gone.name.is_none() && gone.classes.is_empty() {
+            continue; // [hidden], which is !important and so never shown again
+        }
+        for shown in &shown_inside {
+            if compounds(shown)
+                .pop()
+                .is_some_and(|subject| subject.overlaps(&gone))
+            {
+                problems.push(format!(
+                    "{hidden} is hidden on a phone and {shown} shows it from 48rem on, without a computer's mark"
+                ));
+            }
+        }
+    }
+
+    assert!(problems.is_empty(), "{STUB}:\n{}", problems.join("\n"));
+}
+
+/// What leads on and shows that it is pressed (decision 277): what it is, the selector of its
+/// pressed state, and the selectors of its other painted states.
+const PRESSED: [(&str, &str, &[&str]); 6] = [
+    ("a line of a list", "ul.rows a:active", &["ul.rows a:hover"]),
+    ("a section's New line", "a.add:active", &["a.add:hover"]),
+    (
+        "a room in the rail",
+        "nav.rail li>a:active",
+        &[
+            "nav.rail li>a:hover",
+            "nav.rail li>a[aria-current=\"page\"]",
+        ],
+    ),
+    (
+        "the person's name in the rail",
+        "a.who:active",
+        &["a.who:hover", "a.who[aria-current=\"page\"]"],
+    ),
+    (
+        "Sign out in the rail",
+        "form.sign-out button:active",
+        &["form.sign-out button:hover"],
+    ),
+    (
+        "a tab of a phone's bar",
+        "nav.tabs a:active>.sign",
+        &["nav.tabs a[aria-current=\"page\"]>.sign"],
+    ),
+];
+
+/// The lines and tabs of [`PRESSED`] at rest: none stands on the raised ground, or pressing it
+/// would show nothing.
+const AT_REST: [&str; 8] = [
+    "ul.rows a",
+    "a.add",
+    "section.kind a.add",
+    "nav.rail li>a",
+    "a.who",
+    "form.sign-out button",
+    "nav.tabs a",
+    "nav.tabs .sign",
+];
+
+/// Where each line and tab of [`PRESSED`] stands in the pages, in the same order: the element that
+/// takes the raised ground and the elements around it, each with every class it can have.
+const STANDS: [(&str, &[&str]); 6] = [
+    (
+        "a",
+        &[
+            "body",
+            "div class=\"shell\"",
+            "main class=\"content\"",
+            "div class=\"groups thing\"",
+            "section class=\"group\"",
+            "section class=\"kind inside you panel\"",
+            "ul class=\"rows\"",
+            "li class=\"archived level-1 level-2 level-3 level-4 level-5\"",
+        ],
+    ),
+    (
+        "a class=\"add\"",
+        &[
+            "body",
+            "div class=\"shell\"",
+            "main class=\"content\"",
+            "div class=\"groups\"",
+            "section class=\"group\"",
+            "section class=\"kind panel\"",
+            "div class=\"panel-head\"",
+        ],
+    ),
+    (
+        "a",
+        &[
+            "body",
+            "div class=\"shell\"",
+            "header class=\"bar on-computer\"",
+            "div class=\"bar-inner\"",
+            "nav class=\"rail\"",
+            "ul",
+            "li class=\"home accounts\"",
+        ],
+    ),
+    (
+        "a class=\"who\"",
+        &[
+            "body",
+            "div class=\"shell\"",
+            "header class=\"bar on-computer\"",
+            "div class=\"bar-inner\"",
+            "div class=\"foot\"",
+        ],
+    ),
+    (
+        "button",
+        &[
+            "body",
+            "div class=\"shell\"",
+            "header class=\"bar on-computer\"",
+            "div class=\"bar-inner\"",
+            "div class=\"foot\"",
+            "form class=\"sign-out\"",
+        ],
+    ),
+    (
+        "span class=\"sign\"",
+        &[
+            "body",
+            "div class=\"shell\"",
+            "nav class=\"tabs on-phone\"",
+            "ul",
+            "li class=\"home accounts\"",
+            "a",
+        ],
+    ),
+];
+
+/// How much one part of a selector weighs, as a browser counts it: its classes, attributes and
+/// pseudo-classes, then its elements and pseudo-elements (the sheet names no id). `:is`, `:not`
+/// and `:has` weigh as their heaviest argument.
+fn weight(part: &str) -> (usize, usize) {
+    fn ident(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+        let mut word = String::new();
+        while let Some(ch) =
+            chars.next_if(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        {
+            word.push(ch);
+        }
+        word
+    }
+    let (mut classes, mut elements) = (0, 0);
+    let mut chars = part.trim().chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '.' => {
+                ident(&mut chars);
+                classes += 1;
+            }
+            '[' => {
+                while chars.next().is_some_and(|ch| ch != ']') {}
+                classes += 1;
+            }
+            ':' if chars.next_if_eq(&':').is_some() => {
+                ident(&mut chars);
+                elements += 1;
+            }
+            ':' => {
+                let name = ident(&mut chars);
+                let mut inner = String::new();
+                if chars.next_if_eq(&'(').is_some() {
+                    let mut depth = 1;
+                    for ch in chars.by_ref() {
+                        match ch {
+                            '(' => depth += 1,
+                            ')' => depth -= 1,
+                            _ => {}
+                        }
+                        if depth == 0 {
+                            break;
+                        }
+                        inner.push(ch);
+                    }
+                }
+                if matches!(name.as_str(), "is" | "not" | "has") {
+                    let heaviest = written_parts(&inner)
+                        .into_iter()
+                        .map(weight)
+                        .max()
+                        .unwrap_or_default();
+                    classes += heaviest.0;
+                    elements += heaviest.1;
+                } else {
+                    classes += 1;
+                }
+            }
+            ch if ch.is_ascii_alphabetic() => {
+                ident(&mut chars);
+                elements += 1;
+            }
+            _ => {}
+        }
+    }
+    (classes, elements)
+}
+
+/// Every line and tab that leads on takes the raised ground with the text's ink while it is
+/// pressed, by one rule outside every media query, so in both designs; since a pressed state
+/// weighs as much as a hover and as the mark of what is in view, its rule stands after theirs, or
+/// theirs paints the same ground; no other rule that reaches one of them where it stands paints a
+/// ground and outweighs its pressed state; and none of them stands on the raised ground at rest.
+///
+/// Proves: SPEC decision 277: a line of a list, a section's New line, a room and the person's name in the rail, and a tab of a phone's bar each take the raised ground while they are pressed, outside every media query, so on both devices.
+#[test]
+fn a_line_and_a_tab_that_lead_on_show_that_they_are_pressed() {
+    const STUB: &str = "look: a line that leads on does not show that it is pressed";
+    const RAISED: &str = "var(--n-raised)";
+    let sheet = Sheet::load();
+    let mut problems: Vec<String> = Vec::new();
+    for (what, pressed, others) in PRESSED {
+        let found: Vec<(usize, &Rule)> = sheet
+            .rules
+            .iter()
+            .enumerate()
+            .filter(|(_, rule)| {
+                rule.groups.is_empty() && selector_parts(&rule.selector).contains(&norm(pressed))
+            })
+            .collect();
+        let [(at, rule)] = found.as_slice() else {
+            problems.push(format!(
+                "{what}: {pressed} stands in {} rules outside every media query, not one",
+                found.len()
+            ));
+            continue;
+        };
+        for (property, expected) in [("background", RAISED), ("color", "var(--n-text)")] {
+            if normed(rule, property).as_deref() != Some(expected) {
+                problems.push(format!(
+                    "{what}, pressed, does not take {property} {expected}: {:?}",
+                    rule.value(property)
+                ));
+            }
+        }
+        for later in &sheet.rules[at + 1..] {
+            let parts = selector_parts(&later.selector);
+            let paints_it = others
+                .iter()
+                .chain([&pressed])
+                .any(|state| parts.contains(&norm(state)));
+            if !paints_it {
+                continue;
+            }
+            for property in ["background", "background-color"] {
+                if let Some(value) = normed(later, property)
+                    && value != RAISED
+                {
+                    problems.push(format!(
+                        "{what}, pressed, keeps {property} {value} of the later {}",
+                        later.selector
+                    ));
+                }
+            }
+        }
+    }
+    for ((what, pressed, _), (element, around)) in PRESSED.into_iter().zip(STANDS) {
+        let element = Element::read(element);
+        let around: Vec<Element> = around.iter().copied().map(Element::read).collect();
+        let pressed_at = sheet
+            .rules
+            .iter()
+            .position(|rule| selector_parts(&rule.selector).contains(&norm(pressed)))
+            .unwrap_or_default();
+        for (at, rule) in sheet.rules.iter().enumerate() {
+            let ground = ["background", "background-color"]
+                .iter()
+                .find_map(|property| normed(rule, property));
+            let Some(ground) = ground.filter(|ground| ground != RAISED) else {
+                continue;
+            };
+            for part in written_parts(&rule.selector) {
+                let parts = compounds(part);
+                let Some((subject, outer)) = parts.split_last() else {
+                    continue;
+                };
+                let reaches = subject.reaches(&element)
+                    && outer
+                        .iter()
+                        .all(|outer| around.iter().any(|element| outer.reaches(element)));
+                if reaches && (weight(part), at) > (weight(pressed), pressed_at) {
+                    problems.push(format!(
+                        "{what}, pressed, keeps the ground {ground} of {part}, which outweighs it"
+                    ));
+                }
+            }
+        }
+    }
+    for rule in &sheet.rules {
+        let raised = ["background", "background-color"]
+            .iter()
+            .any(|property| normed(rule, property).as_deref() == Some(RAISED));
+        if !raised {
+            continue;
+        }
+        let parts = selector_parts(&rule.selector);
+        for rest in AT_REST {
+            if parts.contains(&norm(rest)) {
+                problems.push(format!(
+                    "{rest} stands on the raised ground at rest, so pressing it shows nothing"
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{STUB}:\n{}", problems.join("\n"));
+}
+
+/// The message and the lines of a page without rooms, whose panel wears the class of a place's
+/// panel, take back what that panel gives its own lines: the lines no padding, the message its
+/// own, equal to the message's on every other page, so that its sign's block stands at its left
+/// edge and, stretched over the padding above and below, is as tall as the message, the tick
+/// centred over it, the block and the edge in the colour of what was done or was not; the heading
+/// after the message has no margin above it beside the message's; and no rule from 48rem on sets
+/// any of it otherwise.
+///
+/// Proves: SPEC decision 277: the padding of a place's panel reaches neither the message nor the lines of a page without rooms, the message keeps its own padding, with its sign's block at its edge and as tall as it, and the heading after it stands close under it.
+#[test]
+fn the_messages_of_a_page_without_rooms_stand_flush_with_their_sign_centred() {
+    const STUB: &str = "look: a message of a page without rooms is set in from its edge";
+    let sheet = Sheet::load();
+    let mut problems: Vec<String> = Vec::new();
+    let parts: &[Part] = &[
+        (
+            "a line of the page stands at the panel's own edge",
+            ".lone>main.panel>p:not(.notice)",
+            "padding",
+            "0",
+        ),
+        (
+            "a line of the page stands clear of what follows",
+            ".lone>main.panel>p:not(.notice)",
+            "margin",
+            "001rem",
+        ),
+        (
+            "the message keeps its own padding, none at the left",
+            ".lone>main.panel>p.notice",
+            "padding",
+            ".625rem1rem.625rem0",
+        ),
+        (
+            "the message is not set in and stands close above the heading",
+            ".lone>main.panel>p.notice",
+            "margin",
+            "001.25rem",
+        ),
+        (
+            "the heading after the message adds no room of its own",
+            ".lone>main.panel>p.notice~h1",
+            "margin-top",
+            "0",
+        ),
+        (
+            "every message holds its sign's block at its left edge",
+            "p.notice",
+            "padding",
+            ".625rem1rem.625rem0",
+        ),
+        (
+            "the sign's block is as tall as the message",
+            "p.notice::before",
+            "align-self",
+            "stretch",
+        ),
+        (
+            "the sign's block covers the padding above and below it",
+            "p.notice::before",
+            "margin",
+            "-.625rem0",
+        ),
+        (
+            "the sign's block lays its sign out",
+            "p.notice::before",
+            "display",
+            "flex",
+        ),
+        (
+            "the sign's block of what was not done is in its colour",
+            "p.notice::before",
+            "background",
+            "var(--n-not-done)",
+        ),
+        (
+            "the edge of what was not done is in its colour",
+            "p.notice",
+            "border",
+            "var(--n-outline-width)solidvar(--n-not-done)",
+        ),
+        (
+            "the sign's block of what was done is in its colour",
+            "p.notice[role=\"status\"]::before",
+            "background",
+            "var(--n-done)",
+        ),
+        (
+            "the edge of what was done is in its colour",
+            "p.notice[role=\"status\"]",
+            "border-color",
+            "var(--n-done)",
+        ),
+        (
+            "the done sign's drawing lies over its block",
+            "p.notice[role=\"status\"]::after",
+            "position",
+            "absolute",
+        ),
+        (
+            "the sign stands in the middle of its block",
+            "p.notice::before",
+            "align-items",
+            "center",
+        ),
+        (
+            "the sign stands in the middle of its block's width",
+            "p.notice::before",
+            "justify-content",
+            "center",
+        ),
+        (
+            "the done sign's drawing begins at the message's left edge",
+            "p.notice[role=\"status\"]::after",
+            "left",
+            "0",
+        ),
+        (
+            "the done sign's drawing is placed in its message",
+            "p.notice",
+            "position",
+            "relative",
+        ),
+        (
+            "the done sign's drawing begins at the message's top",
+            "p.notice[role=\"status\"]::after",
+            "top",
+            "0",
+        ),
+        (
+            "the done sign's drawing ends at the message's foot",
+            "p.notice[role=\"status\"]::after",
+            "bottom",
+            "0",
+        ),
+        (
+            "the sign's block has its width",
+            "p.notice::before",
+            "width",
+            "2.75rem",
+        ),
+        (
+            "the done sign's drawing is as wide as the block under it",
+            "p.notice[role=\"status\"]::after",
+            "width",
+            "2.75rem",
+        ),
+        (
+            "the tick stands in the middle of its block",
+            "p.notice[role=\"status\"]::after",
+            "mask",
+            "var(--n-sign-tick)center/1.125remno-repeat",
+        ),
+        (
+            "the tick stands in the middle of its block, for WebKit too",
+            "p.notice[role=\"status\"]::after",
+            "-webkit-mask",
+            "var(--n-sign-tick)center/1.125remno-repeat",
+        ),
+    ];
+    check_parts(&sheet, "on both devices", &[], parts, &mut problems);
+    for rule in sheet.rules.iter().filter(|rule| !rule.groups.is_empty()) {
+        let reaches = selector_parts(&rule.selector)
+            .iter()
+            .any(|part| part.contains("p.notice") || part.starts_with(".lone>main.panel>p"));
+        if !reaches {
+            continue;
+        }
+        for (declared, value) in &rule.decls {
+            if declared.starts_with("padding") || declared.starts_with("margin") {
+                problems.push(format!(
+                    "{} sets {declared} {value} in {:?}",
+                    rule.selector, rule.groups
+                ));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{STUB}:\n{}", problems.join("\n"));
+}
+
+/// The shell's signs: each chosen by the class of its line, one rule for the two lists of rooms;
+/// all drawn by one rule, before the words of a room and of the person and of Sign out in the
+/// rail, in the sign's place of a tab, and in the initial's circle when it is empty and only then,
+/// as a mask over the ink of the line, at a size of its own where a later rule gives one, never
+/// none. The template gives each line the class of its own sign, Home's to the link that leads to
+/// `/` and Accounts' to the one that leads to `/accounts` in the rail and on the bar alike, and each
+/// tab the empty element its sign stands on. It writes nothing, not even a space, into a
+/// circle without an initial, or `:empty` would not know it. The person's line ends with the angle
+/// of a line that leads on. Every sign the sheet names is used,
+/// and each of the four draws its own thing and none of the others'.
+///
+/// Proves: SPEC decision 277: Home wears the house and Accounts the ledger in the rail and on a phone's bar alike, the person's name the person and the rail's Sign out the arrow that leaves, each chosen by its own class and drawn as a mask in the ink of its line, and no sign is named that nothing wears, and a circle without an initial shows the person sign.
+#[test]
+fn the_rooms_the_person_and_sign_out_each_have_their_sign() {
+    const STUB: &str = "look: a sign of the shell is missing";
+    const WORN: [&str; 5] = [
+        "nav.rail li>a::before",
+        "nav.tabs .sign::before",
+        "a.who::before",
+        "form.sign-out button::before",
+        "a.me:empty::before",
+    ];
+    /// A stroke only that sign's drawing holds: the roof, the lines on the page, the head, the
+    /// arrow out of the door.
+    const DRAWINGS: [(&str, &str); 4] = [
+        ("--n-sign-home", "M4 10.5 12 4l8 6.5V19"),
+        ("--n-sign-accounts", "M9 8.5h6M9 12h6"),
+        ("--n-sign-person", "circle cx='12' cy='8' r='3.75'"),
+        ("--n-sign-leave", "M10 12h10.5M17 8.5l3.5 3.5-3.5 3.5"),
+    ];
+    let sheet = Sheet::load();
+    let mut problems: Vec<String> = Vec::new();
+
+    let (signs, expected) = (chosen_signs(&sheet), listed_signs());
+    if signs != expected {
+        problems.push(format!(
+            "the signs are not chosen by their lines' classes, {expected:?}: {signs:?}"
+        ));
+    }
+
+    let drawing: Vec<&Rule> = sheet
+        .rules
+        .iter()
+        .filter(|rule| {
+            ["mask", "-webkit-mask"].iter().any(|property| {
+                normed(rule, property).is_some_and(|mask| mask.contains("var(--n-sign)"))
+            })
+        })
+        .collect();
+    match drawing.as_slice() {
+        [rule] => {
+            let mut found = selector_parts(&rule.selector);
+            let mut worn: Vec<String> = WORN.iter().map(|selector| norm(selector)).collect();
+            found.sort();
+            worn.sort();
+            if found != worn || !rule.groups.is_empty() {
+                problems.push(format!(
+                    "the signs are not drawn at {worn:?} on both devices: {found:?} in {:?}",
+                    rule.groups
+                ));
+            }
+            for (property, value) in [
+                ("content", ""),
+                ("background", "currentColor"),
+                ("mask", "var(--n-sign)center/containno-repeat"),
+                ("-webkit-mask", "var(--n-sign)center/containno-repeat"),
+            ] {
+                if normed(rule, property).as_deref() != Some(value) {
+                    problems.push(format!(
+                        "a sign is not drawn with {property} {value:?}: {:?}",
+                        rule.value(property)
+                    ));
+                }
+            }
+            for property in ["width", "height"] {
+                if normed(rule, property).as_deref() != Some("var(--n-sign-size)") {
+                    problems.push(format!(
+                        "a sign has no {property}: {:?}",
+                        rule.value(property)
+                    ));
+                }
+            }
+        }
+        _ => problems.push(format!(
+            "the signs are not drawn by one rule: {} rules",
+            drawing.len()
+        )),
+    }
+    for rule in &sheet.rules {
+        for part in selector_parts(&rule.selector) {
+            let sign = WORN.iter().any(|worn| norm(worn) == part);
+            if sign && !drawing.iter().any(|drawn| std::ptr::eq(*drawn, rule)) {
+                for property in [
+                    "content",
+                    "display",
+                    "visibility",
+                    "background",
+                    "mask",
+                    "-webkit-mask",
+                ] {
+                    if let Some(value) = rule.value(property) {
+                        problems.push(format!("{part} is drawn again: {property} {value}"));
+                    }
+                }
+                for property in ["width", "height"] {
+                    if let Some(value) = rule.value(property)
+                        && px(&sheet, value).is_none_or(|size| size < 16.0)
+                    {
+                        problems.push(format!(
+                            "{part} is drawn too small to see: {property} {value}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    check_parts(
+        &sheet,
+        "the angle of the person's line",
+        &[],
+        &[
+            ("it is drawn", "a.who::after", "content", ""),
+            ("it is never squeezed", "a.who::after", "flex", "none"),
+            ("it has a width", "a.who::after", "width", "1rem"),
+            ("it has a height", "a.who::after", "height", "1rem"),
+            (
+                "it is the angle of a line that leads on",
+                "a.who::after",
+                "mask",
+                "var(--n-sign-next)center/containno-repeat",
+            ),
+            (
+                "it is that angle, for WebKit too",
+                "a.who::after",
+                "-webkit-mask",
+                "var(--n-sign-next)center/containno-repeat",
+            ),
+        ],
+        &mut problems,
+    );
+
+    let base = String::from_utf8(crate_file("templates/base.html"))
+        .unwrap_or_else(|error| panic!("base.html is not UTF-8: {error}"));
+    let circle = base
+        .split_once("<a class=\"me ")
+        .and_then(|(_, rest)| rest.split_once("</a>"))
+        .map(|(link, _)| without_code(link, ""))
+        .and_then(|link| link.split_once('>').map(|(_, inner)| inner.to_owned()));
+    if circle.as_deref() != Some("") {
+        problems.push(format!(
+            "the circle without an initial is not an empty element: {circle:?}"
+        ));
+    }
+    let written = without_code(&base, "").replace(r#" aria-current="page""#, "");
+    for (what, line) in [
+        (
+            "Home in the rail",
+            r#"<li class="home"><a href="/">Home</a></li>"#,
+        ),
+        (
+            "Accounts in the rail",
+            r#"<li class="accounts"><a href="/accounts">Accounts</a></li>"#,
+        ),
+        (
+            "Home on the bar",
+            r#"<li class="home"><a href="/"><span class="sign"></span>Home</a></li>"#,
+        ),
+        (
+            "Accounts on the bar",
+            r#"<li class="accounts"><a href="/accounts"><span class="sign"></span>Accounts</a></li>"#,
+        ),
+        (
+            "the person in the rail",
+            r#"<a class="who" href="/account"><span></span></a>"#,
+        ),
+        (
+            "Sign out in the rail",
+            r#"<form class="sign-out" method="post" action="/logout"><button type="submit">"#,
+        ),
+    ] {
+        if written.matches(line).count() != 1 {
+            problems.push(format!(
+                "{what} is not written once with the class of its sign: {line}"
+            ));
+        }
+    }
+
+    for rule in &sheet.rules {
+        for (declared, _) in &rule.decls {
+            if declared.starts_with("--n-sign") && !sheet.uses(declared) {
+                problems.push(format!("{declared} is named and nothing wears it"));
+            }
+        }
+    }
+    for (name, _) in DRAWINGS {
+        let drawn: Vec<&str> = sheet
+            .rules
+            .iter()
+            .filter_map(|rule| rule.value(name))
+            .flat_map(|value| {
+                DRAWINGS
+                    .iter()
+                    .filter(move |(_, stroke)| value.contains(stroke))
+                    .map(|(of, _)| *of)
+            })
+            .collect();
+        if drawn != [name] {
+            problems.push(format!(
+                "{name} does not draw its own sign alone: it draws {drawn:?}"
+            ));
+        }
+    }
+
+    assert!(problems.is_empty(), "{STUB}:\n{}", problems.join("\n"));
+}
+
+/// No rule takes the focus ring off an element but the two of the form boxes, which draw a ring of
+/// their own in the focus colour while they have the focus.
+///
+/// Proves: SPEC decisions 123 and 277: a person on the keyboard sees which room, name, Sign out or
+/// other control has the focus, since no rule takes its ring away.
+#[test]
+fn nothing_but_a_form_box_gives_up_the_focus_ring() {
+    const BOXES: [&str; 2] = [
+        "input:not([type=checkbox],[type=radio]),select,textarea",
+        ".field>:is(input,select):focus",
+    ];
+    let sheet = Sheet::load();
+    let mut without: Vec<String> = Vec::new();
+    for rule in &sheet.rules {
+        for property in ["outline", "outline-style", "outline-width", "outline-color"] {
+            let gone = normed(rule, property).is_some_and(|value| {
+                value.starts_with("none") || value.starts_with('0') || value == "transparent"
+            });
+            if gone {
+                without.push(norm(&rule.selector));
+            }
+        }
+    }
+    assert_eq!(
+        without,
+        BOXES.map(norm),
+        "the rules that take the focus ring off"
+    );
+    let own = rule_at(&sheet, &[], BOXES[1])
+        .ok()
+        .and_then(|rule| normed(rule, "box-shadow"));
+    assert_eq!(
+        own.as_deref(),
+        Some("0001pxvar(--n-focus)"),
+        "the ring a form box draws while it has the focus"
+    );
+}
+
+/// The rail's lines while they mark what is in view.
+const RAIL_IN_VIEW: &str = "nav.rail li>a[aria-current=\"page\"],a.who[aria-current=\"page\"]";
+
+/// The rail's lines under the pointer.
+const RAIL_HOVER: &str = "nav.rail li>a:hover,a.who:hover,form.sign-out button:hover";
+
+/// The one rule of everything that is pressed and leads on.
+const ALL_PRESSED: &str = "ul.rows a:active,a.add:active,nav.rail li>a:active,a.who:active,form.sign-out button:active,nav.tabs a:active>.sign";
+
+/// Where a colour of the shell is declared: whether the rule stands under the switch point, its
+/// selector and the property.
+type Painted = (bool, &'static str, &'static str);
+
+/// Every ink of the shell with the ground it stands on, in every state (decision 277), but the
+/// initial's circle: what it is, the ink, the ground.
+const SHELL_PAINTS: [(&str, Painted, Painted); 12] = [
+    (
+        "the name beside the mark at a phone's top",
+        (false, ".brand", "color"),
+        (false, "header.bar.on-phone", "background"),
+    ),
+    (
+        "the name beside the mark in the rail",
+        (false, ".brand", "color"),
+        (true, "header.bar.on-computer>.bar-inner", "background"),
+    ),
+    (
+        "a line of the rail",
+        (false, RAIL_LINES, "color"),
+        (true, "header.bar.on-computer>.bar-inner", "background"),
+    ),
+    (
+        "a line of the rail under the pointer",
+        (false, RAIL_LINES, "color"),
+        (false, RAIL_HOVER, "background"),
+    ),
+    (
+        "the line of the rail in view",
+        (false, RAIL_IN_VIEW, "color"),
+        (false, RAIL_IN_VIEW, "background"),
+    ),
+    (
+        "a line of the rail or a tab's sign, pressed",
+        (false, ALL_PRESSED, "color"),
+        (false, ALL_PRESSED, "background"),
+    ),
+    (
+        "the angle of the person's line",
+        (false, "a.who::after", "background"),
+        (true, "header.bar.on-computer>.bar-inner", "background"),
+    ),
+    (
+        "the angle of the person's line under the pointer",
+        (false, "a.who::after", "background"),
+        (false, RAIL_HOVER, "background"),
+    ),
+    (
+        "the angle of the person's line, pressed",
+        (false, "a.who::after", "background"),
+        (false, ALL_PRESSED, "background"),
+    ),
+    (
+        "a tab's sign and word",
+        (false, "nav.tabs a", "color"),
+        (false, "nav.tabs", "background"),
+    ),
+    (
+        "the sign of the tab in view",
+        (false, "nav.tabs a[aria-current=\"page\"]>.sign", "color"),
+        (
+            false,
+            "nav.tabs a[aria-current=\"page\"]>.sign",
+            "background",
+        ),
+    ),
+    (
+        "the mark's name, pressed or under the pointer",
+        (false, "a.brand,a.brand:hover", "color"),
+        (false, "header.bar.on-phone", "background"),
+    ),
+];
+
+/// The rules of the shell that paint an ink or a ground and that [`SHELL_PAINTS`] does not name:
+/// the initial's circle open and filled, the angle of the person's line in view, which takes the
+/// line's own ink, and the signs, which take theirs.
+const SHELL_OTHERS: [(bool, &str); 4] = [
+    (false, "a.me"),
+    (false, "a.me[aria-current=\"page\"]"),
+    (false, "a.who[aria-current=\"page\"]::after"),
+    (
+        false,
+        "nav.rail li>a::before,nav.tabs .sign::before,a.who::before,form.sign-out button::before,a.me:empty::before",
+    ),
+];
+
+/// Every ink and every ground of the shell is a colour named in both palettes: each pair
+/// [`SHELL_PAINTS`] gives, at rest, under the pointer, in view and pressed, is a pair the row
+/// lists and reaches its least contrast in every palette block; the angle in view takes the
+/// line's own ink; no other rule of the shell paints an ink or a ground, and none dims one with an
+/// opacity or a filter. The initial's circle
+/// takes its colour from one class for each of the six owner colours, open on the panel tinted
+/// with it as an owner's pill is, filled with it in the panel's colour, and both reach 4.5 to 1 in
+/// all six colours in every palette block.
+///
+/// Proves: SPEC decisions 123, 138 and 277: every ink and ground of the rail, the top, the bar and the initial is a colour named in both palettes and stands in a listed pair with its least contrast, at rest, in view and pressed; the initial's six owner colours reach 4.5 to 1 in both its states, open and filled, in both palettes.
+#[test]
+fn the_shell_paints_only_named_colours_in_listed_pairs() {
+    const STUB: &str = "look: the shell paints an unlisted pair";
+    let sheet = Sheet::load();
+    let mut problems: Vec<String> = Vec::new();
+    let blocks: Vec<Block<'_>> = sheet
+        .blocks()
+        .into_iter()
+        .filter_map(|block| match block {
+            Ok(block) => Some(block),
+            Err(problem) => {
+                problems.push(format!("the palette blocks: {problem}"));
+                None
+            }
+        })
+        .collect();
+    let groups = |inside: bool| if inside { vec![SWITCH] } else { Vec::new() };
+
+    let colour = |(inside, selector, property): Painted| -> Result<String, String> {
+        let rule = rule_at(&sheet, &groups(inside), selector)?;
+        let value = normed(rule, property).unwrap_or_default();
+        value
+            .strip_prefix("var(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .filter(|name| listed_colours().any(|(listed, ..)| listed == *name))
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{selector} gives {property} no named colour: {value:?}"))
+    };
+    for (what, ink, ground) in SHELL_PAINTS {
+        let (ink, ground) = match (colour(ink), colour(ground)) {
+            (Ok(ink), Ok(ground)) => (ink, ground),
+            (ink, ground) => {
+                for problem in [ink, ground].into_iter().filter_map(Result::err) {
+                    problems.push(format!("{what}: {problem}"));
+                }
+                continue;
+            }
+        };
+        let least = PAIRS
+            .iter()
+            .filter(|(front, back, ..)| *front == ink && *back == ground)
+            .map(|(_, _, least, _)| *least)
+            .reduce(f64::max);
+        let Some(least) = least else {
+            problems.push(format!("{what}: {ink} on {ground} is not a listed pair"));
+            continue;
+        };
+        for block in &blocks {
+            let ratio = block
+                .resolve(&ink)
+                .zip(block.resolve(&ground))
+                .and_then(|(ink, ground)| contrast(&ink, &ground));
+            if ratio.is_none_or(|ratio| ratio < least) {
+                problems.push(format!(
+                    "{what}: {ink} on {ground} in {}: {ratio:?} to 1, below {least} to 1",
+                    block.what
+                ));
+            }
+        }
+    }
+
+    match rule_at(&sheet, &[], "a.who[aria-current=\"page\"]::after") {
+        Ok(rule) if normed(rule, "background").as_deref() == Some("currentColor") => {}
+        Ok(rule) => problems.push(format!(
+            "the angle of the person's line in view does not take the line's ink: {:?}",
+            rule.decls
+        )),
+        Err(problem) => problems.push(format!("the angle in view: {problem}")),
+    }
+
+    let known: BTreeSet<(bool, String)> = SHELL_PAINTS
+        .iter()
+        .flat_map(|(_, ink, ground)| [(ink.0, norm(ink.1)), (ground.0, norm(ground.1))])
+        .chain(
+            SHELL_OTHERS
+                .iter()
+                .map(|(inside, selector)| (*inside, norm(selector))),
+        )
+        .collect();
+    for rule in &sheet.rules {
+        let paints = ["color", "background", "background-color"]
+            .iter()
+            .any(|property| rule.value(property).is_some());
+        let of_the_shell = selector_parts(&rule.selector).iter().any(|part| {
+            [
+                "header.bar",
+                ".bar-inner",
+                "nav.rail",
+                "nav.tabs",
+                "a.me",
+                "a.who",
+                "form.sign-out",
+                ".foot",
+                ".on-phone",
+                ".on-computer",
+                ".brand",
+            ]
+            .iter()
+            // The mark beside the name has two colours of its own (decision 125).
+            .any(|token| {
+                part.contains(token) && !part.starts_with("p.foot") && !part.ends_with(".mark")
+            })
+        });
+        for property in ["opacity", "filter"] {
+            if of_the_shell && let Some(value) = rule.value(property) {
+                problems.push(format!(
+                    "{} takes the shell's colours below their listed contrast: {property} {value}",
+                    rule.selector
+                ));
+            }
+        }
+        if paints
+            && of_the_shell
+            && !known.contains(&(!rule.groups.is_empty(), norm(&rule.selector)))
+        {
+            problems.push(format!(
+                "{} in {:?} paints the shell outside the listed pairs: {:?}",
+                rule.selector, rule.groups, rule.decls
+            ));
+        }
+    }
+
+    check_parts(
+        &sheet,
+        "the initial",
+        &[],
+        &[
+            (
+                "open, its letter is in the person's colour",
+                "a.me",
+                "color",
+                "var(--n-own)",
+            ),
+            (
+                "open, its ground is the panel tinted with that colour",
+                "a.me",
+                "background",
+                "color-mix(insrgb,var(--n-own)var(--n-owner-tint),var(--n-panel))",
+            ),
+            (
+                "its edge is in that colour",
+                "a.me",
+                "border",
+                "var(--n-control-width)solidvar(--n-own)",
+            ),
+            (
+                "filled, its ground is that colour",
+                "a.me[aria-current=\"page\"]",
+                "background",
+                "var(--n-own)",
+            ),
+            (
+                "filled, its letter is in the panel's colour",
+                "a.me[aria-current=\"page\"]",
+                "color",
+                "var(--n-panel)",
+            ),
+        ],
+        &mut problems,
+    );
+    for (index, (name, hue, ..)) in OWNERS.iter().enumerate() {
+        let selector = format!("a.me.owner-{}", index + 1);
+        match rule_at(&sheet, &[], &selector) {
+            Ok(rule) if normed(rule, OWN).as_deref() == Some(format!("var({name})").as_str()) => {}
+            Ok(rule) => problems.push(format!(
+                "{selector} does not take {name} ({hue}): {:?}",
+                rule.decls
+            )),
+            Err(problem) => problems.push(format!("the initial in {hue}: {problem}")),
+        }
+        for block in &blocks {
+            let open = (|| {
+                let own = block.resolve(name)?;
+                let tint = block.rule.value(OWNER_TINT).and_then(percent)?;
+                contrast(&own, &mix(&own, tint, &block.resolve("--n-panel")?)?)
+            })();
+            let filled = block
+                .resolve("--n-panel")
+                .zip(block.resolve(name))
+                .and_then(|(panel, own)| contrast(&panel, &own));
+            for (state, ratio) in [("open", open), ("filled", filled)] {
+                if ratio.is_none_or(|ratio| ratio < TEXT) {
+                    problems.push(format!(
+                        "the initial in {hue}, {state}, in {}: {ratio:?} to 1, below {TEXT} to 1",
+                        block.what
+                    ));
+                }
+            }
+        }
     }
 
     assert!(problems.is_empty(), "{STUB}:\n{}", problems.join("\n"));
