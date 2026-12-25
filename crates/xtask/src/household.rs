@@ -385,3 +385,60 @@ async fn commit(tx: WriteTransaction) -> Result<(), String> {
 fn failed(what: &str, error: impl fmt::Display) -> String {
     format!("cannot {what}: {error}")
 }
+
+#[cfg(test)]
+mod tests {
+    use nage_core::accounts::{self, NewAccount};
+    use nage_core::test_support;
+    use nage_core::timestamp::Timestamp;
+
+    use super::account_at;
+
+    /// The seed's own lookup on a name that the household and sam share: it fails with the refusal's
+    /// sentence, never taking the first, and finds each account by the name with its person.
+    ///
+    /// Proves: SPEC decision 289: the seed's account_at fails with the refusal's sentence on a name two accounts share, and finds each of them by the name with its person
+    #[tokio::test]
+    async fn account_at_refuses_a_name_two_accounts_share() {
+        let (_dir, storage) = test_support::open_migrated().await;
+        let now: Timestamp = super::NOW
+            .parse()
+            .unwrap_or_else(|error| panic!("the seed's instant: {error:?}"));
+        let book = test_support::set_up(&storage, now, "sam", super::PASSWORD).await;
+        let sam = book.admin.id;
+        let mut tx = super::begin(&storage)
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let assets = account_at(&mut tx, "Assets")
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let mut made = Vec::new();
+        for owner in [Some(sam), None] {
+            let new = NewAccount {
+                name: String::from("Wallet"),
+                parent: assets,
+                owner,
+            };
+            let account = accounts::create_account(&mut tx, sam, now, &new)
+                .await
+                .unwrap_or_else(|error| panic!("cannot create {new:?}: {error}"));
+            made.push(account.id);
+        }
+        assert_eq!(
+            account_at(&mut tx, "Assets:Wallet").await,
+            Err(String::from(
+                "cannot find Assets:Wallet: More than one account is named Assets:Wallet. Name the one you mean: Assets:Wallet · Joint or Assets:Wallet · sam."
+            ))
+        );
+        assert_eq!(
+            account_at(&mut tx, "Assets:Wallet · sam").await,
+            Ok(made[0])
+        );
+        assert_eq!(
+            account_at(&mut tx, "Assets:Wallet · Joint").await,
+            Ok(made[1])
+        );
+        drop(tx);
+        storage.close().await;
+    }
+}

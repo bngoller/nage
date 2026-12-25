@@ -1,0 +1,13 @@
+---
+source: crates/nage/tests/terminal.rs
+expression: transcript
+---
+$ nage check --data-dir /srv/nage/data
+[stdout]
+[stderr]
+Error: The book did not pass every check: 2 problems were found.
+Why:
+  INV-10 accounts 9 (Chequing · sam) and 10 (chequing · sam) fold alike as "chequing"
+  INV-13 transaction 2: a second opening balance for account 9 (Assets:Chequing · sam)
+What now: Nothing was changed. Keep a copy of the data folder as it is, and keep the lines above: the deployment guide says where to report them.
+[exit] 1

@@ -12,9 +12,10 @@
 //! unarchiving, the menu's Accounts entry and the account messages; slice 7a adds the opening
 //! balance's pages under `/accounts/{id}/opening-balance` (decisions 140 to 149): the form, the
 //! Remove confirmation, the clash pages, the account page's fact and action, and the one
-//! cookie reader. Only the `nage` binary
-//! reads the environment and the clock; this crate is handed
-//! values (decisions 42, 88, 113 and 120).
+//! cookie reader; milestone 3 slice 0a puts the shell in the menu's place (decisions 277 to
+//! 282): the rooms and the person on every page that knows who is signed in, and the page behind
+//! the person's name at `/account`. Only the `nage` binary reads the environment and the clock;
+//! this crate is handed values (decisions 42, 88, 113 and 120).
 
 mod account;
 mod accounts;
@@ -40,6 +41,7 @@ mod session;
 mod setup;
 mod static_files;
 mod theme;
+mod you;
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -128,12 +130,12 @@ impl FromRef<Ctx> for AppState {
     }
 }
 
-/// The whole application (SPEC 5.3, decisions 105 to 112, 116 to 120 and 128): `/setup`,
-/// `/login`, `/logout` (POST), `/account/password`, `/theme` (POST, the appearance switch), the
-/// home page `/`, the account pages under `/accounts` (`accounts`), `/health` and
-/// `/static/{*name}`, and for every other address the fallback, the
-/// page of the 404 (decision 118). Every request, one for an unknown address included, passes
-/// six layers, outermost first: the request log (decision 47), the security headers
+/// The whole application (SPEC 5.3, decisions 105 to 112, 116 to 120, 128 and 278): `/setup`,
+/// `/login`, `/logout` (POST), the page behind the name `/account`, `/account/password`,
+/// `/theme` (POST, the appearance switch), the home page `/`, the account pages under
+/// `/accounts` (`accounts`), `/health` and `/static/{*name}`, and for every other address the
+/// fallback, the page of the 404 (decision 118). Every request, one for an unknown address
+/// included, passes six layers, outermost first: the request log (decision 47), the security headers
 /// (decision 40), the appearance (`theme::wear`, which reads the `nage_theme` cookie for every
 /// page the request renders), the body limit, the Origin check (decision 110) and the session
 /// rule (decision 109); the fallback is added before the three inner layers, so they cover it
@@ -151,6 +153,7 @@ pub fn router(state: AppState) -> Router {
             .route("/setup", get(setup::get_setup).post(setup::post_setup))
             .route("/login", get(login::get_login).post(login::post_login))
             .route("/logout", post(login::post_logout))
+            .route("/account", get(you::get_you))
             .route(
                 "/account/password",
                 get(account::get_password).post(account::post_password),

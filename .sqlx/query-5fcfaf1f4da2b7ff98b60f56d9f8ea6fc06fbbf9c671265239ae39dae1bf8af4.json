@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE accounts SET name = ?1, name_folded = ?2, parent_id = ?3, owner_user_id = ?4, updated_by = ?5, updated_at = ?6 WHERE id = ?7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "5fcfaf1f4da2b7ff98b60f56d9f8ea6fc06fbbf9c671265239ae39dae1bf8af4"
+}

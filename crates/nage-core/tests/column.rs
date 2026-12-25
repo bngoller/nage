@@ -108,13 +108,16 @@ async fn money_binds_as_an_integer_and_reads_back() {
     storage.close().await;
 }
 
+/// The sentence of a stored day that is no date (decision 280), which reaches the log.
+const DAMAGED_DAY: &str = "A day stored in the book is damaged. Restore a backup.";
+
 /// `Date` binds as its `YYYY-MM-DD` text and reads back from `transactions.date`; a stored text
-/// the schema accepts but `Date` refuses (a year before 1900) is a decode error naming the
-/// range, never a wrong date; a text of another shape (a date followed by a time, read from a
-/// literal, since the schema's CHECK refuses it in the column) is a decode error naming the
-/// form.
+/// the schema accepts but `Date` refuses (a year before 1900) is a decode error, never a wrong
+/// date, and so is a text of another shape (a date followed by a time, read from a literal, since
+/// the schema's CHECK refuses it in the column); both say that a stored day is damaged.
 ///
-/// Proves: decision 98 (Date's column form), INV-6 (Core half on read-back).
+/// Proves: decision 98 (Date's column form), INV-6 (Core half on read-back), decision 280 (a
+/// damaged day's own sentence).
 #[tokio::test]
 async fn dates_bind_as_text_and_read_back_strictly() {
     let (_dir, storage) = open_migrated().await;
@@ -156,10 +159,8 @@ async fn dates_bind_as_text_and_read_back_strictly() {
         "0001-01-01 failed otherwise than as a column decode: {error:?}"
     );
     assert!(
-        error
-            .to_string()
-            .contains("outside the years Nage keeps, from 1900-01-01 to 2199-12-31"),
-        "the decode error does not name the range: {error}"
+        error.to_string().contains(DAMAGED_DAY),
+        "the decode error of 0001-01-01 does not say that the day is damaged: {error}"
     );
     let error = match scalar::<Date>(
         &mut tx,
@@ -176,12 +177,56 @@ async fn dates_bind_as_text_and_read_back_strictly() {
         "a date with a time failed otherwise than as a column decode: {error:?}"
     );
     assert!(
-        error
-            .to_string()
-            .contains("the date is not written as Nage writes dates, year, month and day"),
-        "the decode error does not name the form: {error}"
+        error.to_string().contains(DAMAGED_DAY),
+        "the decode error of a date with a time does not say that the day is damaged: {error}"
     );
     roll_back(tx, "dates").await;
+    storage.close().await;
+}
+
+/// A stored day that cannot be read (of another shape, one that does not exist, one before 1900 and
+/// one after 2199, each read from a literal) answers the decode with one sentence, that of a
+/// damaged day, which is the whole of the decode's own error; none of the four lines under a
+/// form's Day box, which speak to a person typing, is in it.
+///
+/// Proves: SPEC decision 280: a stored day of another shape, one that does not exist and one out of range each answer the decode with the sentence of a damaged day and with none of the lines of the Day box
+#[tokio::test]
+async fn a_damaged_stored_day_has_a_sentence_of_its_own() {
+    let (_dir, storage) = open_migrated().await;
+    raw_roots(&storage).await;
+    let mut conn = common::reader(&storage).await;
+    for stored in [
+        "",
+        "16 Nov",
+        "2026-11-9",
+        "2026-11-09T00:00:00",
+        "2026-02-30",
+        "2026-13-01",
+        "1899-12-31",
+        "2200-01-01",
+    ] {
+        let sql = format!("SELECT '{stored}' FROM users WHERE id = ?1");
+        let error = match scalar::<Date>(&mut conn, &sql, 1).await {
+            Ok(date) => panic!("the text {stored:?} read back as the date {date}"),
+            Err(error) => error,
+        };
+        let sqlx::Error::ColumnDecode { source, .. } = &error else {
+            panic!("{stored:?} failed otherwise than as a column decode: {error:?}");
+        };
+        assert_eq!(source.to_string(), DAMAGED_DAY, "{stored:?}");
+        for line in [
+            "Pick the day.",
+            "Type the day as 2026-09-30.",
+            "That day does not exist. Pick another.",
+            "Pick a day from 1900 to 2199.",
+        ] {
+            assert!(
+                !error.to_string().contains(line),
+                "{stored:?} answers with a line of the Day box: {error}"
+            );
+        }
+    }
+    drop(conn);
     storage.close().await;
 }
 

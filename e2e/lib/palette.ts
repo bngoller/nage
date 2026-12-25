@@ -1,7 +1,7 @@
 // The two palettes of Nage's look (decisions 123 and 124) as a browser paints them: the page's
 // ground and its text, read from what the page really paints, never from `data-theme` alone, so
 // that a palette block missing from the style file cannot pass for a chosen appearance.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 /** What a page paints: the ground behind it and its text, as `getComputedStyle` gives them. */
 export interface Painted {
@@ -20,6 +20,23 @@ export const PALETTES = {
 
 /** The palettes by name: `dark` or `light`. */
 export type Palette = keyof typeof PALETTES;
+
+/**
+ * The yellow of a page's one main button (SPEC decision 123), `#ffd300` in both palettes, written as
+ * a browser reports a computed colour.
+ */
+export const ACCENT = 'rgb(255, 211, 0)';
+
+/**
+ * The ground of an outlined button, as a browser reports a computed colour: none of its own, so
+ * that the panel it stands on shows through.
+ */
+export const SEE_THROUGH = 'rgba(0, 0, 0, 0)';
+
+/** The background colour `element` paints, as `getComputedStyle` gives it. */
+export async function groundOf(element: Locator): Promise<string> {
+    return element.evaluate((node) => getComputedStyle(node).backgroundColor);
+}
 
 /**
  * The colours the page in view paints on its body, or `null` while no page can be read, as

@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id AS \"id!: AccountId\", a.name, a.name_folded, a.parent_id AS \"parent_id?: AccountId\", a.kind AS \"kind!: Kind\", a.system_key AS \"system_key?: SystemKey\", a.archived_at AS \"archived_at?: Timestamp\", a.owner_user_id AS \"owner_user_id?: UserId\", u.username AS \"owner_username?: String\" FROM accounts a LEFT JOIN users u ON u.id = a.owner_user_id ORDER BY a.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: AccountId",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "name_folded",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "name_folded"
+          }
+        }
+      },
+      {
+        "name": "parent_id?: AccountId",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "parent_id"
+          }
+        }
+      },
+      {
+        "name": "kind!: Kind",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "system_key?: SystemKey",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "system_key"
+          }
+        }
+      },
+      {
+        "name": "archived_at?: Timestamp",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "archived_at"
+          }
+        }
+      },
+      {
+        "name": "owner_user_id?: UserId",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "owner_user_id"
+          }
+        }
+      },
+      {
+        "name": "owner_username?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "347aea9be1e72afb22bec46cbbbab79a0ac426e4bfe5f9d47b5c1108c00e38bf"
+}

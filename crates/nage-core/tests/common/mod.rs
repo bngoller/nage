@@ -17,6 +17,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use nage_core::accounts::AccountId;
+use nage_core::change_log::How;
 use nage_core::check::{self, Outcome, Report};
 use nage_core::currency::Currency;
 use nage_core::date::Date;
@@ -24,10 +25,10 @@ use nage_core::money::Money;
 use nage_core::sessions::{self, Session, SignedIn, TokenHash};
 use nage_core::setup::{Initialized, Setup, initialize};
 use nage_core::storage::{Storage, WriteTransaction};
-use nage_core::test_support::{TestDir, open_migrated};
+use nage_core::test_support::{TestDir, open_migrated, record_planted};
 use nage_core::timestamp::Timestamp;
 use nage_core::transactions::{
-    self, NewOpeningBalance, NewPosting, NewTransaction, OpeningBalance, Transaction,
+    self, NewOpeningBalance, NewPosting, NewTransaction, OpeningBalance, Transaction, TransactionId,
 };
 use nage_core::users::{self, NewUser, UserId};
 use sqlx::pool::PoolConnection;
@@ -214,8 +215,25 @@ pub async fn account_named(conn: &mut SqliteConnection, full_name: &str) -> Acco
 /// (until the soft delete of milestone 4 slice 2; decisions 98 and 104). A live, valid
 /// transaction is written by [`post`] or [`open_balance`] instead. The transaction is created
 /// and updated by user 1 at `created_at`; a deleted one is deleted by user 1 at the same
-/// instant.
+/// instant. Its history line is written beside it, so that a planted book shows the faults it
+/// means to show and no INV-29 line (decision 284).
 pub async fn insert_transaction(
+    tx: &mut WriteTransaction,
+    date: &str,
+    origin: &str,
+    deleted: bool,
+    created_at: &str,
+    postings: &[(AccountId, i64)],
+) -> i64 {
+    let id = insert_unlogged(tx, date, origin, deleted, created_at, postings).await;
+    let how = if deleted { How::Removed } else { How::Created };
+    record_planted(tx, TransactionId(id), how).await;
+    id
+}
+
+/// Plants the rows of [`insert_transaction`] without a history line, for the tests of that line
+/// (INV-29, decision 284).
+pub async fn insert_unlogged(
     tx: &mut WriteTransaction,
     date: &str,
     origin: &str,

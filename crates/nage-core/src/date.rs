@@ -87,6 +87,32 @@ impl Date {
     pub fn today(zone: &TimeZone, now: Timestamp) -> Result<Date, DateError> {
         Date::try_from(zone.to_datetime(now).date())
     }
+
+    /// The day as a page writes it (SPEC decisions 249 and 280): the day's number without a
+    /// leading zero and the month's first three letters, `16 Nov`, with the year after it only
+    /// when it is not the year of `today`, `30 Sep 2025`. The caller hands `today` in, the day in
+    /// the configured zone. A box, a file, the log and the terminal keep `Display`'s form.
+    pub fn on_a_page(self, today: Date) -> String {
+        let month = match self.month() {
+            1 => "Jan",
+            2 => "Feb",
+            3 => "Mar",
+            4 => "Apr",
+            5 => "May",
+            6 => "Jun",
+            7 => "Jul",
+            8 => "Aug",
+            9 => "Sep",
+            10 => "Oct",
+            11 => "Nov",
+            _ => "Dec",
+        };
+        if self.year() == today.year() {
+            format!("{} {month}", self.day())
+        } else {
+            format!("{} {month} {}", self.day(), self.year())
+        }
+    }
 }
 
 impl TryFrom<civil::Date> for Date {
@@ -204,8 +230,9 @@ impl Period {
     }
 }
 
-/// Why a date or a period was refused (INV-6, decision 88). Each message says why and what to
-/// do (decisions 102 and 145), written to follow a form's "was not saved because".
+/// Why a date or a period was refused (INV-6, decision 88). The message of a date is the line
+/// under a form's Day box (milestone 3 slice 0, decision 248 as built): what to do, and the
+/// reason only where it is not plain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DateError {
     /// A form's date box was left empty ([`Date::from_box`]).
@@ -223,16 +250,10 @@ pub enum DateError {
 impl fmt::Display for DateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Empty => "the date box is empty: Nage never guesses a day. Pick the day, then save again.",
-            Self::Format => {
-                "the date is not written as Nage writes dates, year, month and day, as 2026-09-30. Pick the day in the date box, then save again."
-            }
-            Self::Invalid => {
-                "the date names a day the calendar does not have, such as February 30. Pick a day that exists, then save again."
-            }
-            Self::OutOfRange => {
-                "the date lies outside the years Nage keeps, from 1900-01-01 to 2199-12-31. Pick a day in that range, then save again."
-            }
+            Self::Empty => "Pick the day.",
+            Self::Format => "Type the day as 2026-09-30.",
+            Self::Invalid => "That day does not exist. Pick another.",
+            Self::OutOfRange => "Pick a day from 1900 to 2199.",
             Self::EmptyPeriod => {
                 "the period is empty: its end is not after its start. Choose an end after the start."
             }

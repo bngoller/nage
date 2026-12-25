@@ -14,11 +14,13 @@ use nage_core::password::{self, PasswordError, Verification};
 use nage_core::setup::STARTER_CHART;
 use nage_core::test_support::CHEAP_HASH_PARAMS;
 use nage_core::users::UserError;
+use nage_core::words::NotDone;
 use nage_web::Hashing;
 use nage_web::messages::Refusal;
 
 use common::app::{
-    ADMIN, App, Gate, Options, PASSWORD, Reply, Req, attribute, control, form_body, unescape,
+    ADMIN, App, Gate, Options, PASSWORD, Reply, Req, alone_at_a_gate, assert_one_alert, attribute,
+    control, form_body, unescape,
 };
 use common::start_tags;
 
@@ -50,6 +52,15 @@ fn with(
     form
 }
 
+/// What stands at the top of a set-up form refused in `boxes` boxes.
+fn not_set_up(boxes: usize) -> String {
+    Refusal::BoxesNeedAChange {
+        not_done: NotDone::SetUp,
+        boxes,
+    }
+    .to_string()
+}
+
 /// How many accounts the database holds.
 async fn account_rows(app: &App) -> usize {
     let mut read = app.read().await;
@@ -77,7 +88,7 @@ async fn assert_nothing_written(app: &App, when: &str) {
 }
 
 /// Asserts that `reply` is the closed set-up page: 404, the page's text, a button that leads
-/// to the sign-in page, and no cookie.
+/// to the sign-in page, no rooms and nobody's name, whoever is signed in, and no cookie.
 fn assert_closed_page(reply: &Reply, what: &str) {
     assert_eq!(reply.status, StatusCode::NOT_FOUND, "status of {what}");
     assert!(
@@ -97,6 +108,13 @@ fn assert_closed_page(reply: &Reply, what: &str) {
             .any(|tag| tag.contains(r#"action="/login""#) && tag.contains(r#"method="get""#)),
         "{what} has no button to the sign-in page: {forms:?}"
     );
+    for absent in ["<nav", r#"<div class="shell">"#, r#"href="/account""#] {
+        assert!(
+            !reply.body.contains(absent),
+            "{what} carries {absent:?}, though the page has no rooms:\n{}",
+            reply.body
+        );
+    }
     assert!(
         reply.set_cookies().is_empty(),
         "{what} sets a cookie: {:?}",
@@ -301,6 +319,36 @@ async fn set_up_creates_the_book_the_admin_and_the_chart_and_signs_the_admin_in(
     assert_eq!(home.status, StatusCode::OK, "GET / right after set-up");
 }
 
+/// An accepted set-up is remembered at once: the very next request, a sign-in page asked for
+/// without a session after the database has been closed, is answered with the form, so nobody
+/// counted the users again to answer it.
+///
+/// Proves: decision 109 (once a user exists the router remembers it), from the set-up itself on.
+#[tokio::test]
+async fn an_accepted_set_up_is_remembered_without_counting_the_users_again() {
+    let app = App::start().await;
+    let reply = app.client().post("/setup", &good_form()).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::SEE_OTHER,
+        "POST /setup status:\n{}",
+        reply.body
+    );
+    app.storage.close().await;
+    let sign_in = app.client().get("/login").await;
+    assert_eq!(
+        sign_in.status,
+        StatusCode::OK,
+        "GET /login after the set-up, the database closed:\n{}",
+        sign_in.body
+    );
+    assert!(
+        sign_in.body.contains(r#"action="/login""#),
+        "the sign-in page shows no form:\n{}",
+        sign_in.body
+    );
+}
+
 /// A set-up whose tick box is not ticked (the field is absent, as a browser sends it)
 /// creates the five roots and the three other system accounts and no starter account.
 ///
@@ -352,7 +400,7 @@ async fn a_refused_set_up_shows_every_problem_at_once_and_writes_nothing() {
         "status of a refused set-up"
     );
     for (what, message) in [
-        ("the notice", Refusal::SetupNotDone.to_string()),
+        ("what was not done and the count", not_set_up(5)),
         (
             "the book name's problem",
             BookError::Name(NameError::Empty).to_string(),
@@ -408,11 +456,108 @@ async fn a_refused_set_up_shows_every_problem_at_once_and_writes_nothing() {
     assert_nothing_written(&app, "after a refused set-up").await;
 }
 
+/// Every way the six boxes can be refused, each alone, every pair and so on up to all six: the
+/// answer is the form with 422, above its heading one alert with what was not done and the count of
+/// exactly the refused boxes, and each refused box, and no other, marked with its own line under
+/// it, a line that stands nowhere else. The page has no rooms and no trail, sets no cookie, and
+/// nothing is hashed or written.
+///
+/// Proves: SPEC decisions 105 and 279 with INV-28: a set-up refused in one box, each of the six in turn, and in two, three, four, five and six answers 422 with one alert above the heading that says Not set up. and counts exactly the refused boxes, each line once and under its own box, aria-invalid on those boxes and no other, no rooms, and nothing written
+#[tokio::test]
+async fn a_refused_set_up_counts_one_to_six_boxes() {
+    const BOXES: [(&str, &str); 6] = [
+        ("book_name", "Type a name."),
+        ("currency", "Pick a currency from the list."),
+        ("username", "A name cannot hold a colon (:). Use a dash."),
+        ("display_name", "A name cannot hold the sign ›. Use a dash."),
+        ("password", "Too short. Use at least 10 characters."),
+        ("password_again", "The two passwords differ."),
+    ];
+    const COUNTS: [&str; 6] = [
+        "Not set up. One box needs a change.",
+        "Not set up. Two boxes need a change.",
+        "Not set up. Three boxes need a change.",
+        "Not set up. Four boxes need a change.",
+        "Not set up. Five boxes need a change.",
+        "Not set up. Six boxes need a change.",
+    ];
+    let app = App::start().await;
+    let hashes_before = app.work.hashes();
+    for chosen in 1_usize..64 {
+        let refused: Vec<(&str, &str)> = BOXES
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| chosen & (1 << index) != 0)
+            .map(|(_, named)| named)
+            .collect();
+        let is_refused = |name: &str| refused.iter().any(|(refused, _)| *refused == name);
+        let mut form = good_form();
+        for (name, value) in [
+            ("book_name", "   "),
+            ("currency", "cad"),
+            ("username", "sam:home"),
+            ("display_name", "Sam › Alex"),
+        ] {
+            if is_refused(name) {
+                form = with(form, name, value);
+            }
+        }
+        if is_refused("password") {
+            form = with(form, "password", "123456789");
+            form = with(form, "password_again", "123456789");
+        }
+        if is_refused("password_again") {
+            form = with(form, "password_again", "another word 5");
+        }
+        let names: Vec<&str> = refused.iter().map(|(name, _)| *name).collect();
+        let what = format!("a set-up refused in {names:?}");
+
+        let reply = app.client().post("/setup", &form).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of {what}"
+        );
+        assert_one_alert(&reply, COUNTS[refused.len() - 1], &what);
+        let expected: Vec<(String, String)> = refused
+            .iter()
+            .map(|(name, line)| ((*name).to_owned(), (*line).to_owned()))
+            .collect();
+        assert_eq!(reply.refused_boxes(), expected, "the boxes of {what}");
+        for (_, line) in &refused {
+            assert_eq!(
+                reply.text().matches(line).count(),
+                1,
+                "how often {what} says {line:?}:\n{}",
+                reply.body
+            );
+        }
+        for absent in ["<nav", r#"<div class="shell">"#, r#"href="/account""#] {
+            assert!(
+                !reply.body.contains(absent),
+                "{what} carries {absent:?}, though the page has no rooms:\n{}",
+                reply.body
+            );
+        }
+        assert!(
+            reply.set_cookies().is_empty(),
+            "{what} sets a cookie: {:?}",
+            reply.set_cookies()
+        );
+    }
+    assert_eq!(
+        app.work.hashes(),
+        hashes_before,
+        "hashes made by the refused set-ups"
+    );
+    assert_nothing_written(&app, "after the refused set-ups").await;
+}
+
 /// A form with one problem (a password of nine characters, typed the same twice) is refused with
 /// that one problem and no other, and keeps everything else that was typed: the book name, the
 /// currency chosen, the username, the display name and the tick box as it was sent, here not
-/// ticked. A currency that is not in the list, which only a changed form can send, is named, and
-/// the list is back on CAD.
+/// ticked. A currency that is not in the list, which only a changed form can send, is refused under
+/// its box, and the list is back on CAD.
 ///
 /// Proves: decision 105 (a refused form names only the problem it has; what was typed is kept),
 /// decision 107 (a password of nine characters is refused).
@@ -491,9 +636,7 @@ async fn a_refused_set_up_keeps_what_was_typed() {
         StatusCode::UNPROCESSABLE_ENTITY,
         "status of a set-up with a currency that is not in the list"
     );
-    let unknown = Refusal::UnknownCurrency {
-        typed: String::from("cad"),
-    };
+    let unknown = Refusal::UnknownCurrency;
     assert!(
         reply.shows(&unknown.to_string()),
         "the unknown currency's problem is not shown:\n{}",
@@ -550,11 +693,13 @@ async fn the_set_up_password_is_taken_as_typed() {
 
 /// Once a user exists, `/setup` answers 404 with the short page that says Nage is already
 /// set up and has a button to the sign-in page: to a GET and to a POST of a form that would
-/// otherwise be accepted, without a session and with one. The POST changes nothing: the
+/// otherwise be accepted, without a session and with one, and without rooms to either, since no
+/// page of the way in learns who is signed in. The POST changes nothing: the
 /// book keeps its name and its currency, no second user appears, and no session is created.
 ///
 /// Proves: SPEC 5.3 (`/setup` returns 404 once any user exists), decision 105 (the closed
-/// page), INV-5 (a second set-up cannot change the currency).
+/// page), decision 277 (no rooms on it, also with a session), INV-5 (a second set-up cannot
+/// change the currency).
 #[tokio::test]
 async fn set_up_is_closed_once_a_user_exists() {
     let app = App::with_book().await;
@@ -646,6 +791,8 @@ async fn the_second_of_two_set_ups_gets_the_closed_page_and_no_session() {
     let mut second = app.client();
     let first_form = good_form();
     let second_form = with(good_form(), "username", "alex");
+    // The second set-up needs a permit while the first holds one.
+    let alone = alone_at_a_gate().await;
     let (first_reply, second_reply, ()) = tokio::join!(
         first.post("/setup", &first_form),
         second.post("/setup", &second_form),
@@ -654,6 +801,7 @@ async fn the_second_of_two_set_ups_gets_the_closed_page_and_no_session() {
             gate.open();
         }
     );
+    drop(alone);
 
     let (won, lost, winner) = if first_reply.status == StatusCode::SEE_OTHER {
         (first_reply, second_reply, ADMIN)
@@ -780,8 +928,8 @@ async fn a_colon_in_any_name_is_refused_under_its_box() {
             reply.body
         );
         assert!(
-            reply.shows(&Refusal::SetupNotDone.to_string()),
-            "the form with {typed:?} in {name} does not show the notice:\n{}",
+            reply.shows(&not_set_up(1)),
+            "the form with {typed:?} in {name} does not say at its top that one box needs a change:\n{}",
             reply.body
         );
         let html = &reply.body;
@@ -807,10 +955,13 @@ async fn a_colon_in_any_name_is_refused_under_its_box() {
 /// A password the hasher refuses by one of its rules, although the page's own check let it
 /// pass, is the form's refusal: 422 with the rule's message under the password box, between
 /// it and the second password box and nowhere after that box, and nothing written; never a
-/// failure of the server.
+/// failure of the server. The change-password form refuses such a new password the same way:
+/// 422, one box counted at its top, the message under the new password's box alone, and the user
+/// as stored.
 ///
 /// Proves: decision 107 (a password that breaks a rule is the form's refusal), decision 105
-/// (a problem with one box under that box).
+/// (a problem with one box under that box), decisions 112 and 279 (the same on the
+/// change-password form, its one refused box counted).
 #[tokio::test]
 async fn a_password_the_hasher_refuses_is_shown_under_its_box() {
     let refused = "refused by the hasher";
@@ -863,4 +1014,36 @@ async fn a_password_the_hasher_refuses_is_shown_under_its_box() {
         "the refusal of the hasher is under the second password box:\n{html}"
     );
     assert_nothing_written(&app, "after a set-up whose password the hasher refuses").await;
+
+    app.set_up().await;
+    let before = app.credentials(ADMIN).await;
+    let mut client = app.signed_in(ADMIN, PASSWORD).await;
+    let reply = client
+        .post(
+            "/account/password",
+            &[
+                ("current_password", PASSWORD),
+                ("new_password", refused),
+                ("new_password_again", refused),
+            ],
+        )
+        .await;
+    let what = "a change whose new password the hasher refuses";
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "status of {what}:\n{}",
+        reply.body
+    );
+    assert_one_alert(&reply, "Not saved. One box needs a change.", what);
+    assert_eq!(
+        reply.refused_boxes(),
+        [(String::from("new_password"), message)],
+        "the boxes of {what}"
+    );
+    assert_eq!(
+        app.credentials(ADMIN).await,
+        before,
+        "the user after {what}"
+    );
 }

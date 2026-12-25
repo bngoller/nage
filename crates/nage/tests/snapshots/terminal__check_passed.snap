@@ -5,7 +5,7 @@ expression: transcript
 $ nage check --data-dir /srv/nage/data
 [stdout]
 Success: The book passed every check.
-  Checked: 10 rules and the links between rows
+  Checked: 11 rules and the links between rows
   Database: /srv/nage/data/nage.sqlite
 [stderr]
 [exit] 0

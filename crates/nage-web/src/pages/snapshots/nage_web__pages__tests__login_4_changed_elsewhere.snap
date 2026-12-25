@@ -1,13 +1,10 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "page(\"\", None, alert(Refusal::PasswordChangedElsewhere))"
+expression: "page(\"\", alert(Refusal::PasswordChangedElsewhere))"
 ---
-Browser tab: Nage
-Nage
+>> New password not saved. Your password was changed or reset elsewhere a moment ago. Sign in with the password from that change. <<
 
->> Your password was not changed because it was changed or reset somewhere else a moment ago. Sign in with the password that is valid now, then change it if you still want to. <<
-
-# Sign in to Nage
+# Sign in
 
 Username
 [ ________________________ ]

@@ -27,7 +27,7 @@
 <h1>Home</h1>
 {% match home.balances %}
 {% when Some with (balances) %}
-<p>Balances at the end of {{ home.as_of }}.</p>
+<p>Balances at the end of {{ self.balances_day() }}.</p>
 <div class="balance-sections">
 {% call section(balances.assets) %}{% endcall %}
 {% call section(balances.liabilities) %}{% endcall %}

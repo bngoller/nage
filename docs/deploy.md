@@ -59,8 +59,8 @@ docker compose up -d
 ```text
 $ docker compose logs --no-log-prefix nage
 2026-12-01T20:15:03Z  INFO starting version=0.2.0 bind=0.0.0.0:8787 data_dir=/data tz=Etc/UTC tz_source=TZ log=info trust_proxy=true
-2026-12-01T20:15:03Z  INFO database ready path=/data/nage.sqlite applied=0 schema_version=2
-2026-12-01T20:15:03Z  INFO check ok rules=10
+2026-12-01T20:15:03Z  INFO database ready path=/data/nage.sqlite applied=0 schema_version=3
+2026-12-01T20:15:03Z  INFO check ok rules=11
 2026-12-01T20:15:04Z  INFO listening on http://0.0.0.0:8787
 ```
 
@@ -126,7 +126,7 @@ third the sign-in cookie isn't marked `Secure`.
 
 ### When a form is refused
 
-The page says "This form was not accepted" and the log shows `status=403`. Check that the first log
+The page says "Form not accepted" and the log shows `status=403`. Check that the first log
 line ends with `trust_proxy=true` and that the proxy passes on the name your browser shows.
 
 ### When the page doesn't load
@@ -143,7 +143,7 @@ Success: alex (Alex) was added.
 What now: Tell alex the password; alex can sign in now and change it afterwards.
 ```
 
-Nage asks for alex's password twice first. Alex changes it after signing in (Menu, Change password).
+Nage asks for alex's password twice first. Alex changes it after signing in (their name or initial, then Change password).
 
 ## Reset a password
 
@@ -191,9 +191,9 @@ Change the version at the end of the `image:` line in `compose.yaml`. To see wha
 
 ```text
 $ docker compose run --rm nage migrate --dry-run
-Success: 1 change is waiting; nothing was changed.
-  Waiting: 0002
-  Database version: 1 (this Nage expects 2)
+Success: 2 changes are waiting; nothing was changed.
+  Waiting: 0002, 0003
+  Database version: 1 (this Nage expects 3)
   Backup: would be written to /data/backups/
 What now: Run nage migrate without --dry-run, or start the server.
 ```
@@ -203,7 +203,7 @@ When nothing waits:
 ```text
 $ docker compose run --rm nage migrate --dry-run
 Success: Nothing is waiting; nothing was changed.
-  Database version: 2
+  Database version: 3
 ```
 
 Then:
@@ -217,7 +217,7 @@ docker compose up -d
 $ docker compose logs --no-log-prefix nage
 2026-12-01T20:15:03Z  INFO starting version=0.2.0 bind=0.0.0.0:8787 data_dir=/data tz=Etc/UTC tz_source=TZ log=info trust_proxy=true
 2026-12-01T20:15:03Z  INFO backup written path=/data/backups/2026-12-01T20-15-03Z-pre-migrate-0001-to-0.2.0.sqlite
-2026-12-01T20:15:03Z  INFO database ready path=/data/nage.sqlite applied=1 schema_version=2
+2026-12-01T20:15:03Z  INFO database ready path=/data/nage.sqlite applied=2 schema_version=3
 2026-12-01T20:15:03Z  INFO check skipped: no book is set up yet
 2026-12-01T20:15:04Z  INFO listening on http://0.0.0.0:8787
 ```
@@ -263,7 +263,7 @@ fine. Anything entered after the backup was made isn't in it.
 ```text
 $ docker compose exec nage nage check
 Success: The book passed every check.
-  Checked: 10 rules and the links between rows
+  Checked: 11 rules and the links between rows
   Database: /data/nage.sqlite
 ```
 
@@ -412,8 +412,8 @@ examples of each line, not one real start:
 2026-12-01T20:15:03Z  INFO starting version=0.2.0 bind=0.0.0.0:8787 data_dir=/data tz=Etc/UTC tz_source=TZ log=info trust_proxy=true
 2026-12-01T20:15:03Z  INFO backup written path=/data/backups/2026-12-01T20-15-03Z-pre-migrate-0001-to-0.2.0.sqlite
 2026-12-01T20:15:03Z  INFO older backup removed path=/data/backups/2026-01-01T00-00-00Z-pre-migrate-0001-to-0.2.0.sqlite
-2026-12-01T20:15:03Z  INFO database ready path=/data/nage.sqlite applied=0 schema_version=2
-2026-12-01T20:15:03Z  INFO check ok rules=10
+2026-12-01T20:15:03Z  INFO database ready path=/data/nage.sqlite applied=0 schema_version=3
+2026-12-01T20:15:03Z  INFO check ok rules=11
 2026-12-01T20:15:03Z  INFO check skipped: no book is set up yet
 2026-12-01T20:15:03Z ERROR check failed problems=2
 2026-12-01T20:15:03Z ERROR check: FK postings row 2 references a missing accounts row

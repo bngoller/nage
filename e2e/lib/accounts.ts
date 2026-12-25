@@ -72,8 +72,9 @@ export async function send(page: Page, button: Locator): Promise<number> {
 
 /**
  * Creates an account or a category named `name` under `section` through the create form, inside
- * the place written in full as `inside` when one is given, and returns the address of its page,
- * which the form leads to.
+ * the place `inside` when one is given, written as a line of the form's Inside list writes it
+ * (SPEC decision 273: without the section's name, the parts parted by the angle, as Savings ›
+ * Holiday fund), and returns the address of its page, which the form leads to.
  */
 export async function create(page: Page, section: Section, name: string, inside?: string): Promise<string> {
     await page.goto(`/accounts/new?under=${section}`);
@@ -81,7 +82,7 @@ export async function create(page: Page, section: Section, name: string, inside?
     if (inside !== undefined) {
         await page.getByLabel('Inside', { exact: true }).selectOption({ label: inside });
     }
-    const status = await send(page, page.getByRole('button', { name: /^Create (account|category)$/ }));
+    const status = await send(page, page.getByRole('button', { name: 'Create', exact: true }));
     expect(status, `the create form of ${name} answers with the way to its page`).toBe(303);
     await expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
     return accountPath(page);
@@ -100,14 +101,14 @@ export async function archivedCount(page: Page): Promise<number> {
 }
 
 /**
- * Archives the account or category at `path` through its confirmation and checks that its page
- * says so in the word of its section (decision 129); the caller holds the archive lock.
+ * Archives the account or category named `name` at `path` through its confirmation and checks
+ * that its page says so by the name it has (SPEC decision 276); the caller holds the archive lock.
  */
-export async function archive(page: Page, path: string, word: 'account' | 'category'): Promise<void> {
+export async function archive(page: Page, path: string, name: string): Promise<void> {
     await page.goto(`${path}/archive`);
     const status = await send(page, page.getByRole('button', { name: 'Archive', exact: true }));
     expect(status, 'the archive answers with the way to the account page').toBe(303);
-    await expect(notice(page)).toHaveText(`This ${word} was archived.`);
+    await expect(notice(page)).toHaveText(`${name} archived.`);
 }
 
 /** How long a test waits for the archive lock, and when a lock is taken as left by a killed run. */

@@ -2,27 +2,24 @@
 source: crates/nage-web/src/pages/tests.rs
 expression: "rendered(&new_page(assets_form(), typed, notice, problems))"
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > New account
 
->> The account was not created, because some of the boxes below need a change. Each one says what to change; then send the form again. <<
+>> Not created. One box needs a change. <<
 
 # New account under Assets
 
 Name
 [ checking________________ ]
-  ! The account was not created because Assets already holds one named Checking. Capitals and extra spaces do not count, and archived ones count too. Choose another name.
+  ! Assets already has Checking · Sam. Capitals and extra spaces do not count. Pick another name or owner.
 
 Inside
-[ Directly under Assets v ]
-  choices: Directly under Assets | Assets:Cash | Assets:Checking | Assets:Savings | Assets:Savings:Emergency fund | Assets:Savings:Holiday fund
+[ Assets v ]
+  choices: Assets | Cash · Alex | Checking · Sam | Savings | Savings › Emergency fund | Savings › Holiday fund · Alex
 
 Owner
 [ Sam v ]
   choices: Joint | Alex | Sam
 
-( Create account )
+( Create )
 
--> Back to Accounts
+( Cancel )

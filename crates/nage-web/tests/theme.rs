@@ -1,7 +1,7 @@
 //! The appearance switch through the router (milestone 2 slice 6a): `POST /theme` behind the
 //! session rule and the Origin check, the `nage_theme` cookie it sets or removes, the way back
-//! to the page the form came from, the refusal of a choice the menu does not offer, and the
-//! palette every page wears from that cookie.
+//! to the page the form came from (the page behind the name, decision 278), the refusal of a
+//! choice Nage does not offer, and the palette every page wears from that cookie.
 
 mod common;
 
@@ -14,7 +14,8 @@ use nage_web::messages::Refusal;
 use tower::ServiceExt as _;
 
 use common::app::{
-    ADMIN, App, Client, HOST, Options, PASSWORD, Reply, Req, SESSION_COOKIE, attribute, form_body,
+    ADMIN, App, Client, HOST, Options, PASSWORD, Reply, Req, SESSION_COOKIE, attribute, control,
+    form_body,
 };
 use common::start_tags;
 
@@ -29,7 +30,7 @@ const KEPT: [&str; 4] = ["HttpOnly", "Max-Age=31536000", "Path=/", "SameSite=Lax
 const REMOVED: [&str; 4] = ["HttpOnly", "Max-Age=0", "Path=/", "SameSite=Lax"];
 
 /// The heading of the 403 page, which the refusal of an unknown appearance shares.
-const NOT_ACCEPTED: &str = "This form was not accepted";
+const NOT_ACCEPTED: &str = "Form not accepted";
 
 /// A text no page of Nage contains, to look for in a page after sending it in the cookie.
 const MARKER: &str = "nwq7zmarker";
@@ -94,7 +95,7 @@ async fn get_with_raw_cookie(app: &App, uri: &str, cookie: &[u8]) -> Reply {
     }
 }
 
-/// Posts the appearance form with `theme` and `back`, as the menu's buttons send it.
+/// Posts the appearance form with `theme` and `back`, as the group's buttons send it.
 async fn choose(client: &mut Client, theme: &str, back: &str) -> Reply {
     client
         .post("/theme", &[("theme", theme), ("back", back)])
@@ -119,18 +120,7 @@ fn palette(reply: &Reply) -> Option<String> {
     attribute(tags[0], "data-theme")
 }
 
-/// The value of every hidden field `back` of the page, unescaped, in the order of the page.
-fn backs(reply: &Reply) -> Vec<String> {
-    start_tags(&reply.body, "<input")
-        .into_iter()
-        .filter(|tag| tag.contains(r#"name="back""#))
-        .map(|tag| {
-            attribute(tag, "value").unwrap_or_else(|| panic!("the field back has no value: {tag}"))
-        })
-        .collect()
-}
-
-/// The menu's appearance buttons, in the order of the page: each button's `value` and its
+/// The appearance buttons of the page, in its order: each button's `value` and its
 /// `aria-pressed`.
 fn appearance_buttons(reply: &Reply) -> Vec<(String, String)> {
     start_tags(&reply.body, "<button")
@@ -310,14 +300,14 @@ async fn the_appearance_cookie_is_secure_by_the_session_cookies_rule() {
 
 /// A readable value of `theme` other than the three, an empty or missing one, another case
 /// of letters and extra spaces included, is refused with 422 and the refusal page: the 403's
-/// heading, the sentence of `Refusal::UnknownTheme` and the button back to Nage, the mark and
-/// the name not a link, and no menu; it sets no appearance cookie and writes nothing. A body
+/// heading, the sentence of `Refusal::UnknownTheme` and the button Home, the mark and
+/// the name not a link, and no rooms; it sets no appearance cookie and writes nothing. A body
 /// that cannot be read as a form, the field `theme` named twice or another content type, gets
 /// the bare answer the older forms give for the same fault, and sets no appearance cookie.
 ///
-/// Proves: decision 124, decision 102 and INV-28: a readable value of theme other than the three is refused with 422 and the refusal page, which carries the mark and the name, not a link, and no menu; a form that cannot be read (the field theme named twice, another content type) gets the bare answer of forms::unreadable; neither sets an appearance cookie
+/// Proves: decision 124, decision 102 and INV-28: a readable value of theme other than the three is refused with 422 and the refusal page, which carries the mark and the name, not a link, and no rooms; a form that cannot be read (the field theme named twice, another content type) gets the bare answer of forms::unreadable; neither sets an appearance cookie
 #[tokio::test]
-async fn a_choice_the_menu_does_not_offer_is_refused_and_changes_nothing() {
+async fn a_choice_the_page_does_not_offer_is_refused_and_changes_nothing() {
     let (app, mut client) = signed_in().await;
     let sessions = app.session_rows().await;
     let refused = [
@@ -395,7 +385,7 @@ async fn a_choice_the_menu_does_not_offer_is_refused_and_changes_nothing() {
     assert_eq!(palette(&page), None, "data-theme after the refused forms");
 }
 
-/// Asserts that `reply` is the 422 refusal of an appearance the menu does not offer.
+/// Asserts that `reply` is the 422 refusal of an appearance Nage does not offer.
 fn assert_refused(reply: &Reply, what: &str) {
     assert_eq!(
         reply.status,
@@ -414,8 +404,10 @@ fn assert_refused(reply: &Reply, what: &str) {
         reply.body
     );
     assert!(
-        reply.shows("Back to Nage"),
-        "{what} has no way back to Nage:\n{}",
+        reply
+            .body
+            .contains(r#"<button type="submit">Home</button>"#),
+        "{what} has no button Home:\n{}",
         reply.body
     );
     assert!(
@@ -424,10 +416,14 @@ fn assert_refused(reply: &Reply, what: &str) {
         "{what} does not carry the mark and the name as no link:\n{}",
         reply.body
     );
-    for menu in [r#"action="/theme""#, r#"action="/logout""#, "Signed in as"] {
+    for shell in [
+        r#"action="/theme""#,
+        r#"action="/logout""#,
+        r#"href="/account""#,
+    ] {
         assert!(
-            !reply.body.contains(menu),
-            "{what} carries the menu ({menu}):\n{}",
+            !reply.body.contains(shell),
+            "{what} carries the shell ({shell}):\n{}",
             reply.body
         );
     }
@@ -527,99 +523,6 @@ async fn the_way_back_is_a_path_on_this_site_or_the_home_page() {
         [(String::from("dark"), owned(&KEPT))],
         "the appearance cookie of a choice without the field back"
     );
-}
-
-/// The appearance form on a page asked for at an address with a query holds that path and
-/// query in `back`, escaped like any text, in both copies of the menu; the choice sent from it
-/// lands on that address again. The 422 page of a refused change of password and the 429 page
-/// of a paused one hold the change-password page's own address in `back` in both copies,
-/// never the home page.
-///
-/// Proves: decision 124: the form on a page asked for at an address with a query holds that path and query in back, in both copies of the menu, and the choice sent from it lands on that address again
-#[tokio::test]
-async fn the_choice_returns_to_the_page_the_form_stands_on() {
-    let (_app, mut client) = signed_in().await;
-    for address in [
-        "/account/password?a=1&b=%3Cx%3E",
-        "/?view=all",
-        "/",
-        "/account/password",
-    ] {
-        let page = client.get(address).await;
-        assert_eq!(page.status, StatusCode::OK, "status of {address}");
-        assert_eq!(
-            backs(&page),
-            [address, address],
-            "the field back on {address}"
-        );
-        if address.contains('&') {
-            assert!(
-                !page.body.contains("?a=1&b="),
-                "the field back on {address} is not escaped:\n{}",
-                page.body
-            );
-        }
-        let back = backs(&page).remove(0);
-        let reply = choose(&mut client, "light", &back).await;
-        assert_sent_to(&reply, address, &format!("the choice sent from {address}"));
-    }
-
-    let address = "/account/password";
-    let wrong = [
-        ("current_password", "not the password 1"),
-        ("new_password", "tulip window 99"),
-        ("new_password_again", "tulip window 99"),
-    ];
-    for number in 1..=6 {
-        let reply = client.post(address, &wrong).await;
-        let (status, what) = if number <= 5 {
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                format!("the 422 page of refused change {number}"),
-            )
-        } else {
-            (
-                StatusCode::TOO_MANY_REQUESTS,
-                String::from("the 429 page of a paused change"),
-            )
-        };
-        assert_eq!(reply.status, status, "status of {what}:\n{}", reply.body);
-        assert_eq!(
-            backs(&reply),
-            [address, address],
-            "the field back on {what}"
-        );
-    }
-}
-
-/// On the page for an unknown address `back` holds `/` in both copies of the menu, the page
-/// holds neither the address nor its query, and the choice sent from it lands on `/`.
-///
-/// Proves: decision 124 with decision 118: on the page for an unknown address back holds / in both copies of the menu and the page holds neither the address nor its query, and the choice sent from it lands on /
-#[tokio::test]
-async fn the_form_on_the_page_for_an_unknown_address_leads_home() {
-    let (_app, mut client) = signed_in().await;
-    let page = client.get("/no/such/nwqplace?nwqquery=1").await;
-    assert_eq!(
-        page.status,
-        StatusCode::NOT_FOUND,
-        "status of the unknown address"
-    );
-    assert_eq!(
-        backs(&page),
-        ["/", "/"],
-        "the field back on the unknown address"
-    );
-    for part in ["nwqplace", "nwqquery", "no/such"] {
-        assert!(
-            !page.body.contains(part),
-            "the page for an unknown address holds {part:?}:\n{}",
-            page.body
-        );
-    }
-    let back = backs(&page).remove(0);
-    let reply = choose(&mut client, "dark", &back).await;
-    assert_sent_to(&reply, "/", "the choice sent from the unknown address");
 }
 
 /// `POST /theme` sits behind the session rule and the Origin check. As a control, the form
@@ -856,7 +759,7 @@ async fn every_page_wears_the_palette_its_cookie_names() {
 
 /// A cookie value that is a marker no page contains, and one with markup characters, appear
 /// nowhere in the page; those and `automatic`, the empty value, `Light`, `DARK`, `light`
-/// followed by a space, and a missing cookie set no `data-theme`, and the menu marks Automatic.
+/// followed by a space, and a missing cookie set no `data-theme`.
 ///
 /// Proves: decision 124: a cookie value that is a marker no page contains, and one with markup characters, appear nowhere in the page; automatic, the empty value, Light, DARK, light followed by a space and a missing cookie set no data-theme
 #[tokio::test]
@@ -912,36 +815,25 @@ async fn an_unknown_or_missing_palette_means_automatic_and_is_never_echoed() {
                 reply.body
             );
             assert_no_theme_cookie(reply, what);
-            for (choice, pressed) in appearance_buttons(reply) {
-                let expected = if choice == "automatic" {
-                    "true"
-                } else {
-                    "false"
-                };
-                assert_eq!(
-                    pressed, expected,
-                    "aria-pressed of {choice} on {what} with {value:?}"
-                );
-            }
         }
     }
 }
 
-/// The menu's three buttons, in both copies of the menu, carry `aria-pressed="true"` on the
-/// choice in force and `"false"` on the other two: Automatic without a cookie, Light and Dark
-/// with theirs, on every page that carries the menu. The cookie is found by its whole name
+/// The home page, the change-password page and the page for an unknown address wear the choice
+/// in force, no `data-theme` for Automatic, and hold no appearance button: the group stands on
+/// the page behind the name alone. The cookie is found by its whole name
 /// wherever it stands in the `Cookie` header, after the session's or after a cookie whose
 /// name only begins with `nage_theme`, and in a second `Cookie` header beside the one that
 /// holds the session's, after a tab as after a space; a cookie whose name only begins or only
 /// ends with `nage_theme`, whose name is `nage_theme` only after or only before a no-break
 /// space, or whose value holds `nage_theme=dark`, decides nothing; of two `nage_theme` cookies
-/// in one header the first decides the palette and the pressed button (decision 124's known
+/// in one header the first decides the palette (decision 124's known
 /// limit), even when its value is unknown or empty, which means Automatic; and of two `Cookie`
 /// headers that each name `nage_theme`, the first header's cookie decides.
 ///
-/// Proves: decision 124: aria-pressed true on the choice in force and false on the other two, in both copies of the menu
+/// Proves: decision 124 with decision 278: the palette is the one the first nage_theme cookie names, found by its whole name wherever it stands, and no page but the one behind the name holds an appearance button
 #[tokio::test]
-async fn the_menu_marks_the_choice_in_force() {
+async fn a_page_wears_the_choice_the_first_appearance_cookie_names() {
     let (_app, mut client) = signed_in().await;
     for (cookie, in_force) in [
         (None, "automatic"),
@@ -952,11 +844,12 @@ async fn the_menu_marks_the_choice_in_force() {
         for address in ["/", "/account/password", "/no/such/page"] {
             let reply = get_with(&mut client, address, cookie).await;
             let what = format!("{address} with the cookie {cookie:?}");
-            assert_eq!(
-                appearance_buttons(&reply),
-                pressed_in_order(in_force),
-                "the appearance buttons of {what}"
-            );
+            let status = if address == "/no/such/page" {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            assert_wears(&reply, status, in_force, &what);
         }
     }
 
@@ -1010,7 +903,7 @@ async fn the_menu_marks_the_choice_in_force() {
     ] {
         let reply = client.send(Req::get("/").header("cookie", &cookies)).await;
         let what = format!("/ with the Cookie header {cookies:?}");
-        assert_marks(&reply, in_force, &what);
+        assert_wears(&reply, StatusCode::OK, in_force, &what);
     }
 
     for (theme, in_force) in [("dark", "dark"), ("light", "light")] {
@@ -1022,7 +915,7 @@ async fn the_menu_marks_the_choice_in_force() {
             )
             .await;
         let what = format!("/ with {THEME_COOKIE}={theme} in a second Cookie header");
-        assert_marks(&reply, in_force, &what);
+        assert_wears(&reply, StatusCode::OK, in_force, &what);
     }
 
     let reply = client
@@ -1038,7 +931,7 @@ async fn the_menu_marks_the_choice_in_force() {
     let what = format!(
         "/ with {THEME_COOKIE}=dark in the first Cookie header and {THEME_COOKIE}=light in a later one"
     );
-    assert_marks(&reply, "dark", &what);
+    assert_wears(&reply, StatusCode::OK, "dark", &what);
 
     for disguised in [
         format!("\u{a0}{THEME_COOKIE}=light; {THEME_COOKIE}=dark"),
@@ -1052,14 +945,164 @@ async fn the_menu_marks_the_choice_in_force() {
             )
             .await;
         let what = format!("/ with the second Cookie header {disguised:?}");
-        assert_marks(&reply, "dark", &what);
+        assert_wears(&reply, StatusCode::OK, "dark", &what);
     }
 }
 
-/// Asserts that `reply` is a page of the menu that wears `in_force` (`data-theme`, none for
-/// Automatic) and marks it as the choice in force in both copies of the menu.
-fn assert_marks(reply: &Reply, in_force: &str, what: &str) {
-    assert_eq!(reply.status, StatusCode::OK, "status of {what}");
+/// The one appearance form of `page`, which posts to `/theme`: what stands between its start tag
+/// and its end tag. Panics unless the page has exactly one.
+fn appearance_form(page: &Reply) -> &str {
+    let forms: Vec<&str> = start_tags(&page.body, "<form")
+        .into_iter()
+        .filter(|tag| tag.contains(r#"action="/theme""#))
+        .collect();
+    assert!(
+        forms.len() == 1 && forms[0].contains(r#"method="post""#),
+        "the appearance forms of the page: {forms:?}\n{}",
+        page.body
+    );
+    page.body
+        .split(forms[0])
+        .nth(1)
+        .and_then(|rest| rest.split("</form>").next())
+        .unwrap_or_default()
+}
+
+/// The appearance form of the page behind the name, sent as a browser sends it with each of its
+/// three buttons, keeps the choice (Automatic removes it) and lands on the page again, which wears
+/// it. The form's `back` is `/account` itself, also on a page asked for with a query, whose text
+/// the page never holds. The same form with `back` changed by hand to another site's address keeps
+/// the choice and leads to the home page.
+///
+/// Proves: SPEC decisions 124 and 278: the one appearance form of /account holds /account in back, also when the page was asked for with a query, a choice sent from it keeps the cookie and lands on the page again, which wears it, and the same form with a back that names another site leads to the home page
+#[tokio::test]
+async fn the_appearance_chosen_on_the_page_behind_the_name_returns_there() {
+    let (_app, mut client) = signed_in().await;
+    for address in [
+        "/account",
+        "/account?view=nwq7zmarker&back=//elsewhere.test",
+    ] {
+        let page = client.get(address).await;
+        assert_eq!(page.status, StatusCode::OK, "status of {address}");
+        assert!(
+            !page.body.contains(MARKER) && !page.body.contains("elsewhere.test"),
+            "{address} writes its query into the page:\n{}",
+            page.body
+        );
+        let back = attribute(control(appearance_form(&page), "back"), "value");
+        assert_eq!(back.as_deref(), Some("/account"), "back on {address}");
+        let choices: Vec<String> = appearance_buttons(&page)
+            .into_iter()
+            .map(|(value, _)| value)
+            .collect();
+        assert_eq!(choices.len(), 3, "the choices of {address}: {choices:?}");
+        for choice in &choices {
+            let what = format!("choosing {choice} on {address}");
+            let reply = choose(&mut client, choice, back.as_deref().unwrap_or_default()).await;
+            assert_sent_to(&reply, "/account", &what);
+            let in_force = (choice != "automatic").then_some(choice.as_str());
+            let kept = match in_force {
+                Some(theme) => (theme.to_owned(), owned(&KEPT)),
+                None => (String::new(), owned(&REMOVED)),
+            };
+            assert_eq!(
+                theme_cookies(&reply),
+                [kept],
+                "the appearance cookie of {what}"
+            );
+            let landed = get_with(&mut client, "/account", in_force).await;
+            assert_eq!(landed.status, StatusCode::OK, "status after {what}");
+            assert_eq!(
+                palette(&landed).as_deref(),
+                in_force,
+                "data-theme after {what}"
+            );
+        }
+    }
+    for back in [
+        "https://elsewhere.test/account",
+        "//elsewhere.test/account",
+        "/\\elsewhere.test/account",
+    ] {
+        let reply = choose(&mut client, "dark", back).await;
+        let what = format!("the form with back changed to {back:?}");
+        assert_sent_to(&reply, "/", &what);
+        assert_eq!(
+            theme_cookies(&reply),
+            [(String::from("dark"), owned(&KEPT))],
+            "the appearance cookie of {what}"
+        );
+    }
+}
+
+/// The Appearance group of the page behind the name is one hidden field, `back`, and three
+/// buttons, Automatic, Light and Dark in that order, which send `automatic`, `light` and `dark`;
+/// the one in force is marked as pressed and the other two are not. Without the cookie, and with a
+/// value Nage does not know, that is Automatic.
+///
+/// Proves: SPEC decisions 124 and 278: the group on /account has one hidden field and three buttons that send automatic, light and dark in that order, with aria-pressed true on the choice in force and false on the other two, Automatic without a cookie and with an unknown value
+#[tokio::test]
+async fn the_page_behind_the_name_marks_the_choice_in_force() {
+    let (_app, mut client) = signed_in().await;
+    for (cookie, in_force) in [
+        (None, "automatic"),
+        (Some("light"), "light"),
+        (Some("dark"), "dark"),
+        (Some("automatic"), "automatic"),
+        (Some("sepia"), "automatic"),
+        (Some("Dark"), "automatic"),
+        (Some(""), "automatic"),
+    ] {
+        let what = format!("/account with the cookie {cookie:?}");
+        let page = get_with(&mut client, "/account", cookie).await;
+        assert_eq!(page.status, StatusCode::OK, "status of {what}");
+        assert_eq!(
+            palette(&page).as_deref(),
+            (in_force != "automatic").then_some(in_force),
+            "data-theme of {what}"
+        );
+        let expected: Vec<(String, String)> = ["automatic", "light", "dark"]
+            .into_iter()
+            .map(|value| (value.to_owned(), (value == in_force).to_string()))
+            .collect();
+        assert_eq!(
+            appearance_buttons(&page),
+            expected,
+            "the appearance buttons of {what}"
+        );
+
+        let form = appearance_form(&page);
+        let fields = start_tags(form, "<input");
+        assert!(
+            fields.len() == 1
+                && fields[0].contains(r#"type="hidden""#)
+                && fields[0].contains(r#"name="back""#),
+            "the fields of the appearance form of {what}: {fields:?}"
+        );
+        let labels: Vec<&str> = form
+            .split("<button")
+            .skip(1)
+            .filter_map(|button| button.split_once('>'))
+            .map(|(_, rest)| rest.split("</button>").next().unwrap_or_default())
+            .collect();
+        assert_eq!(
+            labels,
+            ["Automatic", "Light", "Dark"],
+            "the words on the appearance buttons of {what}"
+        );
+        assert!(
+            start_tags(form, "<button")
+                .iter()
+                .all(|tag| tag.contains(r#"type="submit""#) && tag.contains(r#"name="theme""#)),
+            "a button of the appearance form of {what} sends no choice:\n{form}"
+        );
+    }
+}
+
+/// Asserts that `reply` is a page with `status` that wears `in_force` (`data-theme`, none for
+/// Automatic) and holds no appearance button.
+fn assert_wears(reply: &Reply, status: StatusCode, in_force: &str, what: &str) {
+    assert_eq!(reply.status, status, "status of {what}");
     assert_eq!(
         palette(reply).as_deref(),
         (in_force != "automatic").then_some(in_force),
@@ -1067,21 +1110,7 @@ fn assert_marks(reply: &Reply, in_force: &str, what: &str) {
     );
     assert_eq!(
         appearance_buttons(reply),
-        pressed_in_order(in_force),
+        Vec::new(),
         "the appearance buttons of {what}"
     );
-}
-
-/// The menu's appearance buttons as both copies of the menu carry them with `in_force` the
-/// choice in force: each value with its `aria-pressed`, in the order of the page.
-fn pressed_in_order(in_force: &str) -> Vec<(String, String)> {
-    ["automatic", "light", "dark"]
-        .iter()
-        .cycle()
-        .take(6)
-        .map(|choice| {
-            let pressed = if *choice == in_force { "true" } else { "false" };
-            ((*choice).to_owned(), pressed.to_owned())
-        })
-        .collect()
 }

@@ -16,7 +16,7 @@ use common::app::{ADMIN, App, OTHER_PASSWORD, Options, PASSWORD, START, main_of}
 const EMPTY_STATE: &str =
     "This book has no accounts under Assets or Liabilities yet, so there are no balances to show.";
 
-/// The sentence that names the day `day` as the day of the balances.
+/// The sentence that names the day `day`, as a page writes it, as the day of the balances.
 fn day_line(day: &str) -> String {
     format!("Balances at the end of {day}.")
 }
@@ -105,7 +105,7 @@ async fn the_home_page_lists_the_starter_accounts_at_zero() {
         page.body
     );
     assert!(
-        page.shows(&day_line("2027-01-15")),
+        page.shows(&day_line("15 Jan")),
         "the home page does not name the day of its balances:\n{}",
         page.body
     );
@@ -268,17 +268,19 @@ fn escaped(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// Names that hold markup are written as text, never as markup, in the five places the home
-/// page writes a name typed by someone: a user whose display name is `<b>Al</b> & "Bo"` signs
+/// Names that hold markup are written as text, never as markup, wherever the home page writes
+/// a name typed by someone: a user whose display name is `<b>Al</b> & "Bo"` signs
 /// in and owns a top-level account and an account named `<i>Rainy</i> & day` inside a joint
 /// parent. The page holds no `<b>` and no `<i>` element; the escaped display name stands in
-/// both copies of the menu, as the heading of its group and as the owner's tag on the line
-/// inside the joint parent, and the escaped account name on its line; and the page's figures,
-/// read back as text, are still exactly the core's model.
+/// the rail and names the initial at a phone's top, itself the name's first letter, `b`, the
+/// sign `<` before it passed over; it stands as the heading of its group and as the owner's tag
+/// on the line inside the joint parent, and the escaped account name on its line; and the page's
+/// figures, read back as text, are still exactly the core's model.
 ///
 /// Proves: decision 119 (the home page writes account names and owners' display names as
-/// text), decision 116 (the menu names the signed-in user as text), SPEC 5.3 (no markup from a
-/// name reaches the page), decision 120 (the template only renders the core's model).
+/// text), decision 277 (the shell writes the display name and the initial as text), SPEC 5.3 (no
+/// markup from a name reaches the page), decision 120 (the template only renders the core's
+/// model).
 #[tokio::test]
 async fn names_that_hold_markup_are_written_as_text() {
     const DISPLAY_NAME: &str = r#"<b>Al</b> & "Bo""#;
@@ -304,7 +306,16 @@ async fn names_that_hold_markup_are_written_as_text() {
     }
     let name = escaped(DISPLAY_NAME);
     for (needle, count, place) in [
-        (format!("Signed in as {name}"), 2, "the menu, twice"),
+        (
+            format!("<span>{name}</span></a>"),
+            1,
+            "the person's name in a computer's rail",
+        ),
+        (
+            format!(r#" href="/account" aria-label="{name}">b</a>"#),
+            1,
+            "the initial at a phone's top, named by the display name",
+        ),
         (
             format!("<h3>{name}</h3>"),
             1,
@@ -441,7 +452,7 @@ async fn the_home_page_writes_amounts_with_the_books_minor_digits() {
 
 /// After a set-up that declined the starter accounts, the home page answers 200 with the
 /// empty state in words and no figure: no section, no line, no Net worth, and no sentence
-/// naming a day. The menu is there all the same.
+/// naming a day. The rooms are there all the same.
 ///
 /// Proves: decision 119 (the empty state in words and no figure when Assets and Liabilities
 /// hold no account to list), SPEC W1's acceptance (the home page shows an empty state), SPEC
@@ -471,8 +482,9 @@ async fn the_home_page_of_a_book_without_accounts_is_the_empty_state() {
         );
     }
     assert!(
-        page.body.contains(r#"<header class="bar">"#),
-        "the empty state has no menu:\n{}",
+        page.body.contains(r#"<header class="bar on-computer">"#)
+            && page.body.contains(r#"<nav class="tabs on-phone""#),
+        "the empty state has no rooms:\n{}",
         page.body
     );
 }
@@ -538,7 +550,7 @@ async fn the_home_pages_day_turns_at_midnight_in_the_configured_zone() {
     let page = client.get("/").await;
     assert_eq!(page.status, StatusCode::OK, "GET / before midnight");
     assert!(
-        page.shows(&day_line("2027-01-14")),
+        page.shows(&day_line("14 Jan")),
         "one second before midnight in Toronto the page does not name the 14th:\n{}",
         page.body
     );
@@ -550,7 +562,7 @@ async fn the_home_pages_day_turns_at_midnight_in_the_configured_zone() {
     toronto.clock.advance(1);
     let page = client.get("/").await;
     assert!(
-        page.shows(&day_line("2027-01-15")),
+        page.shows(&day_line("15 Jan")),
         "at midnight in Toronto the page does not name the 15th:\n{}",
         page.body
     );
@@ -566,7 +578,7 @@ async fn the_home_pages_day_turns_at_midnight_in_the_configured_zone() {
     let mut client = utc.signed_in(ADMIN, PASSWORD).await;
     let page = client.get("/").await;
     assert!(
-        page.shows(&day_line("2027-01-15")),
+        page.shows(&day_line("15 Jan")),
         "at 04:59:59 UTC on the 15th the page of a server in UTC does not name the 15th:\n{}",
         page.body
     );

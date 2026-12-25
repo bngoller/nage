@@ -293,9 +293,10 @@ fn refused(out: &Path) -> String {
 /// (the password hashes and sqlx's bookkeeping times left out): every row is stamped at fixed
 /// instants, never from the clock, so every created, updated and archived time of the book, the
 /// users, the accounts and the transactions is the one instant 2026-01-02T12:00:00Z, and every
-/// opening balance is dated 2026-01-01.
+/// opening balance is dated 2026-01-01. Each opening balance has its one history line, by who
+/// entered it, and the tables no operation writes yet are empty.
 ///
-/// Proves: decision 161 (fixed instants, the clock never read; hashes and bookkeeping times left out)
+/// Proves: decision 161 (fixed instants, the clock never read; hashes and bookkeeping times left out), decision 283 (the seed's entries each leave their line)
 #[tokio::test]
 async fn two_seeds_write_the_same_rows() {
     let dir = TestDir::new();
@@ -314,6 +315,38 @@ async fn two_seeds_write_the_same_rows() {
         first_rows.iter().any(|line| line.starts_with("postings ")),
         "the seeded book holds no posting: {first_rows:#?}"
     );
+
+    let logged: Vec<String> = first_rows
+        .iter()
+        .filter_map(|line| line.strip_prefix("change_log "))
+        .filter_map(|line| line.split_once(" document="))
+        .map(|(columns, _)| columns.to_owned())
+        .collect();
+    let expected: Vec<String> = [1, 1, 1, 1, 2, 1]
+        .into_iter()
+        .zip(1..)
+        .map(|(by, id)| {
+            format!(
+                "id={id} transaction_id={id} version=1 how=created changed_by={by} changed_at={NOW}"
+            )
+        })
+        .collect();
+    assert_eq!(
+        logged, expected,
+        "the history lines of the seeded book: one for each opening balance, by who entered it"
+    );
+    for table in [
+        "import_profiles ",
+        "imports ",
+        "import_rows ",
+        "rules ",
+        "whose_picks ",
+    ] {
+        assert!(
+            !first_rows.iter().any(|line| line.starts_with(table)),
+            "the seed wrote a row of {table}: {first_rows:#?}"
+        );
+    }
 
     let mut stamps = 0_usize;
     let mut dates = 0_usize;

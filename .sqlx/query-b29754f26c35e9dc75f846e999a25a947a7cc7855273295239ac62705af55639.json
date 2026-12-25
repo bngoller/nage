@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT t.created_at AS \"created_at!: Timestamp\" FROM transactions t JOIN postings p ON p.transaction_id = t.id WHERE p.account_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "created_at!: Timestamp",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b29754f26c35e9dc75f846e999a25a947a7cc7855273295239ac62705af55639"
+}

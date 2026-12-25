@@ -122,9 +122,10 @@ pub enum Verification {
     UnreadableHash,
 }
 
-/// Why a new password was refused (SPEC 5.3, decision 107). Each message says what was
-/// refused, why and what to do (decision 102) and can be shown beside the password box or on
-/// a command's error line as it stands.
+/// Why a new password was refused (SPEC 5.3, decision 107). Its sentence is the line under the
+/// password box ([`PasswordError::line`], decision 279), the same on every form that sets a
+/// password; the form gives what was not done (Not set up., Not saved.). A command says it in its
+/// own words ([`PasswordError::at_the_terminal`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasswordError {
     /// Fewer than [`MIN_PASSWORD_CHARS`] characters as typed, an empty password included.
@@ -135,39 +136,22 @@ pub enum PasswordError {
 
 impl fmt::Display for PasswordError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::TooShort => {
-                "This password cannot be used because it has fewer than 10 characters, and a short password is easy to guess. Choose one with at least 10 characters; a few words in a row work well."
-            }
-            Self::TooLong => {
-                "This password cannot be used because it is longer than 1,024 bytes, about a thousand letters, which is the most Nage accepts. Choose a shorter one."
-            }
-        })
+        f.write_str(self.line())
     }
 }
 
 impl PasswordError {
-    /// The refusal's three parts (decision 150), which join into the sentence `Display` writes
-    /// above; `Display` keeps that sentence as a literal of its own, and the words tests hold the
-    /// two equal.
-    pub fn parts(&self) -> Parts {
-        const WHAT: &str = "This password cannot be used";
+    /// The line under the password box (decision 279), the same on the set-up and the
+    /// change-password page.
+    pub const fn line(self) -> &'static str {
         match self {
-            Self::TooShort => Parts::new(
-                WHAT,
-                "it has fewer than 10 characters, and a short password is easy to guess",
-                "Choose one with at least 10 characters; a few words in a row work well.",
-            ),
-            Self::TooLong => Parts::new(
-                WHAT,
-                "it is longer than 1,024 bytes, about a thousand letters, which is the most Nage accepts",
-                "Choose a shorter one.",
-            ),
+            Self::TooShort => "Too short. Use at least 10 characters.",
+            Self::TooLong => "Too long. The most is about a thousand letters.",
         }
     }
 
     /// The refusal as a command says it at the terminal (decision 150 as the pause amended it),
-    /// beside the page's parts above: the password named, and what now ending "then run the
+    /// beside the page's line above: the password named, and what now ending "then run the
     /// command again".
     pub fn at_the_terminal(&self) -> AtTheTerminal {
         match self {
@@ -205,11 +189,11 @@ impl fmt::Display for HashError {
 }
 
 impl HashError {
-    /// The refusal's three parts (decision 150): the password rule's; `None` for a hasher that
-    /// failed, which is not a refusal.
-    pub fn parts(&self) -> Option<Parts> {
+    /// The line under the password box: the password rule's; `None` for a hasher that failed,
+    /// which is not a refusal.
+    pub fn line(&self) -> Option<&'static str> {
         match self {
-            Self::Password(error) => Some(error.parts()),
+            Self::Password(error) => Some(error.line()),
             Self::Hasher(_) => None,
         }
     }
@@ -244,7 +228,7 @@ use argon2::{
 };
 use unicode_normalization::UnicodeNormalization as _;
 
-use crate::words::{AtTheTerminal, Parts};
+use crate::words::AtTheTerminal;
 
 /// The one normalization a password goes through before it is hashed or verified (decision
 /// 107): NFKC, so that look-alike spellings of one letter make one password. Nothing else:

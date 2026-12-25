@@ -43,7 +43,6 @@ const PROMISES: &[(&str, &str)] = &[
         "Go back to the version before",
     ),
     ("whoever looks after Nage", "A check reports a broken rule"),
-    ("ask an admin to reset it", "A forgotten password"),
 ];
 
 /// The repository's root, two levels above this crate.
@@ -773,7 +772,8 @@ fn the_guide_is_titled_nage_deployment_guide() {
 }
 
 /// Every `text` block of the guide is a command after `$ ` and then consecutive printed lines of
-/// one committed snapshot.
+/// one committed snapshot; and the changes a dry run lists there are the very numbers a snapshot
+/// lists under the same sentence.
 ///
 /// Proves: SPEC decision 180: every block of the guide whose info word is text begins with its
 /// command after a dollar sign and a space, and the lines under it are consecutive printed lines of
@@ -792,6 +792,32 @@ fn every_answer_the_guide_shows_is_a_run_of_lines_of_one_snapshot() {
         "{GUIDE} shows no answer (a text block)"
     );
     let mut problems = Vec::new();
+    // Any four-digit change number stands for another in the comparison below (decision 180), so
+    // the changes a dry run lists are held here as they are, with the sentence that counts them.
+    let as_printed: Vec<Vec<String>> = snapshot_files()
+        .iter()
+        .map(|path| {
+            let text = fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+            printed_lines(&text)
+        })
+        .collect();
+    let mut listed = 0;
+    for block in &answers {
+        for pair in block.lines.windows(2) {
+            if !pair[1].starts_with("  Waiting: ") {
+                continue;
+            }
+            listed += 1;
+            if !as_printed.iter().any(|lines| holds_run(lines, pair)) {
+                problems.push(format!(
+                    "line {}: no snapshot lists these changes: {:?}",
+                    block.line, pair[1]
+                ));
+            }
+        }
+    }
+    assert!(listed > 0, "{GUIDE} shows no dry run that lists a change");
     for block in answers {
         let Some(command) = block.lines.first() else {
             problems.push(format!("line {}: an empty answer", block.line));
@@ -1632,6 +1658,57 @@ fn neither_the_guide_nor_the_example_names_a_zone_but_etc_utc() {
     // The values the rule reads, and words of a sentence it does not read as values.
     let sample = "TZ: \"Etc/UTC\"\nNAGE_TZ=XXT\nbind=0.0.0.0:8787 tz=Etc/UTC tz_source=TZ log=info\n| `TZ` | not set | UTC |\nGET /health PORT\n";
     assert_eq!(zone_values(sample), ["Etc/UTC", "XXT", "Etc/UTC"]);
+}
+
+/// The two places where the guide quotes a page say what the page says: under When a form is
+/// refused the heading of the page for a form that did not come from Nage, read from the web
+/// crate's source; under Add another user the way to change a password, which ends in the words of
+/// the line that leads there, read from the template of the page behind the name. No word of the
+/// guide speaks of a menu, which the pages no longer have.
+///
+/// Proves: SPEC decision 282: the heading the guide quotes for a refused form is the page's own, Form not accepted, and the way it gives to change a password ends in the page's own line, Change password, with no word of a menu
+#[test]
+fn the_guide_says_the_refused_forms_heading_and_the_way_to_change_password_as_the_pages_do() {
+    let text = guide();
+
+    let pages = read("crates/nage-web/src/pages.rs");
+    let heading = pages
+        .split_once("const CROSS_SITE_HEADING: &str = \"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(heading, _)| heading)
+        .expect("pages.rs has the heading of the page for a form that is not accepted");
+    assert_eq!(heading, "Form not accepted", "the page's heading");
+    let refused = section(&text, "When a form is refused");
+    let quoted = format!("The page says \"{heading}\" and the log shows `status=403`.");
+    assert!(
+        refused.contains(&quoted),
+        "When a form is refused does not say {quoted:?}:\n{refused}"
+    );
+
+    let you = read("crates/nage-web/templates/you.html");
+    let line = you
+        .split_once("<a href=\"/account/password\">")
+        .and_then(|(_, rest)| rest.split_once("</a>"))
+        .map(|(link, _)| template_texts(link))
+        .and_then(|texts| texts.into_iter().find(|text| !is_tag(text)))
+        .expect("the page behind the name has a line that leads to the change of password");
+    assert_eq!(line, "Change password", "the page's line");
+    let add = section(&text, "Add another user");
+    let way = format!("Alex changes it after signing in (their name or initial, then {line}).");
+    assert!(
+        add.contains(&way),
+        "Add another user does not say {way:?}:\n{add}"
+    );
+
+    assert!(
+        !text.to_lowercase().contains("menu"),
+        "{GUIDE} speaks of a menu"
+    );
+}
+
+/// Whether a text of [`template_texts`] is the inside of a `span` tag, not words of the page.
+fn is_tag(text: &str) -> bool {
+    text.starts_with("span") || text.starts_with("/span")
 }
 
 /// Every port line the guide quotes stands in the example, and the guide writes no mapping right

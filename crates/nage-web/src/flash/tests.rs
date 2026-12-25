@@ -1,8 +1,9 @@
 //! The one-time message's codes, its cookie's text and what a page does about it, without a
 //! server (decision 117).
 
-use axum::http::{HeaderMap, HeaderValue, Method, header};
-use nage_core::accounts::{AccountId, Word};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::IntoResponse as _;
+use nage_core::accounts::AccountId;
 
 use super::{Flash, MAX_AGE_SECONDS, Pending, clear, pending, set};
 use crate::MESSAGE_COOKIE;
@@ -88,8 +89,8 @@ fn each_message_has_one_fixed_code_and_only_that_code_names_it() {
         "password-changed-",
         "signed_out",
         "0",
-        "You are signed out.",
-        "Your password was changed.",
+        "Signed out.",
+        "Password changed.",
     ] {
         assert_eq!(
             Flash::from_code(other),
@@ -151,7 +152,7 @@ fn the_opening_balance_messages_show_only_on_their_accounts_page() {
         assert_eq!(sent.flash, Some(flash), "the message sent as {value}");
         assert!(sent.clear, "a page does not clear {value}");
         assert_eq!(
-            sent.account_message(twelve, Word::Account),
+            sent.account_message(twelve, "Chequing"),
             Some(Message {
                 text: notice.to_string(),
                 alert: false,
@@ -159,7 +160,7 @@ fn the_opening_balance_messages_show_only_on_their_accounts_page() {
             "the page of account 12 does not show {value}"
         );
         assert_eq!(
-            sent.account_message(thirteen, Word::Account),
+            sent.account_message(thirteen, "Savings"),
             None,
             "the page of account 13 shows {value}"
         );
@@ -172,12 +173,12 @@ fn the_opening_balance_messages_show_only_on_their_accounts_page() {
     }
     assert_eq!(
         Notice::OpeningBalanceSaved.to_string(),
-        "The opening balance was saved.",
+        "Opening balance saved.",
         "the saved line"
     );
     assert_eq!(
         Notice::OpeningBalanceRemoved.to_string(),
-        "The opening balance was removed.",
+        "Opening balance removed.",
         "the removed line"
     );
 }
@@ -225,10 +226,12 @@ fn the_message_cookie_is_written_with_its_attributes() {
 /// cleared all the same; without the cookie nothing is shown and nothing cleared, and a cookie
 /// whose name only resembles the message's is not it. Of two cookies of that name the first
 /// counts. On a HEAD and on a POST nothing is shown and nothing cleared, whatever the cookie
-/// holds.
+/// holds. A page answered with 200 or 404 clears a cookie that was sent; one that could not be
+/// rendered, a 500, leaves it.
 ///
 /// Proves: decision 117 (a page that reads the message shows it on a GET and clears the
-/// cookie; a HEAD reads nothing; a code Nage does not know is ignored and cleared).
+/// cookie; a HEAD reads nothing; a code Nage does not know is ignored and cleared; a failure
+/// leaves the message as it is).
 #[test]
 fn a_get_shows_and_clears_the_message_and_no_other_method_reads_it() {
     let shown = |flash| Pending {
@@ -291,6 +294,33 @@ fn a_get_shows_and_clears_the_message_and_no_other_method_reads_it() {
             "what a {method} does with a message"
         );
     }
+    for (pending, status, cookies) in [
+        (shown(Flash::SignedOut), StatusCode::OK, vec![clear(false)]),
+        (
+            shown(Flash::SignedOut),
+            StatusCode::NOT_FOUND,
+            vec![clear(false)],
+        ),
+        (only_cleared, StatusCode::OK, vec![clear(false)]),
+        (
+            shown(Flash::SignedOut),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            vec![],
+        ),
+        (untouched, StatusCode::OK, vec![]),
+    ] {
+        let answer = pending.settle(status.into_response(), false);
+        let set: Vec<HeaderValue> = answer
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(
+            set, cookies,
+            "the cookies of a page of status {status} with {pending:?}"
+        );
+    }
 }
 
 /// Each message is shown in its own words, and only where it is true: the confirmation of a
@@ -347,8 +377,8 @@ fn each_message_is_shown_in_its_own_words() {
 /// Proves: Decision 137 amending 117 with P7: the four account codes show on the page of the account whose number they carry, in account or category words, and not on another account's page or any other; the three older codes show on an account's page as on every other page.
 #[test]
 fn the_account_messages_show_only_on_the_accounts_page() {
-    /// The confirmation an account message words for an account or a category.
-    type NoticeOf = fn(Word) -> Notice;
+    /// The confirmation an account message words for the account or category it names.
+    type NoticeOf = fn(String) -> Notice;
     let twelve = AccountId(12);
     let thirteen = AccountId(13);
     let status = |notice: Notice| {
@@ -358,44 +388,44 @@ fn the_account_messages_show_only_on_the_accounts_page() {
         })
     };
     let cases: [(Flash, NoticeOf); 4] = [
-        (Flash::AccountCreated(twelve), |word| {
-            Notice::AccountCreated { word }
+        (Flash::AccountCreated(twelve), |name| {
+            Notice::AccountCreated { name }
         }),
-        (Flash::AccountChanged(twelve), |word| {
-            Notice::AccountChanged { word }
+        (Flash::AccountChanged(twelve), |name| {
+            Notice::AccountChanged { name }
         }),
-        (Flash::AccountArchived(twelve), |word| {
-            Notice::AccountArchived { word }
+        (Flash::AccountArchived(twelve), |name| {
+            Notice::AccountArchived { name }
         }),
-        (Flash::AccountUnarchived(twelve), |word| {
-            Notice::AccountUnarchived { word }
+        (Flash::AccountUnarchived(twelve), |name| {
+            Notice::AccountUnarchived { name }
         }),
     ];
     for (flash, notice) in cases {
-        for word in [Word::Account, Word::Category] {
+        for name in ["Chequing", "Groceries"] {
             assert_eq!(
-                flash.shown_on_account(twelve, word),
-                status(notice(word)),
-                "{flash:?} on the page of its own {word}"
+                flash.shown_on_account(twelve, name),
+                status(notice(name.to_owned())),
+                "{flash:?} on the page of its own {name}"
             );
             let pending = Pending {
                 flash: Some(flash),
                 clear: true,
             };
             assert_eq!(
-                pending.account_message(twelve, word),
-                status(notice(word)),
-                "{flash:?} pending on the page of its own {word}"
+                pending.account_message(twelve, name),
+                status(notice(name.to_owned())),
+                "{flash:?} pending on the page of its own {name}"
             );
             assert_eq!(
-                pending.account_message(thirteen, word),
+                pending.account_message(thirteen, name),
                 None,
-                "{flash:?} pending on the page of another {word}"
+                "{flash:?} pending on the page of another than {name}"
             );
             assert_eq!(
-                flash.shown_on_account(thirteen, word),
+                flash.shown_on_account(thirteen, name),
                 None,
-                "{flash:?} on the page of another {word}"
+                "{flash:?} on the page of another than {name}"
             );
         }
         for signed_in in [true, false] {
@@ -417,19 +447,19 @@ fn the_account_messages_show_only_on_the_accounts_page() {
     }
     for flash in Flash::FIXED {
         assert_eq!(
-            flash.shown_on_account(twelve, Word::Account),
+            flash.shown_on_account(twelve, "Chequing"),
             None,
             "{flash:?} as an account message"
         );
-        for word in [Word::Account, Word::Category] {
+        for name in ["Chequing", "Groceries"] {
             let pending = Pending {
                 flash: Some(flash),
                 clear: true,
             };
             assert_eq!(
-                pending.account_message(twelve, word),
+                pending.account_message(twelve, name),
                 flash.shown(true),
-                "{flash:?} pending on the page of a {word}, as on every other page"
+                "{flash:?} pending on the page of {name}, as on every other page"
             );
         }
     }
@@ -438,7 +468,7 @@ fn the_account_messages_show_only_on_the_accounts_page() {
             flash: Some(Flash::PasswordChanged),
             clear: true,
         }
-        .account_message(twelve, Word::Account)
+        .account_message(twelve, "Chequing")
         .is_some(),
         "the change of one's own password shows on an account's page"
     );

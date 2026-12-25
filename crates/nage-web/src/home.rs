@@ -3,14 +3,14 @@
 
 use axum::Extension;
 use axum::extract::State;
-use axum::http::{HeaderMap, Method, Uri};
+use axum::http::{HeaderMap, Method};
 use axum::response::Response;
 use nage_core::sessions::SignedIn;
 
 use crate::{AppError, Ctx};
 
-/// `GET /`: the home page for the signed-in user, under the menu with Home marked as the page
-/// in view. Today is the date in the configured zone at the clock's instant
+/// `GET /`: the home page for the signed-in user, in the shell with Home marked as the room in
+/// view. Today is the date in the configured zone at the clock's instant
 /// (`clock::today`); one read transaction reads the core's model as of that day
 /// (`nage_core::home::home_page`), taken through `Storage::begin_read` (a snapshot, so the
 /// lines and the totals are of one moment), never through `Storage::reader()`, which hands
@@ -25,7 +25,6 @@ pub(crate) async fn get_home(
     State(ctx): State<Ctx>,
     Extension(signed_in): Extension<SignedIn>,
     method: Method,
-    uri: Uri,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let today = clock::today(&ctx.state.clock, &ctx.state.zone)?;
@@ -36,11 +35,7 @@ pub(crate) async fn get_home(
     let pending = flash::pending(&method, &headers);
     let page = HomePage {
         layout: Layout {
-            menu: Some(Menu {
-                display_name: signed_in.user.display_name,
-                current: Some(Entry::Home),
-                back: pages::here(&uri),
-            }),
+            shell: Some(Shell::of(&signed_in, Some(InView::Home))),
             message: pending.message(true),
             ..Layout::embedded()
         },
@@ -52,5 +47,5 @@ pub(crate) async fn get_home(
 
 use nage_core::home;
 
-use crate::pages::{self, Entry, HomePage, Layout, Menu, render};
+use crate::pages::{HomePage, InView, Layout, Shell, render};
 use crate::{clock, cookie, flash};

@@ -15,6 +15,7 @@ Some(
         ),
         name: "Savings",
         place: "Assets:Savings",
+        place_line: "Assets › Savings",
         kind: Asset,
         word: Account,
         trail: [],

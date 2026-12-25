@@ -37,7 +37,7 @@ export async function setUp(page: Page): Promise<void> {
     await page.getByLabel('Display name', { exact: true }).fill(HOUSEHOLD.displayName);
     await page.getByLabel('Password', { exact: true }).fill(HOUSEHOLD.password);
     await page.getByLabel('Password again', { exact: true }).fill(HOUSEHOLD.password);
-    await page.getByRole('button', { name: 'Set up Nage', exact: true }).click();
+    await page.getByRole('button', { name: 'Set up', exact: true }).click();
 }
 
 /** Types `username` and `password` into the sign-in form on the page in view and sends it. */

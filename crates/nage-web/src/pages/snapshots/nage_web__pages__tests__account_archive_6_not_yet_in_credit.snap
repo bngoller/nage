@@ -1,0 +1,13 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Trail: Accounts > Travel card > Archive
+
+# Archive Travel card?
+
+Liabilities › Travel card
+
+Not yet. It is in credit by 30.00, and only an account at zero can be archived.
+
+( Back )

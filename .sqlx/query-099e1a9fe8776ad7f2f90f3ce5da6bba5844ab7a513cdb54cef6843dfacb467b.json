@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO change_log (transaction_id, version, how, changed_by, changed_at, document)\nWITH RECURSIVE account_place (id, place) AS (\n    SELECT id, json_array(json_object('name', name, 'owner', owner_user_id))\n    FROM accounts WHERE parent_id IS NULL\n    UNION ALL\n    SELECT child.id, json_insert(parent.place, '$[#]',\n               json_object('name', child.name, 'owner', child.owner_user_id))\n    FROM accounts AS child JOIN account_place AS parent ON child.parent_id = parent.id\n)\nSELECT t.id, t.version, ?2,\n       CASE WHEN t.deleted_at IS NULL THEN t.updated_by ELSE t.deleted_by END,\n       CASE WHEN t.deleted_at IS NULL THEN t.updated_at ELSE t.deleted_at END,\n       json_object('layout', 1, 'id', t.id, 'date', t.date, 'payee', t.payee,\n           'memo', t.memo, 'origin', t.origin, 'version', t.version,\n           'created_by', t.created_by, 'created_at', t.created_at,\n           'updated_by', t.updated_by, 'updated_at', t.updated_at,\n           'deleted_by', t.deleted_by, 'deleted_at', t.deleted_at,\n           'postings', json((\n               SELECT json_group_array(json_object('id', p.id, 'account_id', p.account_id,\n                   'account_place', json(ap.place), 'amount', p.amount,\n                   'bank_date', p.bank_date, 'import_row_id', p.import_row_id,\n                   'fingerprint', p.fingerprint, 'expects_mirror', p.expects_mirror)\n                   ORDER BY p.id)\n               FROM postings AS p LEFT JOIN account_place AS ap ON ap.id = p.account_id\n               WHERE p.transaction_id = t.id)))\nFROM transactions AS t\nWHERE EXISTS (\n    SELECT 1 FROM users AS u\n    WHERE u.id = CASE WHEN t.deleted_at IS NULL THEN t.updated_by ELSE t.deleted_by END)\n  AND t.id = ?1\nORDER BY t.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "099e1a9fe8776ad7f2f90f3ce5da6bba5844ab7a513cdb54cef6843dfacb467b"
+}

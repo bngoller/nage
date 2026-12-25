@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: i64\", import_id AS \"import_id!: i64\", row_index AS \"row_index!: i64\", raw AS \"raw!: String\", date AS \"date: String\", amount AS \"amount: i64\", description AS \"description: String\", payee AS \"payee: String\", memo AS \"memo: String\", bank_id AS \"bank_id: String\", fingerprint AS \"fingerprint: String\", outcome AS \"outcome!: String\", duplicate_of_posting_id AS \"duplicate_of_posting_id: i64\" FROM import_rows ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "import_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "import_id"
+          }
+        }
+      },
+      {
+        "name": "row_index!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "row_index"
+          }
+        }
+      },
+      {
+        "name": "raw!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "raw"
+          }
+        }
+      },
+      {
+        "name": "date: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "date"
+          }
+        }
+      },
+      {
+        "name": "amount: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "amount"
+          }
+        }
+      },
+      {
+        "name": "description: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "description"
+          }
+        }
+      },
+      {
+        "name": "payee: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "payee"
+          }
+        }
+      },
+      {
+        "name": "memo: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "memo"
+          }
+        }
+      },
+      {
+        "name": "bank_id: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "bank_id"
+          }
+        }
+      },
+      {
+        "name": "fingerprint: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "fingerprint"
+          }
+        }
+      },
+      {
+        "name": "outcome!: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "outcome"
+          }
+        }
+      },
+      {
+        "name": "duplicate_of_posting_id: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_rows",
+            "name": "duplicate_of_posting_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "0d6184ffcd37dc10f23efe68de81c29616171c37689f38838ae0193675295b7a"
+}

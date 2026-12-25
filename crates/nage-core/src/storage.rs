@@ -127,6 +127,20 @@ impl Storage {
     /// path: `update::open_and_update` (for `serve` and `nage migrate`), `nage init`, `cargo xtask
     /// seed` and `test_support::migrate` all go through it.
     pub async fn migrate(&self) -> Result<MigrationReport, Error> {
+        self.migrate_through(&MIGRATOR).await
+    }
+
+    /// [`Storage::migrate`] with the changes of `migrator` in the place of this version's: how a
+    /// test runs a change a later version would carry, one that fails or one that changes a named
+    /// CHECK (decision 260), through the one update path. Only with the `test-support` feature, so
+    /// a production build takes no migrator from outside.
+    #[cfg(feature = "test-support")]
+    pub async fn migrate_with(&self, migrator: &Migrator) -> Result<MigrationReport, Error> {
+        self.migrate_through(migrator).await
+    }
+
+    /// The update of [`Storage::migrate`], by the changes of `migrator`.
+    async fn migrate_through(&self, migrator: &Migrator) -> Result<MigrationReport, Error> {
         let mut tx = self.begin_write().await?;
         let before = match read_bookkeeping(&mut tx).await {
             Ok(Bookkeeping::Applied(versions)) => versions,
@@ -139,7 +153,7 @@ impl Storage {
         // The migrator runs on the transaction's connection: sqlx sees the outer transaction and
         // begins each migration as a savepoint inside it, so a failure part way rolls back with
         // the transaction below, the bookkeeping table and its rows included.
-        if let Err(error) = MIGRATOR.run(&mut *tx).await {
+        if let Err(error) = migrator.run(&mut *tx).await {
             drop(tx.rollback().await);
             return Err(migrate_error(error));
         }
@@ -251,7 +265,7 @@ impl Storage {
     }
 
     /// The newest migration this binary carries, the schema version a current database is at
-    /// (decision 97): 2 today.
+    /// (decision 97): 3 today.
     pub fn latest_schema_version() -> i64 {
         MIGRATOR
             .iter()

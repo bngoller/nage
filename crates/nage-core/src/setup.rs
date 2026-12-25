@@ -112,8 +112,8 @@ pub async fn initialize(
     Ok(Initialized { book, admin })
 }
 
-/// Why setup was refused (decisions 96 and 114). `AlreadyInitialized` has the book's message
-/// for a second set-up; the others pass the inner message on.
+/// Why setup was refused (decisions 96, 114 and 279). `AlreadyInitialized` has the book's two
+/// parts for a second set-up; the others pass the inner message on.
 #[derive(Debug)]
 pub enum SetupError {
     /// A book row or a user exists already.
@@ -141,19 +141,24 @@ impl fmt::Display for SetupError {
 }
 
 impl SetupError {
-    /// The refusal's three parts (decision 150): the book's or the user's; `None` for an account
+    /// The refusal in two parts (decision 279): the book's or the user's; `None` for an account
     /// that could not be created or a database failure, which are not refusals.
-    pub fn parts(&self) -> Option<Parts> {
+    pub fn two_parts(&self) -> Option<TwoParts> {
         match self {
-            Self::AlreadyInitialized => BookError::AlreadyInitialized.parts(),
-            Self::Book(error) => error.parts(),
-            Self::User(error) => error.parts(),
+            Self::AlreadyInitialized => BookError::AlreadyInitialized.two_parts(),
+            Self::Book(error) => error.two_parts(),
+            Self::User(error) => error.two_parts(),
             Self::Account(_) | Self::Database(_) => None,
         }
     }
 
+    /// The line: the reason and what to do; `None` where [`SetupError::two_parts`] has none.
+    pub fn line(&self) -> Option<String> {
+        self.two_parts().map(|parts| parts.line)
+    }
+
     /// The refusal as `nage init` says it at the terminal (decision 150 as the pause amended
-    /// it): the book's or the user's; `None` where [`SetupError::parts`] has none.
+    /// it): the book's or the user's; `None` where [`SetupError::two_parts`] has none.
     pub fn at_the_terminal(&self) -> Option<AtTheTerminal> {
         match self {
             Self::AlreadyInitialized => BookError::AlreadyInitialized.at_the_terminal(),
@@ -203,4 +208,4 @@ impl From<sqlx::Error> for SetupError {
 use crate::accounts::{self, SystemKey};
 use crate::book;
 use crate::users;
-use crate::words::{AtTheTerminal, Parts};
+use crate::words::{AtTheTerminal, TwoParts};

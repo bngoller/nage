@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<header class="head"><h1>{{ self.heading() }}</h1><p class="place"><span>{{ form.place }}</span>{% if form.archived %} <small class="tag">archived</small>{% endif %}</p></header>
+<header class="head"><h1>{{ self.heading() }}</h1><p class="place"><span>{{ form.place_line }}</span>{% if form.archived %} <small class="tag">archived</small>{% endif %}</p></header>
 <form class="bare" method="post" action="/accounts/{{ form.id }}/edit">
 {% if let Some(value) = self.shown("shown_name") %}<input type="hidden" name="shown_name" value="{{ value }}">{% endif %}
 {% if let Some(value) = self.shown("shown_inside") %}<input type="hidden" name="shown_inside" value="{{ value }}">{% endif %}
@@ -17,9 +17,9 @@
 {% include "account_fields.html" %}
 </section>
 </div>
-<div class="actions">
+<div class="actions choice">
 <button type="submit">Save mine</button>
-<a class="button outline" href="/accounts/{{ form.id }}">Keep what is saved</a>
+<a class="button outline" href="/accounts/{{ form.id }}">Cancel</a>
 </div>
 </form>
 {% endblock %}

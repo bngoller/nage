@@ -54,25 +54,21 @@ pub(crate) struct Accepted {
 }
 
 /// Checks the whole form before anything is written and returns every problem at once, each
-/// for its own box (decision 105): the book name, the username and the display name by the
-/// core's name rules, worded as the core words them (`BookError::Name`, `UserError::Username`,
-/// `UserError::DisplayName`); the currency against the table; the password by the core's
-/// rules (`PasswordError`), as typed; the second password against the first
-/// (`Refusal::SetupPasswordsDiffer`). With any problem the notice above the form is
-/// `Refusal::SetupNotDone`.
+/// a line for its own box (decisions 105 and 279): the book name, the username and the display
+/// name by the core's name rules, worded as the core words them (`BookError::Name`,
+/// `UserError::Username`, `UserError::DisplayName`); the currency against the table
+/// (`Refusal::UnknownCurrency`); the password by the core's rules (`PasswordError`), as typed;
+/// the second password against the first (`Refusal::SetupPasswordsDiffer`). What stands at the
+/// top of the refused form is [`refused`]'s.
 pub(crate) fn check(form: &SetupForm) -> Result<Accepted, Box<SetupProblems>> {
     let currency = Currency::from_code(&form.currency);
     let problems = SetupProblems {
-        notice: None,
         book_name: checked_name(&form.book_name)
             .err()
             .map(|error| BookError::Name(error).to_string()),
-        currency: currency.is_none().then(|| {
-            Refusal::UnknownCurrency {
-                typed: form.currency.clone(),
-            }
-            .to_string()
-        }),
+        currency: currency
+            .is_none()
+            .then(|| Refusal::UnknownCurrency.to_string()),
         username: checked_name(&form.username)
             .err()
             .map(|error| UserError::Username(error).to_string()),
@@ -81,7 +77,7 @@ pub(crate) fn check(form: &SetupForm) -> Result<Accepted, Box<SetupProblems>> {
             .map(|error| UserError::DisplayName(error).to_string()),
         password: password::check(&form.password)
             .err()
-            .map(|error| error.to_string()),
+            .map(|error| error.line().to_owned()),
         password_again: (form.password_again != form.password)
             .then(|| Refusal::SetupPasswordsDiffer.to_string()),
     };
@@ -94,7 +90,7 @@ pub(crate) fn check(form: &SetupForm) -> Result<Accepted, Box<SetupProblems>> {
             password: form.password.clone(),
             starter_chart: form.starter_chart.is_some(),
         }),
-        _ => Err(Box::new(not_done(problems))),
+        _ => Err(Box::new(problems)),
     }
 }
 
@@ -146,8 +142,8 @@ pub(crate) async fn get_setup(
 }
 
 /// `POST /setup`. Once a user exists: the 404 page, and nothing is read or written. A form
-/// with a problem: the form again with 422, every problem at once, nothing hashed and nothing
-/// written. An accepted form: the password hashed, then one write transaction for
+/// with a problem: the form again with 422, every problem at once ([`refused`]), nothing hashed
+/// and nothing written. An accepted form: the password hashed, then one write transaction for
 /// `initialize` and the session; a second submission that lost the race is refused there by
 /// the core (`SetupError::AlreadyInitialized`), writes nothing and gets the 404 page with no
 /// session; a core refusal the check did not foresee is shown under its box. Success is a 303
@@ -164,23 +160,18 @@ pub(crate) async fn post_setup(
         Ok(form) => form,
         Err(rejection) => return Ok(forms::unreadable(rejection)),
     };
-    let refused = |problems: SetupProblems| {
-        render_with(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            &page(view(&form), not_done(problems)),
-        )
-    };
     let accepted = match check(&form) {
         Ok(accepted) => accepted,
-        Err(problems) => return Ok(refused(*problems)),
+        Err(problems) => return Ok(refused(&form, *problems)),
     };
     let password_hash = match ctx.state.hashing.hash(accepted.password).await? {
         Ok(hash) => hash,
         Err(error) => {
-            return Ok(refused(SetupProblems {
+            let problems = SetupProblems {
                 password: Some(error.to_string()),
                 ..SetupProblems::default()
-            }));
+            };
+            return Ok(refused(&form, problems));
         }
     };
     let now = ctx.state.clock.now()?;
@@ -205,7 +196,7 @@ pub(crate) async fn post_setup(
             ctx.has_user.store(true, Ordering::Relaxed);
             return Ok(closed());
         }
-        Err(error) => return Ok(refused(unforeseen(error)?)),
+        Err(error) => return Ok(refused(&form, unforeseen(error)?)),
     };
     let session = sessions::create_session(&mut tx, admin.id, now, &token.hash)
         .await
@@ -237,7 +228,9 @@ use nage_core::sessions;
 use nage_core::setup::{Setup, SetupError, initialize};
 use nage_core::storage;
 use nage_core::users::{NewUser, UserError};
+use nage_core::words::NotDone;
 
+use crate::accounts::alert;
 use crate::messages::Refusal;
 use crate::pages::{Layout, SetupClosedPage, SetupPage, render, render_with};
 use crate::{cookie, forms};
@@ -255,12 +248,43 @@ fn page(form: SetupView, problems: SetupProblems) -> SetupPage {
     }
 }
 
-/// `problems` with the notice above the form, `Refusal::SetupNotDone`.
-fn not_done(problems: SetupProblems) -> SetupProblems {
-    SetupProblems {
-        notice: Some(Refusal::SetupNotDone.to_string()),
-        ..problems
-    }
+/// The answer to a refused set-up form (decisions 105 and 279): 422 with the form again, what was
+/// typed in its boxes but the passwords ([`view`]), each line of `problems` under its own box, and
+/// at the top, as an alert, what was not done and the count of exactly those boxes, one to six
+/// (`Refusal::BoxesNeedAChange` with `NotDone::SetUp`): Not set up. Two boxes need a change. No
+/// cookie is set.
+fn refused(form: &SetupForm, problems: SetupProblems) -> Response {
+    let top = Refusal::BoxesNeedAChange {
+        not_done: NotDone::SetUp,
+        boxes: refused_boxes(&problems),
+    };
+    let mut refused = page(view(form), problems);
+    refused.layout.message = alert(top.to_string());
+    render_with(StatusCode::UNPROCESSABLE_ENTITY, &refused)
+}
+
+/// How many boxes `problems` refuses: those with a line under them, which the page marks. It
+/// names every box, so that a box added to the form cannot be left out of the count.
+fn refused_boxes(problems: &SetupProblems) -> usize {
+    let SetupProblems {
+        book_name,
+        currency,
+        username,
+        display_name,
+        password,
+        password_again,
+    } = problems;
+    [
+        book_name,
+        currency,
+        username,
+        display_name,
+        password,
+        password_again,
+    ]
+    .into_iter()
+    .flatten()
+    .count()
 }
 
 /// The answer once a user exists: 404 with the page that says Nage is already set up
@@ -275,22 +299,21 @@ fn closed() -> Response {
     )
 }
 
-/// A refusal of `initialize` that [`check`] did not foresee, under the box it is about. A
-/// database failure, and a refusal no box of the form can be the cause of, are the error.
+/// A refusal of `initialize` that [`check`] did not foresee, its line under the box it is about,
+/// never what was not done, which stands at the top ([`refused`]). A database failure, and a
+/// refusal no box of the form can be the cause of, are the error.
 fn unforeseen(error: SetupError) -> Result<SetupProblems, AppError> {
     let mut problems = SetupProblems::default();
     match error {
         SetupError::Book(BookError::Database(error))
         | SetupError::User(UserError::Database(error))
         | SetupError::Database(error) => return Err(storage::Error::Sqlx(error).into()),
-        SetupError::Book(error @ BookError::Name(_)) => {
-            problems.book_name = Some(error.to_string())
-        }
+        SetupError::Book(error @ BookError::Name(_)) => problems.book_name = error.line(),
         SetupError::User(error @ (UserError::Username(_) | UserError::UsernameTaken)) => {
-            problems.username = Some(error.to_string());
+            problems.username = error.line();
         }
         SetupError::User(error @ UserError::DisplayName(_)) => {
-            problems.display_name = Some(error.to_string());
+            problems.display_name = error.line();
         }
         other => return Err(AppError::Internal(format!("set-up failed: {other}"))),
     }

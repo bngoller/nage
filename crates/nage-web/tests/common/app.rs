@@ -257,6 +257,20 @@ impl Gate {
 /// How long a [`Gate`] waits before it fails the test.
 pub const GATE_DEADLINE: Duration = Duration::from_secs(10);
 
+/// What [`alone_at_a_gate`] hands out, one test at a time.
+static AT_A_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The guard of a test that holds a hash or a verification at a [`Gate`] and needs a further
+/// permit of the hashing before it opens that gate: taken before the first is held, dropped once
+/// the gate has opened. The process has four permits (`MAX_CONCURRENT_HASHES`, decision 107), and
+/// the tests of one binary share them: were four such tests to hold one permit each at the same
+/// moment, none would get another, and every gate would run into its deadline. With the guard at
+/// most one of them holds any. A test that needs no permit while its gate is closed opens it
+/// whatever the others do, and needs no guard.
+pub async fn alone_at_a_gate() -> tokio::sync::MutexGuard<'static, ()> {
+    AT_A_GATE.lock().await
+}
+
 /// How a test's application differs from the default.
 #[derive(Default)]
 pub struct Options {
@@ -537,7 +551,7 @@ impl App {
     }
 
     /// Deactivates `user` as the admin would, at the clock's instant: the deactivation
-    /// operation is milestone 8 slice 1's, so the pair is planted with the unchecked update
+    /// operation is milestone 15 slice 1's, so the pair is planted with the unchecked update
     /// of `test_support` (decisions 98 and 115).
     pub async fn deactivate(&self, user: UserId) {
         let admin = self.credentials(ADMIN).await.user.id;
@@ -779,6 +793,43 @@ impl Reply {
         found
     }
 
+    /// The refused boxes of the page's form, in the form's order, each as its name and the one
+    /// line under it. Panics unless every box marked `aria-invalid` has exactly one line in its
+    /// own field, after the box, no other box has one, and nothing outside the fields is marked
+    /// or holds such a line.
+    pub fn refused_boxes(&self) -> Vec<(String, String)> {
+        let mut refused = Vec::new();
+        for field in main_of(&self.body).split(r#"<div class="field">"#).skip(1) {
+            let tag = ["<input", "<select"]
+                .into_iter()
+                .find_map(|open| super::start_tags(field, open).first().copied())
+                .unwrap_or_else(|| panic!("a field holds no box:\n{field}"));
+            let name = attribute(tag, "name").unwrap_or_default();
+            let under = field.split(tag).nth(1).unwrap_or_default();
+            let lines: Vec<String> = under
+                .split(r#"<small class="problem">"#)
+                .skip(1)
+                .map(|rest| unescape(rest.split("</small>").next().unwrap_or_default()))
+                .collect();
+            let marked = tag.contains(r#" aria-invalid="true""#);
+            assert_eq!(
+                lines.len(),
+                usize::from(marked),
+                "lines under the box {name}, marked as refused: {marked}: {lines:?}"
+            );
+            refused.extend(lines.into_iter().map(|line| (name.clone(), line)));
+        }
+        for sign in ["aria-invalid", r#"class="problem""#] {
+            assert_eq!(
+                self.body.matches(sign).count(),
+                refused.len(),
+                "{sign} on a page with the refused boxes {refused:?}:\n{}",
+                self.body
+            );
+        }
+        refused
+    }
+
     /// The home page's figures, in order, one text each: `## <section> <total>` for a
     /// section's heading, `[<heading>]` for a group's, `<level> <name> <amount>` for an
     /// account's line and for an Other line (whose name is `Other`), with ` <owner tag>` after
@@ -923,6 +974,29 @@ pub fn assert_security_headers(reply: &Reply, what: &str) {
             "number of {name} headers on {what}"
         );
     }
+}
+
+/// Asserts that `reply` says exactly one thing, the alert `text`, at the top of its page: above
+/// the heading, and after the trail where the page has one (decision 279). `what` names the
+/// answer in the failure message.
+#[track_caller]
+pub fn assert_one_alert(reply: &Reply, text: &str, what: &str) {
+    let html = &reply.body;
+    assert_eq!(
+        reply.notices(),
+        [(String::from("alert"), text.to_owned())],
+        "the notices of {what}:\n{html}"
+    );
+    let notice = html.find(r#"<p class="notice""#);
+    let heading = html.find("<h1>");
+    assert!(
+        notice.is_some() && notice < heading,
+        "the alert of {what} does not stand above the heading:\n{html}"
+    );
+    assert!(
+        html.find(r#"<nav class="trail""#) < notice,
+        "the alert of {what} does not stand after the trail:\n{html}"
+    );
 }
 
 /// A browser of the tests: it sends its requests through the router and carries two cookies

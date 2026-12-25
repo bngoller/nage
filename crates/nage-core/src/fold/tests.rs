@@ -2,7 +2,7 @@
 
 use proptest::prelude::*;
 
-use super::{MAX_NAME_CHARS, NameError, checked_name, fold, normalize};
+use super::{MAX_NAME_CHARS, NameError, checked_name, fold, normalize, refused_sign};
 
 /// `normalize` trims Unicode white space at both ends and collapses every inner run of white
 /// space (ASCII, no-break and typographic spaces, a tab) to one ASCII space, and leaves every
@@ -155,6 +155,62 @@ fn name_refusals_explain_themselves() {
     );
 }
 
+/// The name rule refuses the angle › (U+203A) and the middle dot · (U+00B7), each by its own
+/// variant, wherever they stand in the name, the angle named first when both are there; the
+/// middle dot also as the Greek ano teleia (U+0387), which normalises to it, and inside the
+/// letters Ŀ and ŀ (U+013F, U+0140), which the fold turns into a letter and the dot. Nothing
+/// normalises or folds to the angle, so it has its typed case only. `refused_sign` finds them
+/// alone, and finds nothing in a name of plain letters or in signs that only look like the two
+/// (a bullet, a guillemet, the single angle quotes, the dot operator, the katakana middle dot).
+///
+/// Proves: INV-10 as amended: the name rule refuses the angle U+203A and the middle dot U+00B7, each by its own variant, and refused_sign finds them alone; the middle dot also as U+0387, which normalises to it, and inside U+013F and U+0140, which the fold turns into a letter and the dot; nothing normalises or folds to the angle, so it has its typed case only
+#[test]
+fn checked_name_refuses_the_angle_and_the_middle_dot_as_typed_and_folded() {
+    for (text, expected) in [
+        ("Savings \u{203A} Jar", NameError::Angle),
+        ("\u{203A}", NameError::Angle),
+        ("Jar\u{203A}", NameError::Angle),
+        ("Jar \u{00B7} Sam", NameError::MiddleDot),
+        ("\u{00B7}", NameError::MiddleDot),
+        ("Jar\u{0387}Sam", NameError::MiddleDot),
+        ("\u{013F}ondon", NameError::MiddleDot),
+        ("Ce\u{0140}la", NameError::MiddleDot),
+        ("a \u{203A} b \u{00B7} c", NameError::Angle),
+        ("a \u{00B7} b \u{203A} c", NameError::Angle),
+        ("\u{0140} \u{203A}", NameError::Angle),
+    ] {
+        assert_eq!(checked_name(text), Err(expected), "checked_name({text:?})");
+        assert_eq!(refused_sign(text), Some(expected), "refused_sign({text:?})");
+    }
+    for text in [
+        "Jar \u{2022} Sam",
+        "Jar \u{00BB} Sam",
+        "Jar \u{2039} Sam",
+        "Jar \u{22C5} Sam",
+        "Jar \u{30FB} Sam",
+        "Jar \u{FF65} Sam",
+        "Caf\u{00E9}",
+        "Jar",
+    ] {
+        assert_eq!(refused_sign(text), None, "refused_sign({text:?})");
+        assert_eq!(
+            checked_name(text),
+            Ok(text.to_owned()),
+            "checked_name({text:?})"
+        );
+    }
+    assert_eq!(
+        (
+            NameError::Angle.to_string(),
+            NameError::MiddleDot.to_string()
+        ),
+        (
+            String::from("contains the sign \u{203A}"),
+            String::from("contains the sign \u{00B7}")
+        )
+    );
+}
+
 /// Text that leans on the characters the fold handles specially: a lone acute accent, the
 /// combining caron, J and j, ǰ, spaces of three kinds, the ffi ligature, ẞ and ß, the three
 /// sigmas, the Kelvin sign, a dotted capital I with its dot, colons of two widths, iota
@@ -207,4 +263,31 @@ proptest! {
             prop_assert!(!fold(&name).contains(':'));
         }
     }
+
+    /// No name the rule accepts holds the angle or the middle dot, as stored or in its fold, for
+    /// text built from the two signs, the signs that normalise or fold to the middle dot (the
+    /// Greek ano teleia, Ŀ and ŀ), their look-alikes and any character.
+    ///
+    /// Proves: INV-10 as amended, as a property: no name the rule accepts holds either sign, as stored or in its fold
+    #[test]
+    fn no_checked_name_holds_the_angle_or_the_middle_dot(text in signed_text()) {
+        if let Ok(name) = checked_name(&text) {
+            for sign in ['\u{203A}', '\u{00B7}'] {
+                prop_assert!(!name.contains(sign), "{:?} holds {:?}", name, sign);
+                prop_assert!(!fold(&name).contains(sign), "the fold of {:?} holds {:?}", name, sign);
+            }
+            prop_assert_eq!(refused_sign(&name), None);
+        }
+    }
+}
+
+/// Text built from the angle, the middle dot, the signs that become the middle dot once
+/// normalised or folded, look-alikes of both, letters and spaces, besides any character.
+fn signed_text() -> impl Strategy<Value = String> {
+    let special = prop::sample::select(vec![
+        '\u{203A}', '\u{00B7}', '\u{0387}', '\u{013F}', '\u{0140}', '\u{2022}', '\u{00BB}',
+        '\u{2039}', '\u{22C5}', '\u{30FB}', 'L', 'l', 'a', ' ',
+    ]);
+    prop::collection::vec(prop_oneof![1 => any::<char>(), 3 => special], 0..10)
+        .prop_map(|characters| characters.into_iter().collect())
 }

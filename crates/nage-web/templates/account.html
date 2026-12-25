@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="thing">
-<header class="head"><h1>{{ view.name }}</h1><p class="place"><span>{{ view.place }}</span>{% if view.built_in.is_some() %} <small class="tag">built in</small>{% endif %}{% if view.archived %} <small class="tag">archived</small>{% endif %}</p></header>
+<header class="head"><h1>{{ view.name }}</h1><p class="place"><span>{{ view.place_line }}</span>{% if view.built_in.is_some() %} <small class="tag">built in</small>{% endif %}{% if view.archived %} <small class="tag">archived</small>{% endif %}</p></header>
 {% if let Some(about) = self.about() %}
 <p class="about">{{ about }}</p>
 {% endif %}
@@ -22,7 +22,7 @@
 </dl>
 {% endif %}
 {% if !view.inside.is_empty() %}
-<section class="inside panel" aria-labelledby="inside-h"><h2 id="inside-h">Inside it</h2>
+<section class="inside panel" aria-labelledby="inside-h"><h2 id="inside-h">{{ self.inside_heading() }}</h2>
 <ul class="rows">
 {% for line in view.inside %}
 {% match line %}
@@ -44,20 +44,17 @@
 <a class="button outline" href="/accounts/{{ view.id }}/edit">Change name</a>
 {% else %}
 {% if self.enters_opening_balance() %}
-<a class="button" href="/accounts/{{ view.id }}/opening-balance">Enter opening balance</a>
+<a class="button" href="/accounts/{{ view.id }}/opening-balance">Opening balance</a>
 {% else if self.changes_opening_balance() %}
-<a class="button outline" href="/accounts/{{ view.id }}/opening-balance">Change opening balance</a>
+<a class="button outline" href="/accounts/{{ view.id }}/opening-balance">Opening balance</a>
 {% endif %}
 <a class="button outline" href="/accounts/{{ view.id }}/edit">Change {{ view.word }}</a>
 {% if view.can_hold %}
-<a class="button outline" href="/accounts/new?under={{ view.kind.root_key() }}&amp;inside={{ view.id }}">New {{ view.word }} inside {{ view.name }}</a>
+<a class="button outline" href="/accounts/new?under={{ view.kind.root_key() }}&amp;inside={{ view.id }}">{{ self.add_inside() }}</a>
 {% endif %}
 <a class="button outline" href="/accounts/{{ view.id }}/archive">Archive</a>
 {% endif %}
 </div>
-{% if view.built_in.is_none() && !view.archived %}
-<p class="note">Nage never deletes {{ view.word.with_article() }}. To fix a typo, change its name; to stop using it, archive it. An archived {{ view.word }} can be unarchived at any time.</p>
-{% endif %}
 </section>
 </div>
 {% endblock %}

@@ -45,8 +45,7 @@ pub(crate) async fn get_login(
         return already_signed_in(&query.next);
     }
     let pending = flash::pending(&method, &headers);
-    let mut login = page(String::new(), &query.next, None);
-    login.layout.message = pending.message(false);
+    let login = page(String::new(), &query.next, pending.message(false));
     let secure = cookie::is_secure(&headers, ctx.state.trust_proxy);
     pending.settle(render(&login), secure)
 }
@@ -89,11 +88,8 @@ pub(crate) async fn post_login(
     };
     let now = ctx.state.clock.now()?;
     let paused = |username: String, seconds: u64| {
-        let problem = Refusal::SignInPaused { seconds }.to_string();
-        let mut response = render_with(
-            StatusCode::TOO_MANY_REQUESTS,
-            &page(username, &next, Some(problem)),
-        );
+        let refusal = Refusal::SignInPaused { seconds };
+        let mut response = answer(StatusCode::TOO_MANY_REQUESTS, username, &next, &refusal);
         response
             .headers_mut()
             .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
@@ -103,10 +99,8 @@ pub(crate) async fn post_login(
         return Ok(paused(username, seconds));
     }
     let refused = |username: String| {
-        render_with(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            &page(username, &next, Some(Refusal::SignIn.to_string())),
-        )
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        answer(status, username, &next, &Refusal::SignIn)
     };
     let found = {
         let mut read = ctx.state.storage.begin_read().await?;
@@ -184,10 +178,11 @@ use nage_core::sessions;
 use nage_core::storage;
 use nage_core::users;
 
+use crate::accounts::alert;
 use crate::flash::{self, Flash};
 use crate::lockout::Attempt;
 use crate::messages::Refusal;
-use crate::pages::{Layout, LoginPage, render, render_with};
+use crate::pages::{Layout, LoginPage, Message, render, render_with};
 use crate::session::safe_next;
 use crate::{cookie, forms};
 
@@ -198,14 +193,25 @@ const START_PATH: &str = "/";
 const LOGIN_PATH: &str = "/login";
 
 /// The sign-in page with `username` in its box, `next` in its hidden field when
-/// [`safe_next`] accepts it, and `problem` above the form; no menu and no one-time message.
-fn page(username: String, next: &str, problem: Option<String>) -> LoginPage {
+/// [`safe_next`] accepts it, and `message` at the top, above the heading: a one-time message or
+/// the refusal of the form; no rooms.
+fn page(username: String, next: &str, message: Option<Message>) -> LoginPage {
     LoginPage {
-        layout: Layout::embedded(),
+        layout: Layout {
+            message,
+            ..Layout::embedded()
+        },
         username,
         next: safe_next(next).unwrap_or_default().to_owned(),
-        problem,
     }
+}
+
+/// The answer to a refused or paused sign-in (decisions 106, 111 and 279): `status` with the form
+/// again, the username as typed in its box and no password, and `refusal` at the top alone, as an
+/// alert, which holds what was not done and its line; no box is marked and nothing is counted. No
+/// cookie is set.
+fn answer(status: StatusCode, username: String, next: &str, refusal: &Refusal) -> Response {
+    render_with(status, &page(username, next, alert(refusal.to_string())))
 }
 
 use axum::http::Method;

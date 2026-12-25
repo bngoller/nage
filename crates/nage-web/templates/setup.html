@@ -1,10 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Set up Nage</h1>
-<p>Nage keeps one book for your household. Name the book, choose its currency and create its first user. The first user is an admin, who can add the other users later.</p>
-{% if let Some(notice) = problems.notice %}
-<p class="notice" role="alert">{{ notice }}</p>
-{% endif %}
 <form method="post" action="/setup">
 <div class="field">
 <label for="book_name">Book name</label>
@@ -20,7 +16,7 @@
 <option{% if currency.code() == form.currency %} selected{% endif %}>{{ currency.code() }}</option>
 {% endfor %}
 </select>
-<small class="help">Every amount in the book is in this currency. It can never be changed later.</small>
+<small class="help">It cannot be changed later.</small>
 {% if let Some(problem) = problems.currency %}
 <small class="problem">{{ problem }}</small>
 {% endif %}
@@ -28,7 +24,7 @@
 <div class="field">
 <label for="username">Username</label>
 <input type="text" id="username" name="username" value="{{ form.username }}" autocomplete="username" autocapitalize="none" spellcheck="false"{% if problems.username.is_some() %} aria-invalid="true"{% endif %}>
-<small class="help">The name you sign in with. Capitals do not matter when you type it.</small>
+<small class="help">For signing in. Capitals do not matter.</small>
 {% if let Some(problem) = problems.username %}
 <small class="problem">{{ problem }}</small>
 {% endif %}
@@ -36,7 +32,7 @@
 <div class="field">
 <label for="display_name">Display name</label>
 <input type="text" id="display_name" name="display_name" value="{{ form.display_name }}" autocomplete="name"{% if problems.display_name.is_some() %} aria-invalid="true"{% endif %}>
-<small class="help">The name Nage shows for you.</small>
+<small class="help">The name Nage shows.</small>
 {% if let Some(problem) = problems.display_name %}
 <small class="problem">{{ problem }}</small>
 {% endif %}
@@ -44,7 +40,7 @@
 <div class="field">
 <label for="password">Password</label>
 <input type="password" id="password" name="password" autocomplete="new-password"{% if problems.password.is_some() %} aria-invalid="true"{% endif %}>
-<small class="help">At least 10 characters; a few words in a row work well.</small>
+<small class="help">At least 10 characters.</small>
 {% if let Some(problem) = problems.password %}
 <small class="problem">{{ problem }}</small>
 {% endif %}
@@ -58,8 +54,8 @@
 </div>
 <div class="field">
 <label class="tick" for="starter_chart"><input type="checkbox" id="starter_chart" name="starter_chart"{% if form.starter_chart %} checked{% endif %}>Create the starter accounts</label>
-<small class="help">Checking, Savings, Cash, a credit card, a salary and everyday expenses such as Groceries. Without them the book starts with only the few accounts Nage itself needs. The starter accounts cannot be added later.</small>
+<small class="help">Checking, Savings, Cash, a credit card, a salary and everyday expenses such as Groceries. They cannot be added later.</small>
 </div>
-<button type="submit">Set up Nage</button>
+<button type="submit">Set up</button>
 </form>
 {% endblock %}

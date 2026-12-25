@@ -96,72 +96,6 @@ fn assert_says_nothing(page: &Reply, what: &str) {
     );
 }
 
-/// An accepted change of one's own password answers 303 back to the page, with no marker in
-/// the address, and sets one cookie, the message's: `nage_message=password-changed` with
-/// `Path=/`, `HttpOnly`, `SameSite=Lax` and `Max-Age=60`; the session cookie is left as it
-/// is. The page then shows the confirmation once, at its top, as a status, and clears the
-/// cookie. A reload shows no confirmation, and neither does any later page; the old marker
-/// in the address shows nothing.
-///
-/// Proves: decision 117 (after an accepted change the change-password page shows decision
-/// 112's confirmation once; a reload shows none of them again; the cookie holds a code and
-/// carries `Path=/`, `HttpOnly`, `SameSite=Lax` and a short lifetime; the marker of decision
-/// 112 is replaced), decision 112.
-#[tokio::test]
-async fn an_accepted_change_is_confirmed_once() {
-    let app = App::with_book().await;
-    let mut client = app.signed_in(ADMIN, PASSWORD).await;
-    let session = client.cookie.clone();
-    let reply = change(&mut client).await;
-    assert_eq!(
-        reply.location(),
-        Some("/account/password"),
-        "where an accepted change leads"
-    );
-    assert_eq!(
-        reply.message_cookie(),
-        Some((
-            String::from("password-changed"),
-            ATTRIBUTES.map(str::to_owned).to_vec()
-        )),
-        "the message cookie of an accepted change"
-    );
-    assert_eq!(
-        reply.set_cookies().len(),
-        1,
-        "cookies set by an accepted change: {:?}",
-        reply.set_cookies()
-    );
-    assert_eq!(
-        client.cookie, session,
-        "the session cookie after the change"
-    );
-
-    let page = client.get("/account/password").await;
-    assert_eq!(
-        page.status,
-        StatusCode::OK,
-        "GET of the page after the change"
-    );
-    assert_confirms_once(
-        &page,
-        &Notice::PasswordChanged.to_string(),
-        "the change-password page after the change",
-    );
-    let reload = client.get("/account/password").await;
-    assert_says_nothing(&reload, "the change-password page, reloaded");
-    let home = client.get("/").await;
-    assert_eq!(home.status, StatusCode::OK, "GET / after the change");
-    assert_says_nothing(&home, "the home page after the confirmation was shown");
-    let marker = client.get("/account/password?changed").await;
-    assert_eq!(
-        marker.status,
-        StatusCode::OK,
-        "GET of the page with the old marker"
-    );
-    assert_says_nothing(&marker, "the change-password page with the old marker");
-}
-
 /// Signing out answers 303 to the sign-in page with two cookies: the one that clears the
 /// session, and `nage_message=signed-out`. The sign-in page then says once, at its top, that
 /// the person is signed out, and clears the message's cookie; a reload says nothing.
@@ -197,11 +131,7 @@ async fn a_sign_out_is_confirmed_once_on_the_sign_in_page() {
 
     let page = client.get("/login").await;
     assert_eq!(page.status, StatusCode::OK, "GET /login after the sign-out");
-    assert_confirms_once(
-        &page,
-        "You are signed out.",
-        "the sign-in page after a sign-out",
-    );
+    assert_confirms_once(&page, "Signed out.", "the sign-in page after a sign-out");
     assert!(
         page.cookies_named("nage_session").is_empty(),
         "the sign-in page sets or clears a session cookie nobody sent: {:?}",
@@ -213,8 +143,8 @@ async fn a_sign_out_is_confirmed_once_on_the_sign_in_page() {
 
 /// A message is shown by the next page a GET renders among those that read it, whatever page
 /// that is, and by no page after it: after a change, the home page shows the confirmation when
-/// it is opened instead of the change-password page, and so does the page for an unknown
-/// address; after a sign-out, the closed set-up page shows that the person is signed out. An
+/// it is opened instead of the page behind the name, where the change leads (decision 278), and
+/// so does the page for an unknown address; after a sign-out, the closed set-up page shows that the person is signed out. An
 /// answer that is no page, the 303 that leads a person without a session to the sign-in page,
 /// leaves the message for the page it leads to.
 ///
@@ -277,7 +207,7 @@ async fn a_message_is_shown_by_whatever_page_comes_next() {
         StatusCode::NOT_FOUND,
         "GET /setup after the sign-out"
     );
-    assert_confirms_once(&closed, "You are signed out.", "the closed set-up page");
+    assert_confirms_once(&closed, "Signed out.", "the closed set-up page");
     let sign_in = client.get("/login").await;
     assert_says_nothing(
         &sign_in,
@@ -345,11 +275,7 @@ async fn a_head_leaves_the_message_for_the_page_that_can_show_it() {
         );
     }
     let page = client.get("/login").await;
-    assert_confirms_once(
-        &page,
-        "You are signed out.",
-        "the sign-in page after the two HEADs",
-    );
+    assert_confirms_once(&page, "Signed out.", "the sign-in page after the two HEADs");
     let fresh = App::start().await;
     let mut nobody = fresh.client();
     nobody.message = Some(String::from("signed-out"));
@@ -522,7 +448,7 @@ async fn an_answer_that_is_no_page_leaves_the_message_waiting() {
     nobody.message = Some(String::from("signed-out"));
     let setup = nobody.get("/setup").await;
     assert_eq!(setup.status, StatusCode::OK, "GET /setup on a fresh server");
-    assert_confirms_once(&setup, "You are signed out.", "the set-up page");
+    assert_confirms_once(&setup, "Signed out.", "the set-up page");
     let again = nobody.get("/setup").await;
     assert_says_nothing(&again, "the set-up page, reloaded");
 }

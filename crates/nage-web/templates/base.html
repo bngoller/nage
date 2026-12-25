@@ -12,38 +12,27 @@
 <script src="{{ layout.htmx_js }}" defer></script>
 </head>
 <body>
-{% macro entries(menu, theme) %}
-<li class="home"><a href="/"{% if menu.current == Some(Entry::Home) %} aria-current="page"{% endif %}>Home</a></li>
-<li class="accounts"><a href="/accounts"{% if menu.current == Some(Entry::Accounts) %} aria-current="page"{% endif %}>Accounts</a></li>
-<li class="password"><a href="/account/password"{% if menu.current == Some(Entry::ChangePassword) %} aria-current="page"{% endif %}>Change password</a></li>
-<li class="look"><form method="post" action="/theme"><fieldset>
-<legend>Appearance</legend>
-<input type="hidden" name="back" value="{{ menu.back }}">
-<div class="choices">
-<button type="submit" name="theme" value="automatic" aria-pressed="{{ theme.pressed(Theme::Automatic) }}">Automatic</button>
-<button type="submit" name="theme" value="light" aria-pressed="{{ theme.pressed(Theme::Light) }}">Light</button>
-<button type="submit" name="theme" value="dark" aria-pressed="{{ theme.pressed(Theme::Dark) }}">Dark</button>
-</div>
-</fieldset></form></li>
-<li class="who">Signed in as {{ menu.display_name }}</li>
-<li class="sign-out"><form method="post" action="/logout"><button type="submit">Sign out</button></form></li>
-{% endmacro %}
-{% if let Some(menu) = layout.menu %}
+{% if let Some(shell) = layout.shell %}
 <div class="shell">
-<header class="bar">
+<header class="bar on-phone">
 <div class="bar-inner">
 <a class="brand" href="/">{% include "mark.html" %}<span class="brand-name">Nage</span></a>
-<nav class="menu-wide" aria-label="Menu">
+<a class="me owner-{{ shell.colour }}" href="/account" aria-label="{{ shell.display_name }}"{% if shell.in_view == Some(InView::Person) %} aria-current="page"{% endif %}>{% if let Some(initial) = shell.initial() %}{{ initial }}{% endif %}</a>
+</div>
+</header>
+<header class="bar on-computer">
+<div class="bar-inner">
+<a class="brand" href="/">{% include "mark.html" %}<span class="brand-name">Nage</span></a>
+<nav class="rail" aria-label="Rooms">
 <ul>
-{% call entries(menu, layout.theme) %}{% endcall %}
+<li class="home"><a href="/"{% if shell.in_view == Some(InView::Home) %} aria-current="page"{% endif %}>Home</a></li>
+<li class="accounts"><a href="/accounts"{% if shell.in_view == Some(InView::Accounts) %} aria-current="page"{% endif %}>Accounts</a></li>
 </ul>
 </nav>
-<details class="menu-narrow">
-<summary role="button">Menu</summary>
-<ul>
-{% call entries(menu, layout.theme) %}{% endcall %}
-</ul>
-</details>
+<div class="foot">
+<a class="who" href="/account"{% if shell.in_view == Some(InView::Person) %} aria-current="page"{% endif %}><span>{{ shell.display_name }}</span></a>
+<form class="sign-out" method="post" action="/logout"><button type="submit">Sign out</button></form>
+</div>
 </div>
 </header>
 {% else %}
@@ -52,7 +41,7 @@
 <span class="brand">{% include "mark.html" %}<span class="brand-name">Nage</span></span>
 </header>
 {% endif %}
-<main class="{% if layout.menu.is_some() %}content{% else %}panel{% endif %}">
+<main class="{% if layout.shell.is_some() %}content{% else %}panel{% endif %}">
 {% if !layout.trail.is_empty() %}
 <nav class="trail" aria-label="Trail"><ol>{% for crumb in layout.trail %}<li>{% match crumb.href %}{% when Some with (href) %}<a href="{{ href }}">{{ crumb.name }}</a>{% when None %}<span aria-current="page">{{ crumb.name }}</span>{% endmatch %}</li>{% endfor %}</ol></nav>
 {% endif %}
@@ -61,6 +50,14 @@
 {% endif %}
 {% block content %}{% endblock %}
 </main>
+{% if let Some(shell) = layout.shell %}
+<nav class="tabs on-phone" aria-label="Rooms">
+<ul>
+<li class="home"><a href="/"{% if shell.in_view == Some(InView::Home) %} aria-current="page"{% endif %}><span class="sign"></span>Home</a></li>
+<li class="accounts"><a href="/accounts"{% if shell.in_view == Some(InView::Accounts) %} aria-current="page"{% endif %}><span class="sign"></span>Accounts</a></li>
+</ul>
+</nav>
+{% endif %}
 </div>
 </body>
 </html>

@@ -89,10 +89,10 @@ async fn recorded_changes(path: &Path) -> Vec<i64> {
 /// Every committed book under `fixtures/books` (the v0.1.0 and v0.2.0 books among them, and any
 /// later one by itself) is brought up to date through the one update operation, on a copy in a
 /// data folder of its own: a pre-migration backup is written into `backups/` exactly when a change
-/// waits (v0.1.0's change 0002), and none when the book is up to date (v0.2.0); the changes
-/// applied are exactly those the book did not record; the schema ends equal to a freshly migrated
-/// database's, row for row; and the check passes, or finds no book set up where the book holds
-/// none (v0.1.0). The committed files keep their bytes and get no side file.
+/// waits (v0.1.0's changes 0002 and 0003, v0.2.0's 0003), and none when a book is up to date; the
+/// changes applied are exactly those the book did not record; the schema ends equal to a freshly
+/// migrated database's, row for row; and the check passes, or finds no book set up where the book
+/// holds none (v0.1.0). The committed files keep their bytes and get no side file.
 ///
 /// Proves: SPEC 10.1 Migration row, 10.3 Migrations row, decisions 94 and 161 (each committed book migrates, is backed up exactly when a change waits and passes check)
 #[tokio::test]
@@ -224,8 +224,8 @@ async fn every_committed_book_updates_backs_up_and_passes_the_check() {
     }
 }
 
-/// A copy of the committed fixture, made by `fixture_copy("0.1.0")`, is one migration behind
-/// the binary: `migrate` applies exactly one and reports schema version 2, the book still has
+/// A copy of the committed fixture, made by `fixture_copy("0.1.0")`, is two migrations behind
+/// the binary: `migrate` applies exactly two and reports schema version 3, the book still has
 /// no row, and the copy's `sqlite_schema` then equals a freshly migrated database's row for
 /// row (the same tables, indexes and triggers with the same SQL, sqlx's bookkeeping table and
 /// `sqlite_sequence` included). The copy lies inside the returned directory, not at the
@@ -272,8 +272,8 @@ async fn committed_fixture_migrates_to_the_current_schema() {
     assert_eq!(
         report,
         MigrationReport {
-            applied: 1,
-            schema_version: Some(2),
+            applied: 2,
+            schema_version: Some(3),
         },
         "migrate on a copy of the committed fixture"
     );

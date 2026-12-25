@@ -1,9 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Sign in to Nage</h1>
-{% if let Some(problem) = problem %}
-<p class="notice" role="alert">{{ problem }}</p>
-{% endif %}
+<h1>Sign in</h1>
 <form method="post" action="/login">
 <input type="hidden" name="next" value="{{ next }}">
 <div class="field">

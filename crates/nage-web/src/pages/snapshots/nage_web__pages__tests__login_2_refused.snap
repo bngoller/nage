@@ -1,13 +1,10 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "page(\"sam\", Some(Refusal::SignIn))"
+expression: "page(\"sam\", alert(Refusal::SignIn))"
 ---
-Browser tab: Nage
-Nage
+>> Not signed in. The username or the password is wrong. <<
 
-# Sign in to Nage
-
->> You were not signed in because the username or the password is not right. Check both and try again; if you have forgotten your password, ask an admin to reset it. <<
+# Sign in
 
 Username
 [ sam_____________________ ]

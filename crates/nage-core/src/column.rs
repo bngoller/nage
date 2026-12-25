@@ -5,6 +5,8 @@
 //! defined. No arithmetic here.
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 
+use std::fmt;
+
 use sqlx::decode::Decode;
 use sqlx::encode::{Encode, IsNull};
 use sqlx::error::BoxDynError;
@@ -59,13 +61,26 @@ impl Encode<'_, Sqlite> for Date {
 }
 
 impl<'r> Decode<'r, Sqlite> for Date {
-    /// TEXT read back by `Date`'s strict parser; another shape or an out-of-range date is a
-    /// decode error, never a wrong date.
+    /// TEXT read back by `Date`'s strict parser; another shape or an out-of-range date is the
+    /// decode error [`DamagedDay`], never a wrong date and never the line under a form's Day box.
     fn decode(value: SqliteValueRef<'r>) -> Result<Self, BoxDynError> {
         let text = <&'r str as Decode<'r, Sqlite>>::decode(value)?;
-        Ok(text.parse::<Date>()?)
+        text.parse::<Date>().map_err(|_| DamagedDay.into())
     }
 }
+
+/// A stored day that is no date (SPEC decision 280). Its sentence reaches the log and no page, so
+/// it speaks to the person who looks after Nage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DamagedDay;
+
+impl fmt::Display for DamagedDay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("A day stored in the book is damaged. Restore a backup.")
+    }
+}
+
+impl std::error::Error for DamagedDay {}
 
 impl Type<Sqlite> for Timestamp {
     fn type_info() -> SqliteTypeInfo {

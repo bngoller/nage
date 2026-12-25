@@ -4,14 +4,18 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use axum::http::StatusCode;
+use nage_core::password;
+use nage_core::test_support::CHEAP_HASH_PARAMS;
 use nage_web::messages::Refusal;
-use nage_web::{AppState, HealthProbe};
+use nage_web::{AppState, Hashing, HealthProbe};
 
 use common::VERSION;
 use common::app::{
-    ADMIN, App, Client, HOUR, OTHER, OTHER_PASSWORD, PASSWORD, Reply, WRONG_PASSWORD, attribute,
-    control,
+    ADMIN, App, Client, Gate, HOUR, OTHER, OTHER_PASSWORD, Options, PASSWORD, Reply,
+    WRONG_PASSWORD, alone_at_a_gate, assert_one_alert, attribute, control,
 };
 
 /// One sign-in attempt for `username` with `password`.
@@ -129,6 +133,87 @@ async fn the_sixth_attempt_is_refused_unchecked_for_a_minute_after_the_fifth_fai
     assert_eq!(app.work.verifications(), 6, "verifications after the pause");
 }
 
+/// After five wrong passwords the sign-in form and the change-password form are refused alike: 429,
+/// and as the one alert at the top what was not done, that too many wrong passwords were typed and
+/// the wait in words, the same seconds as in `Retry-After`, at the start of the pause, part-way
+/// and a second before its end. Neither form counts boxes or tries or marks a box, not even the
+/// change form whose new passwords are too short and differ; no password is checked, no cookie is
+/// set, and the stored user stays as it was.
+///
+/// Proves: SPEC decisions 111 and 279: after five wrong passwords the sign-in form says Not signed in. and the change-password form Not saved., each with Too many wrong passwords. and the wait in words, as the one alert at the top, with 429 and the same seconds in Retry-After, no count of boxes or of tries, no box marked, nothing checked and no cookie set
+#[tokio::test]
+async fn a_pause_stands_at_the_top_alone_on_both_forms() {
+    let app = App::with_book().await;
+    let mut client = app.signed_in(ADMIN, PASSWORD).await;
+    for number in 1..=5 {
+        let reply = attempt(&app, ADMIN, WRONG_PASSWORD).await;
+        assert_checked(&reply, &format!("wrong password {number}"));
+    }
+    let before = app.credentials(ADMIN).await;
+    let verifications_before = app.work.verifications();
+    for (later, seconds, wait) in [
+        (0, "60", "1 minute"),
+        (22, "38", "38 seconds"),
+        (37, "1", "1 second"),
+    ] {
+        app.clock.advance(later);
+        let sign_in = attempt(&app, ADMIN, PASSWORD).await;
+        let mut changes = Vec::new();
+        for (new, again) in [
+            ("tulip window 99", "tulip window 99"),
+            ("123456789", "1234"),
+        ] {
+            let reply = client
+                .post(
+                    "/account/password",
+                    &[
+                        ("current_password", PASSWORD),
+                        ("new_password", new),
+                        ("new_password_again", again),
+                    ],
+                )
+                .await;
+            changes.push(reply);
+        }
+        let answers = std::iter::once(("Not signed in.", &sign_in))
+            .chain(changes.iter().map(|reply| ("Not saved.", reply)));
+        for (not_done, reply) in answers {
+            let what = format!("the paused form that says {not_done} with {seconds} left");
+            assert_eq!(
+                reply.status,
+                StatusCode::TOO_MANY_REQUESTS,
+                "status of {what}"
+            );
+            assert_eq!(
+                reply.header("retry-after"),
+                Some(seconds),
+                "Retry-After of {what}"
+            );
+            assert_one_alert(
+                reply,
+                &format!("{not_done} Too many wrong passwords. Wait {wait}."),
+                &what,
+            );
+            assert_eq!(reply.refused_boxes(), [], "the boxes of {what}");
+            assert!(
+                reply.set_cookies().is_empty(),
+                "{what} sets a cookie: {:?}",
+                reply.set_cookies()
+            );
+        }
+    }
+    assert_eq!(
+        app.work.verifications(),
+        verifications_before,
+        "verifications during the pause"
+    );
+    assert_eq!(
+        app.credentials(ADMIN).await,
+        before,
+        "the user after the pause"
+    );
+}
+
 /// Each further failure lengthens the pause, up to ten minutes: after the sixth failure it
 /// lasts 120 seconds, after the seventh 300, after the eighth and every later one 600.
 /// During a pause the seconds left count down, and an attempt made then, however often,
@@ -234,10 +319,13 @@ async fn a_success_forgets_the_failures() {
 /// The pause is keyed by the fold of the typed username, whether or not a user has it: five
 /// wrong passwords for a username nobody has, typed in five spellings the fold makes equal,
 /// pause the sixth attempt for it, and the page shows the same wait as for a user who exists.
-/// Another username is not paused, and neither is a second visitor's own username.
+/// Another username is not paused, and neither is a second visitor's own username. A username
+/// nobody has is remembered up to 64 characters, the most a name can hold, and not at 65: six
+/// wrong passwords for that one are all checked.
 ///
 /// Proves: SPEC 5.3 (keyed by the case-folded username whether or not it exists), decision
-/// 111, decision 95 (the fold).
+/// 111 (a spelling whose stored form passes 64 characters is remembered only when it finds a
+/// user), decision 95 (the fold).
 #[tokio::test]
 async fn the_pause_is_keyed_by_the_fold_of_the_username_whether_or_not_it_exists() {
     let app = App::with_book().await;
@@ -257,6 +345,74 @@ async fn the_pause_is_keyed_by_the_fold_of_the_username_whether_or_not_it_exists
         reply.status,
         StatusCode::SEE_OTHER,
         "status of the admin's sign-in while another username is paused"
+    );
+    for (length, remembered) in [(64, true), (65, false)] {
+        let typed = "x".repeat(length);
+        for number in 1..=5 {
+            let reply = attempt(&app, &typed, WRONG_PASSWORD).await;
+            assert_checked(
+                &reply,
+                &format!("wrong password {number} for a username of {length} characters"),
+            );
+        }
+        let what = format!("the sixth attempt for a username of {length} characters");
+        let sixth = attempt(&app, &typed, WRONG_PASSWORD).await;
+        if remembered {
+            assert_paused(&sixth, 60, &what);
+        } else {
+            assert_checked(&sixth, &what);
+        }
+    }
+}
+
+/// The right password of a sign-in that was let through before the pause for its username began,
+/// and whose check ends during it, signs nobody in: its verification is held open by the hashing
+/// double until five wrong passwords have started the pause, and it is then answered as an attempt
+/// during the pause, with 429 and the wait, no cookie and no session. A minute later the same
+/// password signs in, so the attempt did not count.
+///
+/// Proves: decision 111 (an attempt whose check ends after a pause for its username began is
+/// answered as one during the pause, whatever its password, and neither counts nor forgets).
+#[tokio::test]
+async fn a_right_password_whose_check_ends_during_a_pause_signs_nobody_in() {
+    let gate = Gate::unarmed();
+    let held = Arc::clone(&gate);
+    let hashing = Hashing::new(
+        |password| password::hash(CHEAP_HASH_PARAMS, password),
+        move |password, stored_hash| {
+            // The wrong passwords pass freely while the right one is held.
+            if password == PASSWORD {
+                held.pass();
+            }
+            password::verify(password, stored_hash)
+        },
+    );
+    let app = App::start_with(Options {
+        hashing: Some(hashing),
+        ..Options::default()
+    })
+    .await;
+    app.set_up().await;
+    // The wrong passwords need a permit each while the right one holds one.
+    let alone = alone_at_a_gate().await;
+    gate.arm();
+    let (reply, ()) = tokio::join!(attempt(&app, ADMIN, PASSWORD), async {
+        gate.wait_entered(1).await;
+        for number in 1..=5 {
+            let reply = attempt(&app, ADMIN, WRONG_PASSWORD).await;
+            assert_checked(&reply, &format!("wrong password {number}"));
+        }
+        gate.open();
+    });
+    drop(alone);
+    assert_paused(&reply, 60, "the right password checked before the pause");
+    assert_eq!(app.session_rows().await, 0, "sessions during the pause");
+    app.clock.advance(60);
+    let reply = attempt(&app, ADMIN, PASSWORD).await;
+    assert_eq!(
+        reply.status,
+        StatusCode::SEE_OTHER,
+        "status of the right password a minute later"
     );
 }
 

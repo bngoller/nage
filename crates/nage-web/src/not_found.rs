@@ -14,13 +14,13 @@ use nage_core::sessions::SignedIn;
 use crate::Ctx;
 
 /// The answer to a request with a valid session for an address that no route answers,
-/// whatever its method: 404 with the page that says in three parts that Nage has no page at
-/// that address (`Refusal::NotFound`) and offers the home page, under the menu with no entry
-/// marked. The page never holds the address, the query or anything else of the request. On a
-/// GET the page shows and clears a one-time message (`flash::pending`); on any other method
-/// it does neither. A request the session rule passed unread carries no signed-in user: the
-/// one such address the fallback meets is `/static/` itself, which no asset route matches,
-/// and it keeps the bare 404 of every unknown path under `/static/`.
+/// whatever its method: 404 with the page that says that Nage has no page at that address
+/// (`Refusal::NotFound`) and offers the home page, in the shell with nothing marked. The page
+/// never holds the address, the query or anything else of the request. On a GET the page shows
+/// and clears a one-time message (`flash::pending`); on any other method it does neither. A
+/// request the session rule passed unread carries no signed-in user: the one such address the
+/// fallback meets is `/static/` itself, which no asset route matches, and it keeps the bare 404
+/// of every unknown path under `/static/`.
 pub(crate) async fn not_found(
     State(ctx): State<Ctx>,
     signed_in: Option<Extension<SignedIn>>,
@@ -33,12 +33,7 @@ pub(crate) async fn not_found(
     let pending = flash::pending(&method, &headers);
     let page = NotFoundPage {
         layout: Layout {
-            menu: Some(Menu {
-                display_name: signed_in.user.display_name,
-                current: None,
-                // The appearance form leads home: this page never holds its address.
-                back: String::from("/"),
-            }),
+            shell: Some(Shell::of(&signed_in, None)),
             message: pending.message(true),
             ..Layout::embedded()
         },
@@ -52,5 +47,5 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 
 use crate::messages::Refusal;
-use crate::pages::{Layout, Menu, NotFoundPage, render_with};
+use crate::pages::{Layout, NotFoundPage, Shell, render_with};
 use crate::{cookie, flash};

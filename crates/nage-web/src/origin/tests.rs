@@ -116,11 +116,10 @@ async fn body(response: Response) -> Vec<u8> {
 }
 
 /// A QUERY request from another site (an `X-Forwarded-Host` naming that site among them, since
-/// trust-proxy is off), or naming no page at all, is refused with 403 and the
-/// page that says what was refused, headed "This form was not accepted", and the route behind the
-/// layer never runs, an address under `/static/` included (for a POST too); the same request from
-/// Nage's own page reaches it, and GET, HEAD, OPTIONS and TRACE reach it without an Origin and
-/// with a foreign one.
+/// trust-proxy is off), or naming no page at all, is refused with 403 and the page that says
+/// so, headed "Form not accepted", and the route behind the layer never runs, an address under
+/// `/static/` included (for a POST too); the same request from Nage's own page reaches it, and
+/// GET, HEAD, OPTIONS and TRACE reach it without an Origin and with a foreign one.
 ///
 /// Proves: decision 110 as amended, SPEC 5.3 (a cross-site QUERY gets 403 and nothing behind the layer runs)
 #[tokio::test]
@@ -157,7 +156,7 @@ async fn a_cross_site_query_request_is_refused_with_403() {
     // The page says what was refused in its own words: its heading is the cross-site page's.
     let text = String::from_utf8_lossy(&refused_page);
     assert!(
-        text.contains("This form was not accepted"),
+        text.contains("Form not accepted"),
         "the 403 page does not carry its heading:\n{text}"
     );
 

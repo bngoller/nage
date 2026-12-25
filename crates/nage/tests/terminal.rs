@@ -516,11 +516,12 @@ type InitCase<'a> = (&'a str, (TestDir, bool), Vec<&'static str>, Input<'a>, i32
 /// accounts (the database then holding the book and its admin), and every refusal: a book already
 /// set up, no currency (exit 2), a currency in small letters, an empty username (the core's
 /// refusal in the terminal's own words, naming the option), a short password, nothing on standard
-/// input, standard input that is not text, no terminal (exit 2), a database behind this version
-/// and one a newer Nage wrote. A refusal in a fresh working directory creates nothing, not even the
-/// data folder. A username with a colon is refused, as the set-up page refuses it. The
-/// empty database a cut-off init left (a zero-byte file) is finished and set up; a password that
-/// is refused there leaves the file exactly as it was, still empty, no side file beside it.
+/// input, standard input that is not text, no terminal (exit 2), a database two changes behind this
+/// version, one a single change behind (the 0.2.0 book) and one a newer Nage wrote. A refusal in a
+/// fresh working directory creates nothing, not even the data folder. A username with a colon is
+/// refused, as the set-up page refuses it. The empty database a cut-off init left (a zero-byte
+/// file) is finished and set up; a password that is refused there leaves the file exactly as it
+/// was, still empty, no side file beside it.
 ///
 /// Proves: decisions 150 and 157 (every state of nage init, the core's refusals in the terminal's own words; ruling P8), decision 200 (a colon refused in a username)
 #[test]
@@ -529,6 +530,8 @@ fn init_reads_as_its_transcripts() {
     let stdin = init_words(&["--password-stdin"]);
     let fed = Input::File(PASSWORD_TXT, password.as_slice());
     let fresh = || (TestDir::new(), true);
+    let one_behind = TestDir::new();
+    commands::book_behind_in(one_behind.path());
     let cases: Vec<InitCase<'_>> = vec![
         ("init_done", fresh(), stdin.clone(), fed, 0),
         (
@@ -597,6 +600,13 @@ fn init_reads_as_its_transcripts() {
         (
             "init_database_behind",
             (commands::behind(), false),
+            stdin.clone(),
+            fed,
+            1,
+        ),
+        (
+            "init_database_one_behind",
+            (one_behind, false),
             stdin.clone(),
             fed,
             1,
@@ -972,26 +982,12 @@ fn plant(path: &Path, statements: &[&str]) {
 
 /// A working directory whose book breaks two rules: Assets:Checking carries a second opening
 /// balance, and the account Groceries was deleted under a posting with foreign keys off. The
-/// posting on Groceries is written through the core; the corruption is planted.
+/// posting on Groceries is written through the core; the corruption is planted, each planted entry
+/// with its history line.
 fn broken_book() -> TestDir {
     let (dir, initialized) = commands::set_up();
     block_on(async {
         let storage = commands::open(dir.path()).await;
-        let mut read = storage
-            .begin_read()
-            .await
-            .unwrap_or_else(|error| panic!("cannot begin a read: {error}"));
-        let chart = accounts::accounts(&mut read)
-            .await
-            .unwrap_or_else(|error| panic!("cannot list the accounts: {error}"));
-        drop(read);
-        let id = |name: &str| {
-            chart
-                .iter()
-                .find(|account| account.name == name)
-                .map(|account| account.id)
-                .unwrap_or_else(|| panic!("no account {name} in the starter accounts"))
-        };
         let date = "2026-11-09"
             .parse()
             .unwrap_or_else(|error| panic!("the test date: {error:?}"));
@@ -999,6 +995,8 @@ fn broken_book() -> TestDir {
             .begin_write()
             .await
             .unwrap_or_else(|error| panic!("cannot begin a write: {error}"));
+        let checking = commands::account_named(&mut tx, "Assets:Checking").await;
+        let groceries = commands::account_named(&mut tx, "Expenses:Groceries").await;
         transactions::create_transaction(
             &mut tx,
             initialized.admin.id,
@@ -1007,11 +1005,11 @@ fn broken_book() -> TestDir {
                 date,
                 postings: vec![
                     NewPosting {
-                        account: id("Checking"),
+                        account: checking,
                         amount: Money::from_minor(-4500),
                     },
                     NewPosting {
-                        account: id("Groceries"),
+                        account: groceries,
                         amount: Money::from_minor(4500),
                     },
                 ],
@@ -1032,8 +1030,13 @@ fn broken_book() -> TestDir {
     let mut statements: Vec<&str> = Vec::new();
     statements.extend_from_slice(&opening);
     statements.extend_from_slice(&opening);
-    statements.push("DELETE FROM accounts WHERE name = 'Groceries'");
-    plant(&commands::database(dir.path()), &statements);
+    let database = commands::database(dir.path());
+    plant(&database, &statements);
+    commands::record_planted(&database, &[2, 3]);
+    plant(
+        &database,
+        &["DELETE FROM accounts WHERE name = 'Groceries'"],
+    );
     dir
 }
 
@@ -1049,7 +1052,27 @@ fn one_problem_book() -> TestDir {
     let mut statements: Vec<&str> = Vec::new();
     statements.extend_from_slice(&opening);
     statements.extend_from_slice(&opening);
-    plant(&commands::database(dir.path()), &statements);
+    let database = commands::database(dir.path());
+    plant(&database, &statements);
+    commands::record_planted(&database, &[1, 2]);
+    dir
+}
+
+/// A working directory whose book, the 0.2.0 one updated through the core, passed the check and
+/// then lost one history line: that of the entry with the lowest number.
+fn book_without_a_history_line() -> TestDir {
+    let dir = TestDir::new();
+    commands::book_behind_in(dir.path());
+    block_on(async {
+        let storage = commands::open(dir.path()).await;
+        test_support::migrate(&storage).await;
+        storage.close().await;
+    });
+    commands::assert_check_ok(dir.path());
+    plant(
+        &commands::database(dir.path()),
+        &["DELETE FROM change_log WHERE transaction_id = (SELECT min(id) FROM transactions)"],
+    );
     dir
 }
 
@@ -1101,6 +1124,75 @@ fn check_reads_as_its_transcripts() {
         }
         insta::assert_snapshot!(name, transcript);
     }
+}
+
+/// `nage check` on a book whose entries are older than the history, the 0.2.0 one after its update:
+/// it passes, and once the history line of one entry is taken out by hand it is one problem, exit
+/// 1, its line naming the rule, the entry and the version without a line.
+///
+/// Proves: INV-29, SPEC decisions 284 and 287: nage check on the updated 0.2.0 book with one history line taken out reads as the snapshot check_no_history_line and exits 1
+#[test]
+fn check_reports_a_missing_history_line() {
+    let dir = book_without_a_history_line();
+    let args = ["check", "--data-dir", "DATA"];
+    let (out, transcript) = transcribed(&dir, &words(&dir, &args), Input::Nothing);
+    assert_exit(&out, 1);
+    assert_streams(&out);
+    insta::assert_snapshot!("check_no_history_line", transcript);
+}
+
+/// `nage check` on a book where two of sam's accounts in one place are named alike and one of them
+/// has two opening balances: two problems, exit 1, both lines with sam after the middle dot. Checking
+/// and Savings are renamed and given to sam through the core; the second name and the two opening
+/// balances are planted, each entry with its history line.
+///
+/// Proves: INV-10, SPEC decision 289: nage check on a book with two accounts of sam's alike in one place and a second opening balance on one of them reads as the snapshot check_names_the_person and exits 1
+#[test]
+fn check_names_the_person_of_an_account() {
+    let (dir, initialized) = commands::set_up();
+    let sam = initialized.admin.id;
+    block_on(async {
+        let storage = commands::open(dir.path()).await;
+        let mut tx = storage
+            .begin_write()
+            .await
+            .unwrap_or_else(|error| panic!("cannot begin a write: {error}"));
+        for (full_name, name) in [
+            ("Assets:Checking", "Chequing"),
+            ("Assets:Savings", "Savings"),
+        ] {
+            let account = commands::account_named(&mut tx, full_name).await;
+            accounts::rename_account(&mut tx, sam, commands::earlier(), account, name)
+                .await
+                .unwrap_or_else(|error| panic!("cannot rename {full_name}: {error}"));
+            accounts::set_owner(&mut tx, sam, commands::earlier(), account, Some(sam))
+                .await
+                .unwrap_or_else(|error| panic!("cannot give {full_name} to sam: {error}"));
+        }
+        tx.commit()
+            .await
+            .unwrap_or_else(|error| panic!("cannot commit the accounts: {error}"));
+        storage.close().await;
+    });
+    let opening = [
+        "INSERT INTO transactions (date, payee, memo, origin, version, created_by, created_at, updated_by, updated_at) VALUES ('2026-01-01', '', '', 'opening_balance', 1, 1, '2026-11-09T12:00:00Z', 1, '2026-11-09T12:00:00Z')",
+        "INSERT INTO postings (transaction_id, account_id, amount) VALUES ((SELECT max(id) FROM transactions), (SELECT id FROM accounts WHERE name = 'Chequing'), 100000)",
+        "INSERT INTO postings (transaction_id, account_id, amount) VALUES ((SELECT max(id) FROM transactions), (SELECT id FROM accounts WHERE name = 'Opening Balances'), -100000)",
+    ];
+    let mut statements = vec![
+        "DROP INDEX accounts_parent_owner_name_folded",
+        "UPDATE accounts SET name = 'chequing', name_folded = 'chequing' WHERE name = 'Savings'",
+    ];
+    statements.extend_from_slice(&opening);
+    statements.extend_from_slice(&opening);
+    let database = commands::database(dir.path());
+    plant(&database, &statements);
+    commands::record_planted(&database, &[1, 2]);
+    let args = ["check", "--data-dir", "DATA"];
+    let (out, transcript) = transcribed(&dir, &words(&dir, &args), Input::Nothing);
+    assert_exit(&out, 1);
+    assert_streams(&out);
+    insta::assert_snapshot!("check_names_the_person", transcript);
 }
 
 /// Leaves a database of one page and no table at `path`, as a set-up cut off after the open

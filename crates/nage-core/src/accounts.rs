@@ -2,8 +2,10 @@
 //! 96): the five kinds and the eight system keys, the account model, and the operations that
 //! create, rename, move, re-own, archive and unarchive accounts, each taking the write
 //! transaction, the acting user and the instant, refusing with a message a form can show, and
-//! writing the updated pair on every change. The tree is small, so every operation loads it in
-//! one query and walks it in Rust (depth, descendants, cycles). Setup alone writes system keys.
+//! writing the updated pair on every change. The tree is small, so every operation loads it with
+//! the people of the book, one query each, and walks it in Rust (depth, descendants, cycles). In
+//! one place one owner has a name once, nobody being one owner (SPEC decision 288): one judgement,
+//! where a save ends. Setup alone writes system keys.
 
 use std::fmt;
 use std::str::FromStr;
@@ -12,6 +14,7 @@ use crate::fold::NameError;
 use crate::storage::WriteTransaction;
 use crate::timestamp::Timestamp;
 use crate::users::UserId;
+use crate::words::{NotDone, TwoParts};
 
 /// The most path segments a full name may have, the root included (SPEC 6.2, INV-9).
 pub const MAX_DEPTH: usize = 6;
@@ -94,6 +97,15 @@ impl Kind {
 
     /// Whether accounts of this kind may have an owner (SPEC 6.2: Assets and Liabilities only).
     pub const fn allows_owner(self) -> bool {
+        matches!(self, Kind::Asset | Kind::Liability)
+    }
+
+    /// Whether an account of this kind is archived only at zero (INV-12 as milestone 3 slice 0
+    /// narrows it): true under Assets and Liabilities, whose own live entries must sum to zero;
+    /// false under Income, Expenses and Equity, archived whatever their entries sum to. The one
+    /// judgement of [`archive_account`], of [`archive_refusal`] and of `nage check`'s first
+    /// INV-12 query.
+    pub const fn archive_needs_zero(self) -> bool {
         matches!(self, Kind::Asset | Kind::Liability)
     }
 }
@@ -285,6 +297,12 @@ impl Account {
     pub fn is_archived(&self) -> bool {
         self.archived_at.is_some()
     }
+
+    /// Whether the account may have an owner: its kind allows one ([`Kind::allows_owner`]) and it
+    /// is not built in.
+    pub(crate) fn may_have_owner(&self) -> bool {
+        self.kind.allows_owner() && !self.is_system()
+    }
 }
 
 /// What a new account is made of (W2): the name as typed, the parent, and the owner for an
@@ -301,8 +319,10 @@ pub struct NewAccount {
 /// (`PlaceNotListed`) and not be archived (`ParentArchived`); the depth stays within
 /// [`MAX_DEPTH`] (`TooDeep`); an owner needs an Assets or Liabilities parent
 /// (`OwnerNotAllowed`) and must exist (`OwnerNotListed`), a deactivated user included (decision
-/// 96: ownership is a label); the name must be new among the parent's children by the fold,
-/// archived children included (`NameTaken`). The kind is the parent's, the system key `None`,
+/// 96: ownership is a label); the name must be new, by the fold, among the parent's children of
+/// that owner, or among those without one, archived ones counted (`NameTaken`, SPEC decision 288:
+/// two people may each have an account of one name in one place, and a person's may stand beside
+/// a joint one). The kind is the parent's, the system key `None`,
 /// the balance-only flag off, and the updated pair equals the created pair. Returns the row as
 /// stored. The create form goes through [`create_from_form`], which gathers every refusal of
 /// the form at once and judges the place and the owner by the form's own pick lists.
@@ -316,7 +336,7 @@ pub async fn create_account(
     let found = tree.get(new.parent);
     let refused = Refused {
         word: found.map_or(Word::Account, |parent| Word::of(parent.kind)),
-        place: None,
+        name: None,
         action: Action::Created,
     };
     let name = fold::checked_name(&new.name).map_err(|error| AccountError::Name {
@@ -329,7 +349,7 @@ pub async fn create_account(
     if parent.is_archived() {
         return Err(AccountError::ParentArchived {
             refused,
-            parent: tree.full(parent.id),
+            parent: named(&tree, tree.people(), parent.id),
         });
     }
     if parent_depth >= MAX_DEPTH {
@@ -337,17 +357,26 @@ pub async fn create_account(
             refused,
             depth: parent_depth.saturating_add(1),
             inside: false,
+            section: tree.section_name(parent.kind),
         });
     }
     if let Some(owner) = new.owner {
         check_owner(tx, parent.kind, owner, &refused).await?;
     }
-    if let Some(sibling) = tree.sibling_named(Some(parent.id), &fold::fold(&name), None) {
-        return Err(AccountError::NameTaken {
-            refused,
-            holder: tree.full(parent.id),
-            name: sibling.name.clone(),
-        });
+    let ends = Ends {
+        name: &name,
+        typed: &new.name,
+        parent: Some(parent.id),
+        owner: new.owner,
+        account: None,
+    };
+    let offers = if parent.kind.allows_owner() {
+        Offers::NameOrOwner
+    } else {
+        Offers::Name
+    };
+    if let Some(taken) = name_taken(&tree, &ends, &refused, offers) {
+        return Err(taken);
     }
     let row = NewRow {
         name: &name,
@@ -361,8 +390,12 @@ pub async fn create_account(
 
 /// Renames `account` (SPEC 6.2, W2): not a section (`Section`; the three built-in accounts may
 /// be renamed, and so may an archived account); the name checked as for creation (`Name`) and
-/// new among the siblings by the fold (`NameTaken`), the account itself excepted, so a change
-/// of case alone is allowed; an unknown id is `NoSuchAccount`. Writes the updated pair.
+/// new, by the fold, among the siblings of the account's own owner, or among those without one
+/// (`NameTaken`, SPEC decision 288), the account itself excepted, so a change
+/// of case alone is allowed; an unknown id is `NoSuchAccount`. Writes the updated pair. A name
+/// left as it is stored is not judged again (SPEC decision 272): a name stored before the angle
+/// and the middle dot were refused keeps its sign when the rename gives it back unchanged, while
+/// a new name that holds either sign is refused.
 pub async fn rename_account(
     tx: &mut WriteTransaction,
     by: UserId,
@@ -376,22 +409,25 @@ pub async fn rename_account(
     if current.is_root() {
         return Err(AccountError::Section { refused });
     }
-    let name = fold::checked_name(name).map_err(|error| AccountError::Name {
-        refused: refused.clone(),
-        error,
-    })?;
-    let folded = fold::fold(&name);
-    if let Some(sibling) = tree.sibling_named(current.parent_id, &folded, Some(account)) {
-        return Err(AccountError::NameTaken {
-            refused,
-            holder: current
-                .parent_id
-                .map(|parent| tree.full(parent))
-                .unwrap_or_default(),
-            name: sibling.name.clone(),
-        });
+    let checked = if fold::normalize(name) == current.name {
+        current.name.clone()
+    } else {
+        fold::checked_name(name).map_err(|error| AccountError::Name {
+            refused: refused.clone(),
+            error,
+        })?
+    };
+    let ends = Ends {
+        name: &checked,
+        typed: name,
+        parent: current.parent_id,
+        owner: current.owner_user_id,
+        account: Some(account),
+    };
+    if let Some(taken) = name_taken(&tree, &ends, &refused, Offers::Name) {
+        return Err(taken);
     }
-    write_name(tx, by, now, account, &name).await?;
+    write_name(tx, by, now, account, &checked).await?;
     reload(tx, account).await
 }
 
@@ -400,8 +436,9 @@ pub async fn rename_account(
 /// nothing (`PlaceNotListed`), have the account's kind (`KindMismatch`), be neither the account
 /// nor one of its descendants (`MoveUnderDescendant`) and not be archived (`ParentArchived`),
 /// judged by the change form's own rule ([`move_place_refusal`]); the moved subtree's deepest leaf
-/// must stay within [`MAX_DEPTH`] (`TooDeep`); the name must be new among the new siblings by
-/// the fold (`NameTaken`); an unknown account is `NoSuchAccount`. Writes the updated pair.
+/// must stay within [`MAX_DEPTH`] (`TooDeep`); the name must be new, by the fold, among the new
+/// siblings of the account's own owner, or among those without one (`NameTaken`, SPEC decision
+/// 288); an unknown account is `NoSuchAccount`. Writes the updated pair.
 pub async fn move_account(
     tx: &mut WriteTransaction,
     by: UserId,
@@ -418,17 +455,18 @@ pub async fn move_account(
     if moving.is_system() {
         return Err(AccountError::BuiltIn { refused });
     }
-    if let Some(error) = move_place_refusal(&tree, moving, new_parent, &refused) {
+    if let Some(error) = move_place_refusal(&tree, tree.people(), moving, new_parent, &refused) {
         return Err(error);
     }
-    if let Some(sibling) =
-        tree.sibling_named(Some(new_parent), &fold::fold(&moving.name), Some(account))
-    {
-        return Err(AccountError::NameTaken {
-            refused,
-            holder: tree.full(new_parent),
-            name: sibling.name.clone(),
-        });
+    let ends = Ends {
+        name: &moving.name,
+        typed: &moving.name,
+        parent: Some(new_parent),
+        owner: moving.owner_user_id,
+        account: Some(account),
+    };
+    if let Some(taken) = name_taken(&tree, &ends, &refused, Offers::NameOrPlace) {
+        return Err(taken);
     }
     write_parent(tx, by, now, account, new_parent).await?;
     reload(tx, account).await
@@ -437,7 +475,9 @@ pub async fn move_account(
 /// Sets or clears the owner of `account` (SPEC 5.1, 6.2): not a section (`Section`); an Assets
 /// or Liabilities account that is not a built-in one (`OwnerNotAllowed`, which every built-in
 /// account meets, all three lying under Equity and Expenses); the owner must exist
-/// (`OwnerNotListed`), a deactivated user included, since ownership is a label; an unknown
+/// (`OwnerNotListed`), a deactivated user included, since ownership is a label; the new owner,
+/// or nobody, must not already have an account of that name, by the fold, in that place
+/// (`NameTaken`, which offers another owner first, SPEC decision 288); an unknown
 /// account is `NoSuchAccount`. Writes the updated pair.
 pub async fn set_owner(
     tx: &mut WriteTransaction,
@@ -452,11 +492,21 @@ pub async fn set_owner(
     if current.is_root() {
         return Err(AccountError::Section { refused });
     }
-    if !current.kind.allows_owner() || current.is_system() {
+    if !current.may_have_owner() {
         return Err(AccountError::OwnerNotAllowed { refused });
     }
     if let Some(owner) = owner {
         check_owner(tx, current.kind, owner, &refused).await?;
+    }
+    let ends = Ends {
+        name: &current.name,
+        typed: &current.name,
+        parent: current.parent_id,
+        owner,
+        account: Some(account),
+    };
+    if let Some(taken) = name_taken(&tree, &ends, &refused, Offers::OwnerOrName) {
+        return Err(taken);
     }
     write_owner(tx, by, now, account, owner).await?;
     reload(tx, account).await
@@ -464,9 +514,15 @@ pub async fn set_owner(
 
 /// Archives `account` at `now` (SPEC 6.2, INV-12's Core half): not a section (`Section`) or a
 /// built-in account (`BuiltIn`); not already archived (`AlreadyArchived`, which the pages treat
-/// as nothing to do); every child archived (`ChildrenNotArchived`); the account's own live
-/// postings summing to zero over all dates (`BalanceNotZero`, with that sum in natural sign);
-/// an unknown account is `NoSuchAccount`. Writes `archived_at = now` and the updated pair.
+/// as nothing to do); every child archived (`ChildrenNotArchived`); for a kind whose archive
+/// needs zero ([`Kind::archive_needs_zero`]: Assets and Liabilities), the account's own live
+/// postings summing to zero over all dates (`BalanceNotZero`, with that sum in natural sign); a
+/// category or an Equity account is archived whatever its entries sum to, and none of them
+/// changes; an unknown account is `NoSuchAccount`. It decides by itself, never by what
+/// [`archive_refusal`] said before. The archive is stamped no earlier than the newest entry that
+/// touches the account (SPEC decision 271): `archived_at` is the later of `now` and the newest
+/// `created_at` of the transactions with a posting on it, live or deleted, while the updated pair
+/// is `by` at `now`.
 pub async fn archive_account(
     tx: &mut WriteTransaction,
     by: UserId,
@@ -474,42 +530,21 @@ pub async fn archive_account(
     account: AccountId,
 ) -> Result<Account, AccountError> {
     let tree = Tree::load(tx).await?;
-    let current = tree.get(account).ok_or(AccountError::NoSuchAccount)?;
-    let refused = tree.refused(current, Action::Archived);
-    if current.is_root() {
-        return Err(AccountError::Section { refused });
+    if let Some(refusal) = archive_check(tx, &tree, account).await? {
+        return Err(refusal);
     }
-    if current.is_system() {
-        return Err(AccountError::BuiltIn { refused });
-    }
-    let place = tree.full(account);
-    if current.is_archived() {
-        return Err(AccountError::AlreadyArchived { account: place });
-    }
-    if let Some(child) = tree
-        .ordered_children(account)
-        .into_iter()
-        .find(|child| !child.is_archived())
-    {
-        return Err(AccountError::ChildrenNotArchived {
-            account: place,
-            child: tree.full(child.id),
-        });
-    }
-    let balance = balances::own_balance(tx, account).await?;
-    if balance != Money::ZERO {
-        let digits = book_digits(tx).await?;
-        return Err(AccountError::BalanceNotZero {
-            kind: current.kind,
-            account: place,
-            balance: balances::natural(balance, current.kind).unwrap_or(balance),
-            digits,
-        });
-    }
+    let touching = sqlx::query_scalar!(
+        r#"SELECT DISTINCT t.created_at AS "created_at!: Timestamp" FROM transactions t JOIN postings p ON p.transaction_id = t.id WHERE p.account_id = ?1"#,
+        account
+    )
+    .fetch_all(&mut **tx)
+    .await?;
+    let stamp = touching.into_iter().fold(now, Ord::max);
     sqlx::query!(
-        "UPDATE accounts SET archived_at = ?1, updated_by = ?2, updated_at = ?1 WHERE id = ?3",
-        now,
+        "UPDATE accounts SET archived_at = ?1, updated_by = ?2, updated_at = ?3 WHERE id = ?4",
+        stamp,
         by,
+        now,
         account
     )
     .execute(&mut **tx)
@@ -528,21 +563,8 @@ pub async fn unarchive_account(
     account: AccountId,
 ) -> Result<Account, AccountError> {
     let tree = Tree::load(tx).await?;
-    let current = tree.get(account).ok_or(AccountError::NoSuchAccount)?;
-    if !current.is_archived() {
-        return Err(AccountError::NotArchived {
-            account: tree.full(account),
-        });
-    }
-    if let Some(parent) = current
-        .parent_id
-        .and_then(|parent| tree.get(parent))
-        .filter(|parent| parent.is_archived())
-    {
-        return Err(AccountError::ParentArchivedUnarchiveFirst {
-            account: tree.full(account),
-            parent: tree.full(parent.id),
-        });
+    if let Some(refusal) = unarchive_check(&tree, account)? {
+        return Err(refusal);
     }
     sqlx::query!(
         "UPDATE accounts SET archived_at = NULL, updated_by = ?1, updated_at = ?2 WHERE id = ?3",
@@ -553,6 +575,102 @@ pub async fn unarchive_account(
     .execute(&mut **tx)
     .await?;
     reload(tx, account).await
+}
+
+/// What [`archive_account`] would refuse for `account` at this moment, read in the caller's
+/// transaction and writing nothing (the archive page looks first, milestone 3 slice 0): `None`
+/// when the archive can be done now; otherwise the very refusal the operation would return,
+/// `Section`, `BuiltIn`, `AlreadyArchived` (which the pages answer with the account's page),
+/// `ChildrenNotArchived` or `BalanceNotZero` (Assets and Liabilities only,
+/// [`Kind::archive_needs_zero`]), judged by the same checks as the operation, which share them
+/// with it. An unknown account is `Err(NoSuchAccount)`.
+pub async fn archive_refusal(
+    conn: &mut sqlx::SqliteConnection,
+    account: AccountId,
+) -> Result<Option<AccountError>, AccountError> {
+    let tree = Tree::load(conn).await?;
+    archive_check(conn, &tree, account).await
+}
+
+/// What [`unarchive_account`] would refuse for `account` at this moment, read in the caller's
+/// transaction and writing nothing (the unarchive page looks first, milestone 3 slice 0):
+/// `None` when the unarchive can be done now; otherwise the very refusal the operation would
+/// return, `NotArchived` (which the pages answer with the account's page) or
+/// `ParentArchivedUnarchiveFirst`, judged by the same checks as the operation, which share them
+/// with it. An unknown account is `Err(NoSuchAccount)`.
+pub async fn unarchive_refusal(
+    conn: &mut sqlx::SqliteConnection,
+    account: AccountId,
+) -> Result<Option<AccountError>, AccountError> {
+    let tree = Tree::load(conn).await?;
+    unarchive_check(&tree, account)
+}
+
+/// The one check of [`archive_account`] and [`archive_refusal`] over `tree`, the chart as read in
+/// the caller's transaction, in the operation's order: `None` when `account` can be archived now,
+/// otherwise its refusal: `Section`, `BuiltIn`, `AlreadyArchived`, `ChildrenNotArchived` (the
+/// first live child by the list's order, named with its person), and, only for a kind whose
+/// archive needs zero ([`Kind::archive_needs_zero`]), `BalanceNotZero` with the account's own
+/// live entries over all dates in natural sign. An unknown account is `Err(NoSuchAccount)`.
+/// Reads only.
+async fn archive_check(
+    conn: &mut sqlx::SqliteConnection,
+    tree: &Tree,
+    account: AccountId,
+) -> Result<Option<AccountError>, AccountError> {
+    let current = tree.get(account).ok_or(AccountError::NoSuchAccount)?;
+    let refused = tree.refused(current, Action::Archived);
+    if current.is_root() {
+        return Ok(Some(AccountError::Section { refused }));
+    }
+    if current.is_system() {
+        return Ok(Some(AccountError::BuiltIn { refused }));
+    }
+    if current.is_archived() {
+        return Ok(Some(AccountError::AlreadyArchived));
+    }
+    if let Some(child) = tree
+        .ordered_children(account)
+        .into_iter()
+        .find(|child| !child.is_archived())
+    {
+        return Ok(Some(AccountError::ChildrenNotArchived {
+            child: named(tree, tree.people(), child.id),
+        }));
+    }
+    if current.kind.archive_needs_zero() {
+        let balance = balances::own_balance(conn, account).await?;
+        if balance != Money::ZERO {
+            let digits = book_digits(conn).await?;
+            return Ok(Some(AccountError::BalanceNotZero {
+                kind: current.kind,
+                balance: balances::natural(balance, current.kind).unwrap_or(balance),
+                digits,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// The one check of [`unarchive_account`] and [`unarchive_refusal`] over `tree`, the chart as
+/// read in the caller's transaction: `None` when `account` can be unarchived now, otherwise
+/// `NotArchived` or `ParentArchivedUnarchiveFirst` (the account that holds it, named with its
+/// person). An unknown account is `Err(NoSuchAccount)`. Reads only.
+fn unarchive_check(tree: &Tree, account: AccountId) -> Result<Option<AccountError>, AccountError> {
+    let current = tree.get(account).ok_or(AccountError::NoSuchAccount)?;
+    if !current.is_archived() {
+        return Ok(Some(AccountError::NotArchived));
+    }
+    if let Some(parent) = current
+        .parent_id
+        .and_then(|parent| tree.get(parent))
+        .filter(|parent| parent.is_archived())
+    {
+        return Ok(Some(AccountError::ParentArchivedUnarchiveFirst {
+            parent: named(tree, tree.people(), parent.id),
+        }));
+    }
+    Ok(None)
 }
 
 /// The account `id`, or `None`.
@@ -609,25 +727,27 @@ pub async fn system_account(
     .ok_or(AccountError::MissingSystemAccount(key))
 }
 
-/// The full name of `id` (SPEC 6.2): the names from the root down, joined with a colon, such
-/// as `Expenses:Food:Groceries`; `NoSuchAccount` for an unknown id.
+/// The full name of `id` ([`crate::full_name::of`]): the parts from the root down, joined with a
+/// colon, such as `Expenses:Food:Groceries`, each part that has an owner with its person, such as
+/// `Assets:Chequing · sam` (SPEC 6.2, decision 289); `NoSuchAccount` for an unknown id.
 pub async fn full_name(
     conn: &mut sqlx::SqliteConnection,
     id: AccountId,
 ) -> Result<String, AccountError> {
-    let tree = Tree::load(conn).await?;
-    tree.full_name(id).ok_or(AccountError::NoSuchAccount)
+    full_name::of(conn, id).await
 }
 
-/// The account whose full name is `full_name`, each segment matched by the fold against the
-/// children of the previous one (so `expenses:food` finds `Expenses:Food`), archived accounts
-/// included; `None` when a segment is empty or matches nothing.
+/// The account whose full name is `full_name` ([`crate::full_name::resolve`]): each part matched
+/// by the fold against the children of the previous one (so `expenses:food` finds
+/// `Expenses:Food`), with its person after a middle dot or without, archived accounts included;
+/// `None` when a part is empty or matches nothing; `NameShared` when a part does not say which
+/// of two accounts is meant.
 pub async fn resolve(
     conn: &mut sqlx::SqliteConnection,
     full_name: &str,
 ) -> Result<Option<Account>, AccountError> {
     let tree = Tree::load(conn).await?;
-    Ok(tree.resolve(full_name).cloned())
+    full_name::resolve(&tree, full_name)
 }
 
 /// The word the pages use for an account (decision 129): "category" under Income and
@@ -686,7 +806,8 @@ impl fmt::Display for Word {
     }
 }
 
-/// What an account refusal says was not done (decision 136): the verb of its first part.
+/// The operation an account refusal refused (decision 136), which gives what was not done
+/// ([`Action::not_done`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Created,
@@ -711,63 +832,134 @@ impl Action {
             Action::Unarchived => "unarchived",
         }
     }
+
+    /// What a refusal of this operation says was not done: `Not created.` for a new account,
+    /// `Not saved.` for a rename, a move and a change of owner, `Not archived.` and `Not
+    /// unarchived.`.
+    pub const fn not_done(self) -> NotDone {
+        match self {
+            Action::Created => NotDone::Created,
+            Action::Renamed | Action::Moved | Action::Changed => NotDone::Saved,
+            Action::Archived => NotDone::Archived,
+            Action::Unarchived => NotDone::Unarchived,
+        }
+    }
 }
 
-/// The first part of an account refusal (decision 102): what was refused. A new account has no
-/// place yet and is named by its word ("The category was not created"); an existing one by its
-/// full place ("Assets:Savings was not moved").
+/// What an account refusal needs of the account it refused (decision 136): its word, its own
+/// name and the operation, which gives what was not done. A new account has no name yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refused {
     pub word: Word,
-    /// The full place, such as `Assets:Savings`; `None` for an account not yet created.
-    pub place: Option<String>,
+    /// The account's own name as stored (a section's, such as `Assets`, or a built-in
+    /// account's, such as `Opening Balances`, which their lines name); `None` for an account not
+    /// yet created.
+    pub name: Option<String>,
     pub action: Action,
 }
 
 impl Refused {
-    /// The end of the remedy: `create it again` for a new account, `save again` otherwise.
-    fn again(&self) -> &'static str {
-        match self.action {
-            Action::Created => "create it again",
-            _ => "save again",
-        }
+    /// What was not done ([`Action::not_done`]).
+    pub const fn not_done(&self) -> NotDone {
+        self.action.not_done()
     }
 
-    /// `its name` for a new account, `its new name` for a rename.
-    fn its_name(&self) -> &'static str {
-        match self.action {
-            Action::Created => "its name",
-            _ => "its new name",
+    /// The account's own name, or an empty text for an account not yet created.
+    fn own_name(&self) -> &str {
+        self.name.as_deref().unwrap_or_default()
+    }
+}
+
+/// What the line for a name in use offers to change (SPEC decision 288): what the form, or the
+/// operation, can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offers {
+    /// The name alone: a rename, a category, the form that holds the name alone.
+    Name,
+    /// The name or the place: a move outside a form ([`move_account`]), whatever the account, and a
+    /// form without an Owner box whose save moves a category or an account under Equity.
+    NameOrPlace,
+    /// The name or the owner: a form with an Owner box, or a new account that may have an owner.
+    NameOrOwner,
+    /// The name, the place or the owner: a form with an Owner box whose save moves the account.
+    NamePlaceOrOwner,
+    /// The owner first: a save that changes the owner alone, whose line always says whose the other
+    /// account is.
+    OwnerOrName,
+}
+
+impl Offers {
+    /// The line's ending, `archived` when the other account is archived and can be brought back.
+    fn ending(self, archived: bool) -> &'static str {
+        match (self, archived) {
+            (Self::Name, false) => "Pick another name.",
+            (Self::Name, true) => "Pick another name, or unarchive that one.",
+            (Self::NameOrPlace, false) => "Pick another name or another place.",
+            (Self::NameOrPlace, true) => {
+                "Pick another name or another place, or unarchive that one."
+            }
+            (Self::NameOrOwner, false) => "Pick another name or owner.",
+            (Self::NameOrOwner, true) => "Pick another name or owner, or unarchive that one.",
+            (Self::NamePlaceOrOwner, false) => "Pick another name, place or owner.",
+            (Self::NamePlaceOrOwner, true) => {
+                "Pick another name, place or owner, or unarchive that one."
+            }
+            (Self::OwnerOrName, false) => "Pick another owner or name.",
+            (Self::OwnerOrName, true) => "Pick another owner or name, or unarchive that one.",
         }
     }
 }
 
-impl fmt::Display for Refused {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.place {
-            Some(place) => write!(f, "{place} was not {}", self.action.as_str()),
-            None => write!(f, "The {} was not {}", self.word, self.action.as_str()),
-        }
-    }
-}
-
-/// Why an account operation was refused (SPEC 6.2, W2, decisions 96 and 136). Each message says
-/// what was refused, why and what to do (decision 102), except a section's refusal, where
-/// nothing can be done, and the clash's, whose page offers the two choices; it names accounts
-/// by their full place and says "category" under Income and Expenses (decision 129), and can be
-/// shown beside a form (W2: every refusal explains itself). `NoSuchAccount` is answered by the
-/// page for an unknown address, which never prints the number (decision 136 amending 102);
-/// `MissingSystemAccount` and `Database` are failures, not refusals.
+/// Why an account operation was refused (SPEC 6.2, W2, decisions 96 and 136), a refusal in two
+/// parts (decision 248 as milestone 3 slice 0 builds it): what was not done
+/// ([`AccountError::not_done`]) and the line ([`AccountError::line`]), the reason and what to do
+/// in the fewest words, which stands under its box on a form; `Display` writes the two joined by
+/// one space, `Not created. Type a name.` A line never names the account refused, which the page
+/// shows; another account is named by its own name with its person (`Emergency fund · Sam`), a
+/// section by its name, never by a place with colons; only the line for a name in use, which names
+/// the place first, writes the account that has the name as the last part of that place
+/// ([`crate::chart::write_place`]: `Coins` for Alex's own inside Alex's Wallet, `Coins · Joint` for
+/// a joint one there, SPEC decision 288), and under Owner always with its person or Joint; a line
+/// says "category" under Income and Expenses (decision 129). `NoSuchAccount` is answered by the
+/// page for an unknown address, which never prints the number (decision 136 amending 102), and has
+/// the line alone;
+/// `NameShared`, the refusal of a lookup by a full name, stands on no page and has no parts
+/// either, its `Display` the whole sentence; `MissingSystemAccount` and `Database` are failures,
+/// not refusals, and have no parts.
 #[derive(Debug)]
 pub enum AccountError {
-    /// The name is refused by the name rules.
+    /// The name is refused by the name rules; the line is the name box's
+    /// ([`NameError::line`]).
     Name { refused: Refused, error: NameError },
-    /// A sibling, archived or not, has this name ignoring case where the form ends: `holder` is
-    /// the full place of the parent, `name` the sibling's name as stored.
+    /// A sibling of the same owner, archived or not, has this name ignoring case where the save
+    /// ends (SPEC decision 288).
     NameTaken {
         refused: Refused,
+        /// Who has it: the section's name, or the account's own name with its person
+        /// (`Wallet · Alex`), as a sentence names it.
         holder: String,
+        /// The sibling as the last part of its place is written: its name as stored, with its
+        /// person where its owner differs from the part before it (`Chequing · Sam`), bare where it
+        /// does not (`Coins`, Alex's own inside Alex's Wallet), and with Joint for a joint one
+        /// inside a person's account (`Coins · Joint`); where `offers` is `OwnerOrName`, with its
+        /// person or Joint in every case (`Coins · Alex`, `Chequing · Joint`).
         name: String,
+        /// Whether the sibling is archived: the line then offers to unarchive it.
+        archived: bool,
+        /// Whether what was typed differs from the sibling's name by capitals or spaces, so that
+        /// the rule is the cause and the line says it.
+        capitals: bool,
+        /// What the line offers to change.
+        offers: Offers,
+    },
+    /// A full name given to [`resolve`] has a part that more than one account answers to (SPEC
+    /// decision 289): the first match never wins. No page and no command shows it before
+    /// milestone 4, which words its three lines.
+    NameShared {
+        /// What was asked, up to the shared part.
+        asked: String,
+        /// How each of the accounts is asked for, joint first, then by person.
+        candidates: Vec<String>,
     },
     /// No account has this id.
     NoSuchAccount,
@@ -780,211 +972,253 @@ pub enum AccountError {
     /// is not a well-formed number, or a deactivated user who is not the account's saved owner
     /// (the pause's P3 and P9).
     OwnerNotListed { refused: Refused },
-    /// The account, at the full place `account`, was archived after a full change form was
-    /// shown, and the save changes its place or its owner (the pause's P4): only its name can
-    /// be changed now. It belongs to no box of the form and shows at the top.
-    ArchivedMeanwhile { account: String, kind: Kind },
+    /// The account was archived after a full change form was shown, and the save changes its
+    /// place or its owner (the pause's P4): only its name can be changed now. It belongs to no
+    /// box of the form and shows at the top; `kind` words it (an account's or a category's).
+    ArchivedMeanwhile { kind: Kind },
     /// Every refusal of one form at once (the pause's P3): the create form's, from
     /// [`create_from_form`].
     Form(Box<FormRefusals>),
-    /// The parent, at the full place `parent`, is archived: nothing live is created or moved
-    /// under it.
+    /// The parent is archived: nothing live is created or moved under it. `parent` is its own
+    /// name with its person, as a sentence names it.
     ParentArchived { refused: Refused, parent: String },
-    /// A root (one of the five sections) is never renamed, moved, archived or given an owner.
+    /// A root (one of the five sections) is never renamed, moved, archived or given an owner;
+    /// the line names it by `refused`'s name.
     Section { refused: Refused },
-    /// A built-in (system) account other than a root is never moved or archived.
+    /// A built-in (system) account other than a root is never moved or archived; the line names
+    /// it by `refused`'s name.
     BuiltIn { refused: Refused },
-    /// The new parent, at the full place `target`, is the account or one of its descendants.
-    MoveUnderDescendant {
-        word: Word,
-        account: String,
-        target: String,
-    },
+    /// The new parent is the account itself (`itself`) or one of its descendants.
+    MoveUnderDescendant { refused: Refused, itself: bool },
     /// The result would be `depth` segments deep, more than [`MAX_DEPTH`]; `inside` when the
-    /// deepest account is one inside the moved account rather than the account itself.
+    /// deepest account is one inside the moved account rather than the account itself;
+    /// `section` is the name of the form's own section, which the count includes.
     TooDeep {
         refused: Refused,
         depth: usize,
         inside: bool,
-    },
-    /// The new parent is in another section: `section` is the name of the section asked for.
-    KindMismatch {
-        word: Word,
-        account: String,
         section: String,
     },
+    /// The new parent is in another section, which only a crafted form sends: `section` is the
+    /// name of the account's own section, where a place must be picked.
+    KindMismatch { refused: Refused, section: String },
     /// Only Assets and Liabilities accounts that are not roots or system accounts have owners.
     OwnerNotAllowed { refused: Refused },
-    /// A child, at the full place `child`, is not archived.
-    ChildrenNotArchived { account: String, child: String },
+    /// A child is not archived: `child` is its own name with its person.
+    ChildrenNotArchived { child: String },
     /// The account's own live postings over all dates sum to `balance` (natural sign), not
-    /// zero; under Liabilities the sentence says what is owed on it.
+    /// zero, under Assets or Liabilities ([`Kind::archive_needs_zero`]); the sign says which
+    /// way it stands (it holds, or is overdrawn; is owed, or is in credit), and the line writes
+    /// the figure without a minus.
     BalanceNotZero {
         kind: Kind,
-        account: String,
         balance: Money,
         digits: MinorDigits,
     },
     /// The account is archived already.
-    AlreadyArchived { account: String },
+    AlreadyArchived,
     /// The account is not archived.
-    NotArchived { account: String },
-    /// The parent, at the full place `parent`, is archived: unarchive it first.
-    ParentArchivedUnarchiveFirst { account: String, parent: String },
+    NotArchived,
+    /// The parent is archived: unarchive it first. `parent` is its own name with its person.
+    ParentArchivedUnarchiveFirst { parent: String },
     /// A system account is missing (INV-11 broken).
     MissingSystemAccount(SystemKey),
     /// Any database failure.
     Database(sqlx::Error),
 }
 
-impl fmt::Display for AccountError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl AccountError {
+    /// What was not done: `Not created.`, `Not saved.`, `Not archived.` or `Not unarchived.`;
+    /// for a whole form, that of its refusals ([`FormRefusals::not_done`]); `None` for
+    /// `NoSuchAccount`, whose sentence is the line alone, and for a failure.
+    pub fn not_done(&self) -> Option<NotDone> {
         match self {
-            Self::Name { refused, error } => {
-                write!(f, "{refused} because {} {error}. ", refused.its_name())?;
-                let remedy = match error {
-                    NameError::Empty => "Type a name",
-                    NameError::TooLong { .. } => "Shorten it",
-                    NameError::Control => "Type it again on one line",
-                    NameError::Colon => {
-                        f.write_str("Nage uses the colon to write where a thing sits, as in Expenses:Groceries. ")?;
-                        "Use another sign, such as a dash"
-                    }
-                };
-                write!(f, "{remedy}, then {}.", refused.again())
+            Self::Name { refused, .. }
+            | Self::NameTaken { refused, .. }
+            | Self::PlaceNotListed { refused }
+            | Self::OwnerNotListed { refused }
+            | Self::ParentArchived { refused, .. }
+            | Self::Section { refused }
+            | Self::BuiltIn { refused }
+            | Self::MoveUnderDescendant { refused, .. }
+            | Self::TooDeep { refused, .. }
+            | Self::KindMismatch { refused, .. }
+            | Self::OwnerNotAllowed { refused } => Some(refused.not_done()),
+            Self::ArchivedMeanwhile { .. } => Some(NotDone::Saved),
+            Self::Form(refusals) => refusals.not_done(),
+            Self::ChildrenNotArchived { .. }
+            | Self::BalanceNotZero { .. }
+            | Self::AlreadyArchived => Some(NotDone::Archived),
+            Self::NotArchived | Self::ParentArchivedUnarchiveFirst { .. } => {
+                Some(NotDone::Unarchived)
             }
+            Self::NoSuchAccount
+            | Self::NameShared { .. }
+            | Self::MissingSystemAccount(_)
+            | Self::Database(_) => None,
+        }
+    }
+
+    /// The line: the reason and what to do, which a form shows under its box and a page
+    /// without a box shows after what was not done (the archive page writes `Not yet.` in front
+    /// of it instead). `None` for a whole form, whose lines are its boxes' ([`FormRefusals`]),
+    /// for a lookup's `NameShared`, which stands under no box, and for a failure.
+    pub fn line(&self) -> Option<String> {
+        Some(match self {
+            Self::Name { error, .. } => error.line(),
             Self::NameTaken {
-                refused,
                 holder,
                 name,
+                archived,
+                capitals,
+                offers,
+                ..
             } => {
-                write!(
-                    f,
-                    "{refused} because {holder} already holds one named {name}. Capitals and extra spaces do not count, and archived ones count too. "
-                )?;
-                f.write_str(match refused.action {
-                    Action::Moved => "Choose another place, or change its name as well.",
-                    _ => "Choose another name.",
-                })
-            }
-            Self::NoSuchAccount => f.write_str(
-                "Nage could not find this account, because no account has that number. Go to Accounts and choose it from the list.",
-            ),
-            Self::PlaceNotListed { refused } => write!(
-                f,
-                "{refused} because the place chosen for it is not one of the places in the list. Choose its place again."
-            ),
-            Self::OwnerNotListed { refused } => write!(
-                f,
-                "{refused} because the owner chosen is not one of the users in the list. Choose Joint or one of the users listed."
-            ),
-            Self::ArchivedMeanwhile { account, kind } => {
-                write!(
-                    f,
-                    "{account} was archived while you were working, by another user or in another window, so only its name can be changed now. "
-                )?;
-                f.write_str(if kind.allows_owner() {
-                    "Unarchive it first to move it or to change its owner."
+                let mut line = if *archived {
+                    format!("{holder} already has {name}, which is archived.")
                 } else {
-                    "Unarchive it first to move it."
-                })
-            }
-            Self::Form(refusals) => write!(f, "{refusals}"),
-            Self::ParentArchived { refused, parent } => write!(
-                f,
-                "{refused} because {parent} is archived, and nothing new goes inside an archived {}. Choose another place, or unarchive it first.",
-                refused.word
-            ),
-            Self::Section { refused } => write!(
-                f,
-                "{refused} because it is one of Nage's five sections, which stay as they are."
-            ),
-            Self::BuiltIn { refused } => write!(
-                f,
-                "{refused} because it is built in: Nage itself uses it. You can still rename it."
-            ),
-            Self::MoveUnderDescendant {
-                word,
-                account,
-                target,
-            } => {
-                if target == account {
-                    write!(
-                        f,
-                        "{account} was not moved because {} cannot go inside itself. Choose another place.",
-                        word.with_article()
-                    )
-                } else {
-                    write!(
-                        f,
-                        "{account} was not moved because {target} is inside it, and {} cannot go inside itself. Choose another place.",
-                        word.with_article()
-                    )
+                    format!("{holder} already has {name}.")
+                };
+                if *capitals {
+                    line.push_str(" Capitals and extra spaces do not count.");
                 }
+                line.push(' ');
+                line.push_str(offers.ending(*archived));
+                line
+            }
+            Self::NoSuchAccount => {
+                String::from("No account has that number. Pick one from Accounts.")
+            }
+            Self::PlaceNotListed { .. } => String::from("Pick a place from the list."),
+            Self::OwnerNotListed { .. } => String::from("Pick Joint or a name from the list."),
+            Self::ArchivedMeanwhile { kind } => String::from(match Word::of(*kind) {
+                Word::Account => {
+                    "This account was archived while you were working, so only its name can change now. Unarchive it first to move it or change its owner."
+                }
+                Word::Category => {
+                    "This category was archived while you were working, so only its name can change now. Unarchive it first to move it."
+                }
+            }),
+            Self::ParentArchived { parent, .. } => {
+                format!("{parent} is archived. Pick another place, or unarchive that one first.")
+            }
+            Self::Section { refused } => format!(
+                "{} is one of the five sections, which stay as they are.",
+                refused.own_name()
+            ),
+            Self::BuiltIn { refused } => match refused.action {
+                Action::Archived => format!("Nage itself uses {}.", refused.own_name()),
+                _ => format!(
+                    "Nage itself uses {}, so it stays where it is.",
+                    refused.own_name()
+                ),
+            },
+            Self::MoveUnderDescendant { refused, itself } => {
+                String::from(match (*itself, refused.word) {
+                    (true, Word::Account) => {
+                        "An account cannot go inside itself. Pick another place."
+                    }
+                    (true, Word::Category) => {
+                        "A category cannot go inside itself. Pick another place."
+                    }
+                    (false, Word::Account) => {
+                        "That place is inside this account. Pick another place."
+                    }
+                    (false, Word::Category) => {
+                        "That place is inside this category. Pick another place."
+                    }
+                })
             }
             Self::TooDeep {
                 refused,
                 depth,
                 inside,
-            } => {
-                let what = if *inside {
-                    format!("the deepest {} inside it", refused.word)
-                } else {
-                    String::from("it")
-                };
-                write!(
-                    f,
-                    "{refused} because {what} would sit {depth} levels deep, and Nage allows {MAX_DEPTH}, the section included. Choose a place higher up."
-                )
-            }
-            Self::KindMismatch {
-                word,
-                account,
                 section,
-            } => write!(
-                f,
-                "{account} was not moved because {} stays in its section. To have it under {section}, make a new one there and archive this one.",
-                word.with_article()
-            ),
-            Self::OwnerNotAllowed { refused } => write!(
-                f,
-                "{refused} because only accounts under Assets and Liabilities have an owner. Leave it without one."
-            ),
-            Self::ChildrenNotArchived { account, child } => write!(
-                f,
-                "{account} was not archived because {child} inside it is not archived. Archive that one first."
-            ),
+            } => {
+                if *inside {
+                    let below = match refused.word {
+                        Word::Account => "sub-accounts",
+                        Word::Category => "sub-categories",
+                    };
+                    format!(
+                        "Too deep. Its {below} would reach level {depth}, and {MAX_DEPTH} is the most, counting {section}. Pick a place higher up."
+                    )
+                } else {
+                    format!(
+                        "Too deep. That would be level {depth}, and {MAX_DEPTH} is the most, counting {section}. Pick a place higher up."
+                    )
+                }
+            }
+            Self::KindMismatch { section, .. } => format!("Pick a place under {section}."),
+            Self::OwnerNotAllowed { .. } => {
+                String::from("Only accounts under Assets and Liabilities have an owner.")
+            }
+            Self::ChildrenNotArchived { child } => {
+                format!("{child} inside it is not archived. Archive that one first.")
+            }
             Self::BalanceNotZero {
                 kind,
-                account,
                 balance,
                 digits,
             } => {
-                let figure = balance.display(*digits);
-                let why = match kind {
-                    Kind::Liability => format!("{figure} is owed on it"),
-                    _ => format!("it holds {figure}"),
+                let written = balance.display(*digits).to_string();
+                let figure = written.trim_start_matches('-');
+                let below_zero = *balance < Money::ZERO;
+                let stands = match (kind, below_zero) {
+                    (Kind::Liability, false) => format!("{figure} is owed on it"),
+                    (Kind::Liability, true) => format!("It is in credit by {figure}"),
+                    (_, false) => format!("It holds {figure}"),
+                    (_, true) => format!("It is overdrawn by {figure}"),
+                };
+                format!("{stands}, and only an account at zero can be archived.")
+            }
+            Self::AlreadyArchived => String::from("It is archived already."),
+            Self::NotArchived => String::from("It is not archived."),
+            Self::ParentArchivedUnarchiveFirst { parent } => {
+                format!("{parent}, which holds it, is archived. Unarchive that one first.")
+            }
+            Self::Form(_)
+            | Self::NameShared { .. }
+            | Self::MissingSystemAccount(_)
+            | Self::Database(_) => return None,
+        })
+    }
+
+    /// What was not done and the line, for a refusal that has a line; `None` for a whole form
+    /// and for a failure.
+    pub fn two_parts(&self) -> Option<TwoParts> {
+        let line = self.line()?;
+        Some(match self.not_done() {
+            Some(not_done) => TwoParts::new(not_done, line),
+            None => TwoParts::line_alone(line),
+        })
+    }
+}
+
+impl fmt::Display for AccountError {
+    /// The core's own sentence: what was not done and the line, one space apart (a number no
+    /// account has: the line alone); for a whole form, [`FormRefusals`]'s; a failure as it is.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(parts) = self.two_parts() {
+            return write!(f, "{parts}");
+        }
+        match self {
+            Self::Form(refusals) => write!(f, "{refusals}"),
+            Self::NameShared { asked, candidates } => {
+                let ways = match candidates.as_slice() {
+                    [first @ .., last] if !first.is_empty() => {
+                        format!("{} or {last}", first.join(", "))
+                    }
+                    all => all.concat(),
                 };
                 write!(
                     f,
-                    "{account} was not archived because {why}, and only {} at zero can be archived. Bring it to zero first.",
-                    Word::of(*kind).with_article()
+                    "More than one account is named {asked}. Name the one you mean: {ways}."
                 )
             }
-            Self::AlreadyArchived { account } => write!(
-                f,
-                "{account} was not archived because it is archived already. Nothing needs to be done."
-            ),
-            Self::NotArchived { account } => write!(
-                f,
-                "{account} was not unarchived because it is not archived. Nothing needs to be done."
-            ),
-            Self::ParentArchivedUnarchiveFirst { account, parent } => write!(
-                f,
-                "{account} was not unarchived because {parent}, which holds it, is archived. Unarchive that one first."
-            ),
             Self::MissingSystemAccount(key) => write!(f, "the system account {key} is missing"),
             Self::Database(error) => write!(f, "database error: {error}"),
+            _ => Ok(()),
         }
     }
 }
@@ -1002,9 +1236,14 @@ impl std::error::Error for AccountError {
 /// Every refusal of one form at once (decisions 132 and 134, the pause's P3, the maintainer's
 /// ruling "Every problem at once"): at most one per box, each shown under its box, in the order
 /// name, inside, owner. The name box holds the first broken name rule, else the name taken
-/// where the form ends, which is left out when the place itself is refused. A refusal that
-/// belongs to no box of the form (P4's archived meanwhile) is `top`, shown in the message at
-/// the top of the form.
+/// where the form ends, which is left out when the place or the owner itself is refused, under its
+/// box or at the top; a save
+/// that changes the owner alone has the name taken under Owner (SPEC decision 288). A refusal that
+/// belongs to no box of the form (P4's archived meanwhile, and an owner sent for a category or an
+/// account under Equity, whose form has no Owner box) is `top`, shown alone at the top of
+/// the form with what was not done; otherwise the top says what was not done and how many boxes
+/// need a change ([`FormRefusals::top_line`]), and each box shows its line
+/// ([`AccountError::line`]).
 #[derive(Debug, Default)]
 pub struct FormRefusals {
     pub top: Option<AccountError>,
@@ -1018,17 +1257,55 @@ impl FormRefusals {
     pub fn is_empty(&self) -> bool {
         self.top.is_none() && self.name.is_none() && self.inside.is_none() && self.owner.is_none()
     }
+
+    /// How many boxes are refused: 0 to 3, the top's refusal not counted.
+    pub fn boxes(&self) -> usize {
+        [&self.name, &self.inside, &self.owner]
+            .into_iter()
+            .filter(|refusal| refusal.is_some())
+            .count()
+    }
+
+    /// What was not done: the first refusal's, the top's first (every refusal of one form says
+    /// the same: `Not created.` on the create form, `Not saved.` on the change form).
+    pub fn not_done(&self) -> Option<NotDone> {
+        [&self.top, &self.name, &self.inside, &self.owner]
+            .into_iter()
+            .flatten()
+            .find_map(AccountError::not_done)
+    }
+
+    /// The line at the top of the form: the top's refusal, what was not done and its line,
+    /// when there is one; otherwise what was not done and how many boxes need a change, `Not
+    /// created. Two boxes need a change.`; `None` when nothing is refused.
+    pub fn top_line(&self) -> Option<String> {
+        if let Some(top) = &self.top {
+            return Some(top.to_string());
+        }
+        let count = self.boxes();
+        if count == 0 {
+            return None;
+        }
+        self.not_done()
+            .map(|not_done| not_done.boxes_need_a_change(count))
+    }
 }
 
 impl fmt::Display for FormRefusals {
-    /// The sentences in the order the form shows them, the top one first, one space apart.
+    /// The texts in the order the form shows them, one space apart: the top line, then each
+    /// refused box's line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let sentences: Vec<String> = [&self.top, &self.name, &self.inside, &self.owner]
+        let texts: Vec<String> = self
+            .top_line()
             .into_iter()
-            .flatten()
-            .map(ToString::to_string)
+            .chain(
+                [&self.name, &self.inside, &self.owner]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(AccountError::line),
+            )
             .collect();
-        f.write_str(&sentences.join(" "))
+        f.write_str(&texts.join(" "))
     }
 }
 
@@ -1064,7 +1341,11 @@ pub struct SentBoxes {
 /// has, a malformed one, a place in another section, another section or a built-in account is
 /// `PlaceNotListed` under Inside; an archived place `ParentArchived`; a place at the sixth level
 /// `TooDeep`; an owner no user is, a malformed one or a deactivated user `OwnerNotListed` under
-/// Owner; an owner sent under Income or Expenses `OwnerNotAllowed`. Every refusal is gathered
+/// Owner; an owner sent under Income or Expenses `OwnerNotAllowed` at the form's top, since that
+/// form has no Owner box; a name that the owner sent, or nobody for Joint, already has in that
+/// place `NameTaken` under Name, judged only when neither the name nor the place nor the owner,
+/// the owner sent for a category included, is refused, since what the save would leave is not
+/// known otherwise (SPEC decision 288). Every refusal is gathered
 /// before anything is written (decision 99) and returned at once as `AccountError::Form`;
 /// otherwise it creates as [`create_account`] does.
 pub async fn create_from_form(
@@ -1078,9 +1359,10 @@ pub async fn create_from_form(
     let section = tree
         .root_of(under)
         .ok_or(AccountError::MissingSystemAccount(under.root_key()))?;
+    let people = tree.people();
     let refused = Refused {
         word: Word::of(under),
-        place: None,
+        name: None,
         action: Action::Created,
     };
     let mut refusals = FormRefusals::default();
@@ -1100,7 +1382,7 @@ pub async fn create_from_form(
     };
     let place = match sent.inside {
         Sent::Absent => Some(section.id),
-        Sent::Value(target) => match create_place_refusal(&tree, under, target, &refused) {
+        Sent::Value(target) => match create_place_refusal(&tree, people, under, target, &refused) {
             None => Some(target),
             Some(error) => {
                 refusals.inside = Some(error);
@@ -1117,14 +1399,15 @@ pub async fn create_from_form(
     let owner = match sent.owner {
         Sent::Absent | Sent::Value(None) => None,
         Sent::Value(Some(_)) | Sent::Malformed if !under.allows_owner() => {
-            refusals.owner = Some(AccountError::OwnerNotAllowed {
+            // No page's form has an Owner box here: the refusal is the form's top, never a box,
+            // so the count never counts a box the form does not have (words.md section 10).
+            refusals.top = Some(AccountError::OwnerNotAllowed {
                 refused: refused.clone(),
             });
             None
         }
         Sent::Value(Some(owner)) => {
-            let users = users::users(tx).await?;
-            if owner_offered(&users, owner, None) {
+            if owner_offered(people, owner, None) {
                 Some(owner)
             } else {
                 refusals.owner = Some(AccountError::OwnerNotListed {
@@ -1140,14 +1423,20 @@ pub async fn create_from_form(
             None
         }
     };
-    if let (Some(name), Some(place)) = (&name, place)
-        && let Some(sibling) = tree.sibling_named(Some(place), &fold::fold(name), None)
-    {
-        refusals.name = Some(AccountError::NameTaken {
-            refused: refused.clone(),
-            holder: tree.full(place),
-            name: sibling.name.clone(),
-        });
+    if let (Some(name), Some(place), true) = (&name, place, refusals.is_empty()) {
+        let ends = Ends {
+            name,
+            typed,
+            parent: Some(place),
+            owner,
+            account: None,
+        };
+        let offers = if under.allows_owner() {
+            Offers::NameOrOwner
+        } else {
+            Offers::Name
+        };
+        refusals.name = name_taken(&tree, &ends, &refused, offers);
     }
     let (Some(name), Some(place)) = (name, place) else {
         return Err(AccountError::Form(Box::new(refusals)));
@@ -1170,9 +1459,11 @@ pub async fn create_from_form(
 /// it: the one judgement of both the form's list ([`crate::chart::new_form`]) and its check
 /// ([`create_from_form`]). The section itself is offered; a number no account has, a place in
 /// another section, another section and a built-in account are `PlaceNotListed`; an archived
-/// place `ParentArchived`; a place at the sixth level `TooDeep`.
+/// place `ParentArchived`, named with its person as `people` names it ([`named`]); a place at
+/// the sixth level `TooDeep`.
 pub(crate) fn create_place_refusal(
     tree: &Tree,
+    people: &[User],
     kind: Kind,
     target: AccountId,
     refused: &Refused,
@@ -1200,7 +1491,7 @@ pub(crate) fn create_place_refusal(
     if place.is_archived() {
         return Some(AccountError::ParentArchived {
             refused: refused.clone(),
-            parent: tree.full(target),
+            parent: named(tree, people, target),
         });
     }
     if depth >= MAX_DEPTH {
@@ -1208,6 +1499,7 @@ pub(crate) fn create_place_refusal(
             refused: refused.clone(),
             depth: depth.saturating_add(1),
             inside: false,
+            section: tree.section_name(kind),
         });
     }
     None
@@ -1219,9 +1511,12 @@ pub(crate) fn create_place_refusal(
 /// account, which holds nothing, are `PlaceNotListed`; a place in another section, or another
 /// section, `KindMismatch`; the account itself or a place inside it `MoveUnderDescendant`; an
 /// archived place `ParentArchived`; a place where the account, with what is inside it, would
-/// pass six levels `TooDeep`. The account's own section is a place it can go.
+/// pass six levels `TooDeep`. The account's own section is a place it can go; `KindMismatch` and
+/// `TooDeep` name that section, `ParentArchived` the place with its person as `people` names it
+/// ([`named`]).
 pub(crate) fn move_place_refusal(
     tree: &Tree,
+    people: &[User],
     moving: &Account,
     target: AccountId,
     refused: &Refused,
@@ -1237,28 +1532,22 @@ pub(crate) fn move_place_refusal(
     if place.is_system() && !place.is_root() {
         return not_listed();
     }
-    let account = refused.place.clone().unwrap_or_default();
     if place.kind != moving.kind {
         return Some(AccountError::KindMismatch {
-            word: refused.word,
-            account,
-            section: tree
-                .root_of(place.kind)
-                .map(|root| root.name.clone())
-                .unwrap_or_else(|| place.kind.root_name().to_owned()),
+            refused: refused.clone(),
+            section: tree.section_name(moving.kind),
         });
     }
     if tree.is_descendant(target, moving.id) {
         return Some(AccountError::MoveUnderDescendant {
-            word: refused.word,
-            account,
-            target: tree.full(target),
+            refused: refused.clone(),
+            itself: target == moving.id,
         });
     }
     if place.is_archived() {
         return Some(AccountError::ParentArchived {
             refused: refused.clone(),
-            parent: tree.full(target),
+            parent: named(tree, people, target),
         });
     }
     let Some(depth) = tree.depth(target) else {
@@ -1271,9 +1560,77 @@ pub(crate) fn move_place_refusal(
             refused: refused.clone(),
             depth: deepest,
             inside: height > 1,
+            section: tree.section_name(moving.kind),
         });
     }
     None
+}
+
+/// An account as a sentence names it that does not name its place (milestone 3 slice 0, words.md
+/// section 2.4): a section by its own name; any other by its own name with its person
+/// ([`crate::chart::name_with_person`] on the last of [`crate::chart::place_parts`]), a joint one
+/// or a category bare; an empty text for an unknown id or a broken chain. In the line for a name
+/// in use it writes the place, and [`name_taken`] says how the account that has the name is written
+/// (SPEC decision 288).
+pub(crate) fn named(tree: &Tree, people: &[User], id: AccountId) -> String {
+    match tree.get(id) {
+        Some(account) if account.is_root() => account.name.clone(),
+        _ => crate::chart::place_parts(tree, people, id)
+            .last()
+            .map(crate::chart::name_with_person)
+            .unwrap_or_default(),
+    }
+}
+
+/// The name, the place and the owner a save would leave (SPEC decision 288), by which alone a name
+/// in use is judged.
+struct Ends<'a> {
+    /// The name, checked and normalized.
+    name: &'a str,
+    /// The name as typed, or as saved where the save leaves it, which says whether only capitals
+    /// or spaces differ from the name in use.
+    typed: &'a str,
+    parent: Option<AccountId>,
+    owner: Option<UserId>,
+    /// The account itself, which is never its own sibling; `None` for a new one.
+    account: Option<AccountId>,
+}
+
+/// The refusal of a name in use where a save `ends`, or `None`: the one judgement of
+/// [`create_account`], [`create_from_form`], [`rename_account`], [`move_account`], [`set_owner`] and
+/// [`change_account`] (SPEC decision 288). `refused` is the refusal's first part and `offers` what
+/// its line offers to change. The line names the place as a sentence does ([`named`]) and the
+/// account that has the name as the last part of that place is written
+/// ([`crate::chart::last_part`]); a line about the owner alone (`Offers::OwnerOrName`) names that
+/// account with its person or Joint in every case ([`crate::chart::name_with_owner`]), since the bare
+/// name reads as the account on the form, which has that name too.
+fn name_taken(
+    tree: &Tree,
+    ends: &Ends<'_>,
+    refused: &Refused,
+    offers: Offers,
+) -> Option<AccountError> {
+    let folded = fold::fold(ends.name);
+    let other = tree.name_in_use(ends.parent, &folded, ends.owner, ends.account)?;
+    let parts = crate::chart::place_parts(tree, tree.people(), other.id);
+    let name = match offers {
+        Offers::OwnerOrName => parts
+            .last()
+            .map(crate::chart::name_with_owner)
+            .unwrap_or_default(),
+        _ => crate::chart::last_part(&parts),
+    };
+    Some(AccountError::NameTaken {
+        refused: refused.clone(),
+        holder: ends
+            .parent
+            .map(|parent| named(tree, tree.people(), parent))
+            .unwrap_or_default(),
+        name,
+        archived: other.is_archived(),
+        capitals: capitals_or_spaces_differ(ends.typed, &other.name),
+        offers,
+    })
 }
 
 /// Whether a pick list offers `user` as an owner of an account whose saved owner is
@@ -1297,27 +1654,38 @@ use std::collections::BTreeMap;
 
 use crate::fold;
 
-/// The whole chart, loaded in one query and walked in Rust: depth, descendants, cycles, full
-/// names and sibling names. The account pages' models ([`crate::chart`]) walk the same tree.
+/// The whole chart, loaded at once and walked in Rust: depth, descendants, cycles, full
+/// names and sibling names. The account pages' models ([`crate::chart`]) walk the same tree. It
+/// holds the people of the book too, who name and order the accounts that have an owner.
 pub(crate) struct Tree {
     by_id: BTreeMap<AccountId, Account>,
+    people: Vec<User>,
+    owners: OwnerOrder,
 }
 
 impl Tree {
-    /// Every account, by id.
+    /// Every account and every user, read through `conn`.
     pub(crate) async fn load(conn: &mut sqlx::SqliteConnection) -> Result<Tree, AccountError> {
-        let all = accounts(conn).await?;
-        Ok(Tree::from_accounts(all))
+        let all = accounts(&mut *conn).await?;
+        let people = users::users(conn).await?;
+        Ok(Tree::from_accounts(all, people))
     }
 
-    /// The tree of `all`, the accounts as read.
-    pub(crate) fn from_accounts(all: impl IntoIterator<Item = Account>) -> Tree {
+    /// The tree of `all`, the accounts as read, and `people`, every user of the book.
+    pub(crate) fn from_accounts(all: impl IntoIterator<Item = Account>, people: Vec<User>) -> Tree {
         Tree {
             by_id: all
                 .into_iter()
                 .map(|account| (account.id, account))
                 .collect(),
+            owners: OwnerOrder::of(&people),
+            people,
         }
+    }
+
+    /// Every user of the book, active and deactivated, in the order they were created.
+    pub(crate) fn people(&self) -> &[User] {
+        &self.people
     }
 
     /// The root of `kind`, found by its system key whatever its name.
@@ -1328,12 +1696,10 @@ impl Tree {
             .find(|account| account.system_key == Some(key))
     }
 
-    /// The children of `parent`, archived ones included, by the fold of their names (decision
-    /// 95), the id settling a tie: the order of the list page at every level.
+    /// The children of `parent`, archived ones included, in the order of [`sibling_order`]: the
+    /// order of the list page at every level.
     pub(crate) fn ordered_children(&self, parent: AccountId) -> Vec<&Account> {
-        let mut children: Vec<&Account> = self.children_of(parent).collect();
-        children.sort_by_cached_key(|account| (fold::fold(&account.name), account.id));
-        children
+        self.ordered_in(Some(parent))
     }
 
     /// Everything below `root`, archived accounts included, as the list page writes it out: each
@@ -1356,20 +1722,28 @@ impl Tree {
         }
     }
 
-    /// The full name of `id`, or an empty text for an unknown id or a broken chain, which the
-    /// operations never produce and `check` reports.
+    /// The full name of `id`, each part with its person ([`crate::full_name::written`]), or an empty
+    /// text for an unknown id or a broken chain, which the operations never produce and `check`
+    /// reports.
     pub(crate) fn full(&self, id: AccountId) -> String {
-        self.full_name(id).unwrap_or_default()
+        full_name::written(self, id).unwrap_or_default()
     }
 
-    /// The first part of a refusal of `action` on `account` (decision 136): its word and its
-    /// full place.
+    /// What a refusal of `action` on `account` needs of it (decision 136): its word and its own
+    /// name.
     pub(crate) fn refused(&self, account: &Account, action: Action) -> Refused {
         Refused {
             word: Word::of(account.kind),
-            place: Some(self.full(account.id)),
+            name: Some(account.name.clone()),
             action,
         }
+    }
+
+    /// The name of the section of `kind` as stored, found by its key; the kind's name at setup
+    /// when the root is missing, which `check` reports.
+    pub(crate) fn section_name(&self, kind: Kind) -> String {
+        self.root_of(kind)
+            .map_or_else(|| kind.root_name().to_owned(), |root| root.name.clone())
     }
 
     /// The ids from `id` up to its root, `id` first; `None` for an unknown id, a broken chain
@@ -1389,17 +1763,6 @@ impl Tree {
         }
     }
 
-    /// The full name of `id`: the names from the root down, joined with a colon.
-    fn full_name(&self, id: AccountId) -> Option<String> {
-        let chain = self.chain(id)?;
-        let names: Vec<&str> = chain
-            .iter()
-            .rev()
-            .filter_map(|id| self.by_id.get(id).map(|account| account.name.as_str()))
-            .collect();
-        Some(names.join(":"))
-    }
-
     /// The children of `parent`, archived ones included.
     fn children_of(&self, parent: AccountId) -> impl Iterator<Item = &Account> {
         self.by_id
@@ -1407,28 +1770,28 @@ impl Tree {
             .filter(move |account| account.parent_id == Some(parent))
     }
 
-    /// The account at `full_name`, each segment matched by the fold from the roots down.
-    fn resolve(&self, full_name: &str) -> Option<&Account> {
-        let mut segments = full_name.split(':');
-        let first = fold::fold(segments.next()?);
-        if first.is_empty() {
-            return None;
-        }
-        let mut current = self
+    /// The accounts in the place `parent` (`None` for the roots), archived ones included, in the
+    /// order of [`sibling_order`].
+    pub(crate) fn ordered_in(&self, parent: Option<AccountId>) -> Vec<&Account> {
+        let mut found: Vec<&Account> = self
             .by_id
             .values()
-            .find(|account| account.is_root() && fold::fold(&account.name) == first)?;
-        for segment in segments {
-            let wanted = fold::fold(segment);
-            if wanted.is_empty() {
-                return None;
-            }
-            current = self
-                .children_of(current.id)
-                .find(|child| fold::fold(&child.name) == wanted)?;
-        }
-        Some(current)
+            .filter(|account| account.parent_id == parent)
+            .collect();
+        found.sort_by_cached_key(|account| sibling_order(account, &self.owners));
+        found
     }
+}
+
+/// What accounts in one place are ordered by, wherever they are listed (SPEC decision 288): the
+/// fold of the name (decision 95); among names that fold alike joint first, then the people in the
+/// order `owners` gives; then the number.
+pub(crate) fn sibling_order(account: &Account, owners: &OwnerOrder) -> (String, usize, AccountId) {
+    (
+        fold::fold(&account.name),
+        owners.place(account.owner_user_id),
+        account.id,
+    )
 }
 
 /// The columns of a new row that the two creators write.
@@ -1523,8 +1886,8 @@ async fn reload(tx: &mut WriteTransaction, id: AccountId) -> Result<Account, Acc
 
 use crate::book::{self, BookError};
 use crate::money::{MinorDigits, Money};
-use crate::users::User;
-use crate::{balances, users};
+use crate::users::{OwnerOrder, User};
+use crate::{balances, full_name, users};
 
 /// What is saved in the boxes of the change form (decision 134): the name, the account it sits
 /// inside and its owner (`None` for joint). A fresh change form shows these and sends them back
@@ -1574,19 +1937,35 @@ pub struct Clash {
     pub saved: AccountBoxes,
 }
 
-impl fmt::Display for Clash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Clash {
+    /// The line at the top of the clash page, naming what was changed meanwhile in the order
+    /// name, place, owner: `Its name and its place were changed while you were working.`
+    pub fn line(&self) -> String {
         let names: Vec<&str> = self.boxes.iter().map(|name| name.as_str()).collect();
         let (list, verb) = match names.as_slice() {
             [one] => ((*one).to_owned(), "was"),
             [first @ .., last] => (format!("{} and {last}", first.join(", ")), "were"),
             [] => (String::from("it"), "was"),
         };
-        write!(
-            f,
-            "Your change to {} was not saved because {list} {verb} changed while you were working, by another user or in another window.",
-            self.place
-        )
+        let mut characters = list.chars();
+        let list: String = characters
+            .next()
+            .map(|first| first.to_uppercase().chain(characters).collect())
+            .unwrap_or_default();
+        format!("{list} {verb} changed while you were working.")
+    }
+
+    /// What was not done (`Not saved.`) and the line.
+    pub fn two_parts(&self) -> TwoParts {
+        TwoParts::new(NotDone::Saved, self.line())
+    }
+}
+
+impl fmt::Display for Clash {
+    /// What was not done and the line, one space apart: `Not saved. Its name was changed while
+    /// you were working.`
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.two_parts())
     }
 }
 
@@ -1643,18 +2022,28 @@ impl std::error::Error for ChangeError {
 ///   was shown, to a value other than this save's, is a [`Clash`] naming those boxes, and
 ///   nothing is written. Two saves that changed a box to the same value do not clash, and that
 ///   box needs no write.
-/// - **Then every refusal at once**, as [`FormRefusals`] (P3), the account named by its saved
-///   full place: the name rules and the name taken where the form ends (the new place with the
-///   new name, so a rename and a move in one save pass when the new place holds no such name);
+/// - **Then every refusal at once**, as [`FormRefusals`] (P3), each what was not done (`Not
+///   saved.`) and its line: the name rules and the name taken where the save ends, by the name,
+///   the place and the owner it would leave together (SPEC decision 288), judged whenever it
+///   changes any of the three and nothing else is refused, in a box or at the top, so a rename and
+///   a move in one save pass when the owner has no such name in the new place; the line stands
+///   under Name, or under Owner when the owner is the one box the save changes;
 ///   the place judged by the same function as the change form's pick list
 ///   ([`crate::chart::edit_form`]): a number no account has, a malformed one or a built-in
 ///   account `PlaceNotListed`, another section `KindMismatch`, an archived place
 ///   `ParentArchived`, the account itself or a place inside it `MoveUnderDescendant`, too deep
 ///   `TooDeep`; the owner: a number no user has, a malformed one or a deactivated user who is
-///   not the saved owner `OwnerNotListed`. A section is `Section`. An archived account takes a
+///   not the saved owner `OwnerNotListed`; an owner sent for a category, an account under
+///   Equity or a built-in account `OwnerNotAllowed` at the top, since that form has no Owner
+///   box. A section is `Section`. An archived account takes a
 ///   new name alone: a change of its place or its owner from what the form showed is
-///   `ArchivedMeanwhile` at the top (P4), and nothing is written.
-/// - **Then the write**: only the changed boxes, with the updated pair (INV-26); a form that
+///   `ArchivedMeanwhile` at the top (P4), and nothing is written. A name left as it is stored is
+///   not judged again (SPEC decision 272): only a name the save changes meets the name rules, so
+///   a name stored before the angle and the middle dot were refused keeps its sign through a save
+///   that moves the account or changes its owner.
+/// - **Then the write**, in one statement, so that a save that ends allowed never meets a unique
+///   index for a state it only passes through (SPEC decision 288): the changed boxes, every other
+///   as it is saved, with the updated pair (INV-26); a form that
 ///   changes nothing, or only boxes already saved as sent, writes nothing (`Changed::Nothing`).
 ///
 /// An unknown account is `ChangeError::Failed(NoSuchAccount)`.
@@ -1728,11 +2117,7 @@ pub async fn change_account(
             saved,
         })));
     }
-    let refused = |action| Refused {
-        word: Word::of(current.kind),
-        place: Some(place.clone()),
-        action,
-    };
+    let refused = |action| tree.refused(current, action);
     let mut refusals = FormRefusals::default();
     if current.is_root() && (name_box.write || inside_box.write || owner_box.write) {
         refusals.top = Some(AccountError::Section {
@@ -1740,12 +2125,10 @@ pub async fn change_account(
         });
         return Err(ChangeError::Refused(Box::new(refusals)));
     }
+    let people = tree.people();
     let archived = current.is_archived();
     if archived && (inside_box.write || owner_box.write) {
-        refusals.top = Some(AccountError::ArchivedMeanwhile {
-            account: place.clone(),
-            kind: current.kind,
-        });
+        refusals.top = Some(AccountError::ArchivedMeanwhile { kind: current.kind });
     }
     let mut new_name = None;
     if name_box.write {
@@ -1771,7 +2154,7 @@ pub async fn change_account(
         } else {
             match wanted.inside {
                 Sent::Value(target) => {
-                    let refusal = move_place_refusal(&tree, current, target, &moved);
+                    let refusal = move_place_refusal(&tree, people, current, target, &moved);
                     if refusal.is_none() {
                         new_parent = Some(target);
                     }
@@ -1787,16 +2170,15 @@ pub async fn change_account(
     let mut new_owner = None;
     if owner_box.write && !archived {
         let changed = refused(Action::Changed);
-        if !current.kind.allows_owner() || current.is_system() {
-            refusals.owner = Some(AccountError::OwnerNotAllowed { refused: changed });
+        if !current.may_have_owner() {
+            // No page's form has an Owner box here: the form's top, never a box (words.md
+            // section 10), so the count never counts a box the form does not have.
+            refusals.top = Some(AccountError::OwnerNotAllowed { refused: changed });
         } else {
             match wanted.owner {
                 Sent::Value(None) => new_owner = Some(None),
                 Sent::Value(Some(user)) => {
-                    let users = users::users(tx)
-                        .await
-                        .map_err(|error| ChangeError::Failed(AccountError::Database(error)))?;
-                    if owner_offered(&users, user, saved.owner) {
+                    if owner_offered(people, user, saved.owner) {
                         new_owner = Some(Some(user));
                     } else {
                         refusals.owner = Some(AccountError::OwnerNotListed { refused: changed });
@@ -1808,41 +2190,57 @@ pub async fn change_account(
             }
         }
     }
-    let renamed_or_moved = new_name.is_some() || new_parent.is_some();
-    if renamed_or_moved && refusals.name.is_none() && refusals.inside.is_none() {
-        let final_name = new_name.as_deref().unwrap_or(&saved.name);
-        let final_parent = new_parent.or(saved.parent);
-        if let Some(sibling) =
-            tree.sibling_named(final_parent, &fold::fold(final_name), Some(account))
-        {
-            refusals.name = Some(AccountError::NameTaken {
-                refused: refused(if new_name.is_some() {
+    let changes = new_name.is_some() || new_parent.is_some() || new_owner.is_some();
+    if changes && refusals.is_empty() {
+        let typed = match (&new_name, &wanted.name) {
+            (Some(_), Sent::Value(typed)) => typed.as_str(),
+            _ => saved.name.as_str(),
+        };
+        let ends = Ends {
+            name: new_name.as_deref().unwrap_or(&saved.name),
+            typed,
+            parent: new_parent.or(saved.parent),
+            owner: new_owner.unwrap_or(saved.owner),
+            account: Some(account),
+        };
+        let has_owner_box = current.may_have_owner() && !archived;
+        let (action, offers) = match (new_name.is_some(), new_parent.is_some()) {
+            (false, false) => (Action::Changed, Offers::OwnerOrName),
+            (true, false) if has_owner_box => (Action::Renamed, Offers::NameOrOwner),
+            (true, false) => (Action::Renamed, Offers::Name),
+            (renamed, true) => (
+                if renamed {
                     Action::Renamed
                 } else {
                     Action::Moved
-                }),
-                holder: final_parent
-                    .map(|parent| tree.full(parent))
-                    .unwrap_or_default(),
-                name: sibling.name.clone(),
-            });
+                },
+                if has_owner_box {
+                    Offers::NamePlaceOrOwner
+                } else {
+                    Offers::NameOrPlace
+                },
+            ),
+        };
+        let taken = name_taken(&tree, &ends, &refused(action), offers);
+        if offers == Offers::OwnerOrName {
+            refusals.owner = taken;
+        } else {
+            refusals.name = taken;
         }
     }
     if !refusals.is_empty() {
         return Err(ChangeError::Refused(Box::new(refusals)));
     }
-    if new_name.is_none() && new_parent.is_none() && new_owner.is_none() {
+    if !changes {
         return Ok(Changed::Nothing);
     }
+    let boxes = AccountBoxes {
+        name: new_name.unwrap_or(saved.name),
+        parent: new_parent.or(saved.parent),
+        owner: new_owner.unwrap_or(saved.owner),
+    };
     let write = async {
-        if new_name.is_some() || new_parent.is_some() {
-            let name = new_name.as_deref().unwrap_or(&saved.name);
-            let parent = new_parent.or(saved.parent);
-            write_name_and_parent(tx, by, now, account, name, parent).await?;
-        }
-        if let Some(owner) = new_owner {
-            write_owner(tx, by, now, account, owner).await?;
-        }
+        write_boxes(tx, by, now, account, &boxes).await?;
         reload(tx, account).await
     };
     write.await.map(Changed::Saved).map_err(ChangeError::Failed)
@@ -1895,6 +2293,18 @@ fn judge<T: PartialEq>(shown: Option<&T>, wanted: &Wanted<T>, saved: &T) -> Judg
     }
 }
 
+/// Whether `typed` and `in_use`, a name already in use that the fold finds equal to it, differ by
+/// capitals or spaces alone (words.md section 4, the pause's ruling on finding C23): true when
+/// the two are not letter for letter the same and become the same once capitals and extra spaces
+/// are set aside; false when they are the same, or are equal only by another folding (a
+/// full-width letter, an accent typed as two signs, a ligature). The name taken's line says
+/// Capitals and extra spaces do not count. only when this is true. Every place that sets
+/// `AccountError::NameTaken`'s `capitals` calls it.
+pub fn capitals_or_spaces_differ(typed: &str, in_use: &str) -> bool {
+    typed != in_use
+        && fold::normalize(typed).to_lowercase() == fold::normalize(in_use).to_lowercase()
+}
+
 /// Writes `name` (normalized, checked) as the name of `account` with its fold and the updated
 /// pair of `by` at `now`.
 async fn write_name(
@@ -1918,23 +2328,23 @@ async fn write_name(
     Ok(())
 }
 
-/// Writes `name` (normalized, checked) with its fold and `parent` as the name and the parent of
-/// `account`, with the updated pair of `by` at `now`, in one statement, so that a rename and a
-/// move judged where the form ends never meet the sibling index halfway.
-async fn write_name_and_parent(
+/// Writes `boxes`, the name (normalized, checked) with its fold, the parent and the owner, as those
+/// of `account`, with the updated pair of `by` at `now`, in one statement, so that a save judged
+/// where it ends never meets a unique index halfway.
+async fn write_boxes(
     tx: &mut WriteTransaction,
     by: UserId,
     now: Timestamp,
     account: AccountId,
-    name: &str,
-    parent: Option<AccountId>,
+    boxes: &AccountBoxes,
 ) -> Result<(), AccountError> {
-    let folded = fold::fold(name);
+    let folded = fold::fold(&boxes.name);
     sqlx::query!(
-        "UPDATE accounts SET name = ?1, name_folded = ?2, parent_id = ?3, updated_by = ?4, updated_at = ?5 WHERE id = ?6",
-        name,
+        "UPDATE accounts SET name = ?1, name_folded = ?2, parent_id = ?3, owner_user_id = ?4, updated_by = ?5, updated_at = ?6 WHERE id = ?7",
+        boxes.name,
         folded,
-        parent,
+        boxes.parent,
+        boxes.owner,
         by,
         now,
         account
@@ -2022,17 +2432,31 @@ impl Tree {
             .map_or(1, |tallest| tallest.saturating_add(1))
     }
 
-    /// The sibling under `parent` (`None` for the roots), other than `except`, whose name has
-    /// the fold `folded`, archived or not, if any.
-    fn sibling_named(
+    /// The account in the place `parent` (`None` for the roots), other than `except`, that keeps
+    /// `owner` from having one whose name has the fold `folded` there (SPEC decision 288): the one
+    /// of that very owner, archived or not, "no owner" being one owner, so that joint accounts,
+    /// categories and the accounts under Equity keep one name in one place. An owner, the one asked
+    /// for and the one stored alike, is read only where the account may have one (its kind allows
+    /// one, [`Kind::allows_owner`], and it is not built in); any other account counts as having
+    /// none, whatever owner a damaged book stores for it, as in INV-10 of `nage check`.
+    fn name_in_use(
         &self,
         parent: Option<AccountId>,
         folded: &str,
+        owner: Option<UserId>,
         except: Option<AccountId>,
     ) -> Option<&Account> {
+        let may_have_owner = match except.and_then(|id| self.get(id)) {
+            Some(account) => account.may_have_owner(),
+            None => parent
+                .and_then(|parent| self.get(parent))
+                .is_some_and(|parent| parent.kind.allows_owner()),
+        };
+        let owner = owner.filter(|_| may_have_owner);
         self.by_id.values().find(|account| {
             account.parent_id == parent
                 && Some(account.id) != except
+                && account.owner_user_id.filter(|_| account.may_have_owner()) == owner
                 && fold::fold(&account.name) == folded
         })
     }

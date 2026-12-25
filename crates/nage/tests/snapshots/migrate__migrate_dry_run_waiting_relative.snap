@@ -4,9 +4,9 @@ expression: transcript
 ---
 $ nage migrate --data-dir data --dry-run
 [stdout]
-Success: 1 change is waiting; nothing was changed.
-  Waiting: 0002
-  Database version: 1 (this Nage expects 2)
+Success: 2 changes are waiting; nothing was changed.
+  Waiting: 0002, 0003
+  Database version: 1 (this Nage expects 3)
   Backup: would be written to /srv/nage/data/backups/
 What now: Run nage migrate without --dry-run, or start the server.
 [stderr]

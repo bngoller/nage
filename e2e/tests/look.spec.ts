@@ -1,9 +1,10 @@
 // The look in a browser (milestone 2 slice 6a, SPEC decisions 123, 125 and 126), in both chains
 // with the state the set-up project saved: the letters Nage serves and the mark beside its name;
-// and, on a computer only, the rail that holds the menu beside the centred content. The rail's
+// and, on a computer only, the rail beside the centred content (SPEC decision 277). The rail's
 // test has a title that begins "on a computer", which the phone server's chain leaves out
 // (playwright.config.ts).
 import type { Page } from '@playwright/test';
+import { onPhone, person, rooms } from '../lib/rooms';
 import { expect, test } from '../lib/test';
 
 /** The address of a font Nage serves (decisions 46 and 126): `/static/<stem>.<hash>.woff2`. */
@@ -17,6 +18,9 @@ const FACES = ['IBMPlexSans-Regular', 'IBMPlexSans-SemiBold', 'IBMPlexMono-Regul
 
 /** The yellow of the mark's tile, the accent of both palettes (`#ffd300`, decision 123). */
 const ACCENT = 'rgb(255, 211, 0)';
+
+/** The box of `what`, or a box that fails every comparison of position when it is not shown. */
+const NOWHERE = { x: Number.NaN, y: Number.NaN, width: Number.NaN, height: Number.NaN };
 
 /** The font families the page in view has loaded, without quotes, once its fonts are ready. */
 async function loadedFamilies(page: Page): Promise<string[]> {
@@ -36,13 +40,13 @@ async function loadedFamilies(page: Page): Promise<string[]> {
  * The home page is set in IBM Plex Sans, its figures and its small capital labels (the section
  * names and the Net worth name) in IBM Plex Mono, each of the four faces (both families, regular
  * and semibold) loaded from Nage's own hashed addresses as woff2; a figure stands at the right of
- * its row; the bar shows the mark, hidden from screen readers and its tile drawn in the accent,
+ * its row; the shell shows the mark, hidden from screen readers and its tile drawn in the accent,
  * beside the name Nage, shown, together one link to the home page, and on a phone they stand left
- * of the Menu button in one bar. The sign-in page, which knows nobody (the test's own cookies are
+ * of the person's initial in one line. The sign-in page, which knows nobody (the test's own cookies are
  * cleared, which ends no session), shows the mark and the name too, but not as a link, and its
  * masthead and panel stand centred on the screen.
  * Proves: decision 126 and decision 125: Plex Sans and Plex Mono loaded from Nage and the mark
- * shown in the bar and on the sign-in page
+ * shown in the shell and on the sign-in page
  */
 test('the pages are set in IBM Plex and carry the mark', async ({ page }) => {
     const fonts: string[] = [];
@@ -87,20 +91,18 @@ test('the pages are set in IBM Plex and carry the mark', async ({ page }) => {
             .toBe(true);
     }
 
-    const brand = page.locator('header.bar a.brand');
-    await expect(brand, 'the mark and the name, one link').toHaveCount(1);
-    await expect(brand).toBeVisible();
+    const brand = page.locator('header.bar a.brand').filter({ visible: true });
+    await expect(brand, 'the mark and the name, one link, shown once').toHaveCount(1);
     await expect(brand).toHaveText('Nage');
-    await expect(brand.locator('.brand-name'), 'the name Nage shown beside the mark in the bar').toBeVisible();
+    await expect(brand.locator('.brand-name'), 'the name Nage shown beside the mark in the shell').toBeVisible();
     await expect(brand).toHaveAttribute('href', '/');
-    const menuButton = page.locator('header.bar details.menu-narrow > summary');
-    if (await menuButton.isVisible()) {
-        const brandBox = (await brand.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-        const buttonBox = (await menuButton.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-        expect(brandBox.x + brandBox.width, 'on a phone the mark and the name stand left of the Menu button').toBeLessThanOrEqual(buttonBox.x);
+    if (onPhone(page)) {
+        const brandBox = (await brand.boundingBox()) ?? NOWHERE;
+        const initialBox = (await person(page).boundingBox()) ?? NOWHERE;
+        expect(brandBox.x + brandBox.width, 'on a phone the mark and the name stand left of the initial').toBeLessThanOrEqual(initialBox.x);
         expect(
-            brandBox.y < buttonBox.y + buttonBox.height && buttonBox.y < brandBox.y + brandBox.height,
-            'on a phone the mark and the name stand in one bar with the Menu button, not in a row of their own',
+            brandBox.y < initialBox.y + initialBox.height && initialBox.y < brandBox.y + brandBox.height,
+            'on a phone the mark and the name stand in one line with the initial, not in a row of their own',
         ).toBe(true);
     }
     const mark = brand.locator('svg.mark');
@@ -111,7 +113,7 @@ test('the pages are set in IBM Plex and carry the mark', async ({ page }) => {
 
     await page.context().clearCookies();
     await page.goto('/login');
-    await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Nage' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in', exact: true })).toBeVisible();
     const masthead = page.locator('header.masthead .brand');
     await expect(masthead).toBeVisible();
     await expect(masthead).toHaveText('Nage');
@@ -135,50 +137,48 @@ test('the pages are set in IBM Plex and carry the mark', async ({ page }) => {
 });
 
 /**
- * At 1280 px the bar is a rail at the left of the page as tall as the screen, its panel running
- * from the top of the screen to its foot within a small gap, the mark and the name above its menu
- * entries, which stand one under the other, every one of them shown with no Menu button, and Sign
- * out at the panel's foot; the content stands right of the rail, at most 62rem wide, with equal
- * space on its two sides.
- * Proves: decision 123 and decision 116: at 1280 px the menu stands in a rail left of the
- * content, no Menu button shows, and the content column is at most 62rem wide and centred in the
- * space beside the rail
+ * At 1280 px the shell is a rail at the left of the page as tall as the screen, its panel running
+ * from the top of the screen to its foot within a small gap, the mark and the name above its rooms,
+ * which stand one under the other in line, and the person's name with Sign out under it at the
+ * panel's foot; the content stands right of the rail, at most 62rem wide, with equal space on its two
+ * sides.
+ * Proves: decision 123 and decision 277: at 1280 px the rooms stand in a rail left of the content,
+ * with the person's name and Sign out at its foot, and the content column is at most 62rem wide and
+ * centred in the space beside the rail
  */
-test('on a computer the menu stands in a rail beside the centred content', async ({ page }) => {
+test('on a computer the rail stands beside the centred content', async ({ page }) => {
     expect(page.viewportSize(), "the computer's screen").toEqual({ width: 1280, height: 800 });
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeVisible();
 
-    const rail = page.locator('header.bar');
-    const menu = page.getByRole('navigation', { name: 'Menu' });
+    const rail = page.locator('header.bar').filter({ visible: true });
     const content = page.locator('main');
-    await expect(menu, 'the menu does not stand in a rail: it is not shown').toBeVisible();
-    const railBox = (await rail.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-    const menuBox = (await menu.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-    const contentBox = (await content.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-    expect(railBox.x + railBox.width, 'the menu does not stand in a rail left of the content').toBeLessThanOrEqual(contentBox.x);
+    await expect(rail, "the rail shown, and no phone's top").toHaveCount(1);
+    await expect(rooms(page), 'the rooms shown').toBeVisible();
+    const railBox = (await rail.boundingBox()) ?? NOWHERE;
+    const roomsBox = (await rooms(page).boundingBox()) ?? NOWHERE;
+    const contentBox = (await content.boundingBox()) ?? NOWHERE;
+    expect(railBox.x + railBox.width, 'the rail left of the content').toBeLessThanOrEqual(contentBox.x);
     expect(railBox.x, 'the rail at the left edge of the page').toBe(0);
     expect(railBox.height, 'the rail as tall as the screen').toBeGreaterThanOrEqual(800);
-    expect(menuBox.x + menuBox.width, 'the menu inside the rail').toBeLessThanOrEqual(railBox.x + railBox.width);
+    expect(roomsBox.x + roomsBox.width, 'the rooms inside the rail').toBeLessThanOrEqual(railBox.x + railBox.width);
     const rootPx = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
-    const panel = (await rail.locator(':scope > .bar-inner').boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+    const panel = (await rail.locator(':scope > .bar-inner').boundingBox()) ?? NOWHERE;
     expect(panel.y, "the rail's panel starts at the top of the screen").toBeLessThanOrEqual(rootPx);
     expect(panel.y + panel.height, "the rail's panel runs to the foot of the screen").toBeGreaterThanOrEqual(800 - rootPx);
 
-    const home = (await menu.getByRole('link', { name: 'Home' }).boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-    const password = (await menu.getByRole('link', { name: 'Change password' }).boundingBox()) ?? { x: 1, y: 0, width: 0, height: 0 };
-    expect(home.y + home.height, 'Change password stands under Home').toBeLessThanOrEqual(password.y);
-    expect(password.x, 'Change password stands in line with Home').toBe(home.x);
-    const brand = (await rail.locator('a.brand').boundingBox()) ?? { x: 0, y: 801, width: 0, height: 0 };
-    expect(brand.y + brand.height, 'the mark and the name stand above the menu, not over its entries').toBeLessThanOrEqual(home.y);
-    const signOut = menu.getByRole('button', { name: 'Sign out' });
-    await expect(signOut).toBeVisible();
-    const signOutBox = (await signOut.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
-    expect(
-        signOutBox.y + signOutBox.height,
-        "Sign out stands at the foot of the rail's panel, under the switch and who is signed in",
-    ).toBeGreaterThanOrEqual(panel.y + panel.height - 3 * rootPx);
-    await expect(page.getByRole('button', { name: 'Menu' }), 'no Menu button on a computer').toBeHidden();
+    const home = (await rooms(page).getByRole('link', { name: 'Home', exact: true }).boundingBox()) ?? NOWHERE;
+    const accounts = (await rooms(page).getByRole('link', { name: 'Accounts', exact: true }).boundingBox()) ?? NOWHERE;
+    expect(home.y + home.height, 'Accounts stands under Home').toBeLessThanOrEqual(accounts.y);
+    expect(accounts.x, 'Accounts stands in line with Home').toBe(home.x);
+    const brand = (await rail.locator('a.brand').boundingBox()) ?? NOWHERE;
+    expect(brand.y + brand.height, 'the mark and the name stand above the rooms, not over them').toBeLessThanOrEqual(home.y);
+    const name = (await person(page).boundingBox()) ?? NOWHERE;
+    const signOut = (await rail.getByRole('button', { name: 'Sign out', exact: true }).boundingBox()) ?? NOWHERE;
+    expect(name.y + name.height, "Sign out stands under the person's name").toBeLessThanOrEqual(signOut.y);
+    expect(signOut.y + signOut.height, "Sign out stands at the foot of the rail's panel").toBeGreaterThanOrEqual(
+        panel.y + panel.height - 3 * rootPx,
+    );
 
     const pageWidth = await page.evaluate(() => document.documentElement.clientWidth);
     expect(contentBox.width, 'the content column at most 62rem wide').toBeLessThanOrEqual(62 * rootPx + 0.5);

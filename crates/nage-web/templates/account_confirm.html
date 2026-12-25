@@ -3,22 +3,21 @@
 <section class="confirm" aria-labelledby="confirm-h">
 {% if archive %}
 <h1 id="confirm-h">Archive {{ view.name }}?</h1>
-<p class="place"><span>{{ view.place }}</span></p>
-<p>It will be hidden from the lists and take no new entries. Nothing is deleted, and you can unarchive it at any time.</p>
-<form class="bare" method="post" action="/accounts/{{ view.id }}/archive">
-<div class="actions choice">
-<button type="submit">Archive</button>
-<a class="button outline" href="/accounts/{{ view.id }}">Keep it</a>
-</div>
-</form>
 {% else %}
 <h1 id="confirm-h">Unarchive {{ view.name }}?</h1>
-<p class="place"><span>{{ view.place }}</span></p>
-<p>It will show in the lists again and can take new entries.</p>
-<form class="bare" method="post" action="/accounts/{{ view.id }}/unarchive">
+{% endif %}
+<p class="place"><span>{{ view.place_line }}</span></p>
+{% if let Some(line) = not_yet %}
+<p class="not-yet">Not yet. {{ line }}</p>
 <div class="actions choice">
-<button type="submit">Unarchive</button>
-<a class="button outline" href="/accounts/{{ view.id }}">Keep it archived</a>
+<a class="button outline" href="/accounts/{{ view.id }}">Back</a>
+</div>
+{% else %}
+<p>{{ self.what_happens() }}</p>
+<form class="bare" method="post" action="/accounts/{{ view.id }}/{% if archive %}archive{% else %}unarchive{% endif %}">
+<div class="actions choice">
+<button type="submit">{% if archive %}Archive{% else %}Unarchive{% endif %}</button>
+<a class="button outline" href="/accounts/{{ view.id }}">Cancel</a>
 </div>
 </form>
 {% endif %}

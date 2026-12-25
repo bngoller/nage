@@ -1,10 +1,7 @@
 ---
 source: crates/nage-web/src/pages/tests.rs
-expression: "rendered(&new_page_inside_savings())"
+expression: rendered(&new_page_inside_savings())
 ---
-Browser tab: Nage
-Nage                                  ( Menu )
-
 Trail: Accounts > Savings > New account
 
 # New account under Assets
@@ -13,13 +10,13 @@ Name
 [ ________________________ ]
 
 Inside
-[ Assets:Savings v ]
-  choices: Directly under Assets | Assets:Cash | Assets:Checking | Assets:Savings | Assets:Savings:Emergency fund | Assets:Savings:Holiday fund
+[ Savings v ]
+  choices: Assets | Cash · Alex | Checking · Sam | Savings | Savings › Emergency fund | Savings › Holiday fund · Alex
 
 Owner
 [ Joint v ]
   choices: Joint | Alex | Sam
 
-( Create account )
+( Create )
 
--> Back to Savings
+( Cancel )

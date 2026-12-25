@@ -5,12 +5,15 @@
 //! pages of slice 7 (decisions 128 to 135): the list, the choice page, the create and change
 //! forms, an account's page, the clash page and the confirmations (`AccountsPage`,
 //! `NewWhatPage`, `AccountNewPage`, `AccountEditPage`, `AccountPage`, `AccountClashPage`,
-//! `AccountConfirmPage`), whose handlers live in `accounts`. The layout
-//! carries the bar with its menu on a page that knows who is signed in, and a one-time message
-//! at the top of the page that shows one. Every page keeps the title `Nage` (decision 73).
+//! `AccountConfirmPage`), whose handlers live in `accounts`; and since milestone 3 slice 0a the
+//! page behind a person's name (`YouPage`, decision 278), whose handler lives in `you`. The
+//! layout carries the shell on a page that knows who is signed in (decision 277): the rooms and
+//! the person, in one block for a phone and one for a computer (decision 281); and a one-time
+//! message at the top of the page that shows one. Every page keeps the title `Nage` (decision
+//! 73).
 
 use askama::Template;
-use axum::http::{StatusCode, Uri};
+use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use nage_core::accounts::{
     AccountBoxes, AccountId, BoxName, Clash, Kind, Sent, SentBoxes, SystemKey, Word,
@@ -22,8 +25,9 @@ use nage_core::currency::Currency;
 use nage_core::date::Date;
 use nage_core::home::{GroupHeading, Home, Line};
 use nage_core::money::MinorDigits;
+use nage_core::sessions::SignedIn;
 use nage_core::transactions::{OpeningBalance, OpeningClash, TransactionId};
-use nage_core::users::UserId;
+use nage_core::users::{self, UserId};
 
 use crate::assets;
 use crate::theme::{self, Theme};
@@ -33,7 +37,7 @@ mod tests;
 
 /// What the base layout holds: the content-hashed asset URLs it links (decision 46) with the
 /// two icons of the mark, the palette the browser's choice names (the appearance switch), the
-/// menu of a page that knows who is signed in (decision 116) and the one-time message of a
+/// shell of a page that knows who is signed in (decision 277) and the one-time message of a
 /// page that shows one (decision 117).
 pub(crate) struct Layout {
     pub(crate) htmx_js: &'static str,
@@ -43,17 +47,18 @@ pub(crate) struct Layout {
     /// The home-screen icon (PNG, 180 by 180).
     pub(crate) icon_png: &'static str,
     /// The appearance in force for this browser: `data-theme` on the page's `html` element
-    /// for Light or Dark, none for Automatic, and the menu's choice marked as pressed.
+    /// for Light or Dark, none for Automatic, and the choice marked as pressed on the page
+    /// behind the name.
     pub(crate) theme: Theme,
-    /// The bar with the mark, Nage's name and the menu. `Some` on the home page, the
-    /// change-password page, the page for an unknown address and every account page; `None` on
-    /// the sign-in page,
-    /// the set-up page and its closed page, the refusal pages and the busy page, which carry the
-    /// mark and the name alone. None of them knows a signed-in user but one: the 422 page that
-    /// refuses an appearance the menu does not offer (`theme::refused`) is answered only to a
-    /// signed-in person, since `POST /theme` stands behind the session rule, and is still a
-    /// refusal page without the menu (decisions 116, 124 and 125).
-    pub(crate) menu: Option<Menu>,
+    /// The rooms and the person, with the mark and Nage's name (decision 277). `Some` on the
+    /// home page, the page behind the name, the change-password page, the page for an unknown
+    /// address and every account page; `None` on the sign-in page, the set-up page and its
+    /// closed page, the refusal pages and the busy page, which carry the mark and the name
+    /// alone. None of them knows a signed-in user but one: the 422 page that refuses an
+    /// appearance Nage does not offer (`theme::refused`) is answered only to a signed-in person,
+    /// since `POST /theme` stands behind the session rule, and is still a refusal page without
+    /// rooms (decisions 116, 124 and 125).
+    pub(crate) shell: Option<Shell>,
     /// The trail at the top of a page of a place (decision 130): where the page stands, every
     /// step but the last a link back. Empty on the pages that have none; it stands before the
     /// message.
@@ -65,7 +70,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     /// The URLs of the embedded files and the appearance of the request being answered
-    /// (`theme::current`), with no menu, no trail and no message.
+    /// (`theme::current`), with no shell, no trail and no message.
     pub(crate) fn embedded() -> Self {
         Self {
             htmx_js: assets::linked("htmx.min.js"),
@@ -73,7 +78,7 @@ impl Layout {
             icon_svg: assets::linked("mark.svg"),
             icon_png: assets::linked("home-screen.png"),
             theme: theme::current(),
-            menu: None,
+            shell: None,
             trail: Vec::new(),
             message: None,
         }
@@ -88,42 +93,51 @@ pub(crate) struct Crumb {
     pub(crate) href: Option<String>,
 }
 
-/// The menu (decision 116, amended by 137): Home, Accounts, Change password, the appearance
-/// switch, who is signed in, and the Sign out button, which posts to `/logout`. It lists only
-/// pages that exist; a later page adds its entry in its own slice.
+/// The shell of a page that knows who is signed in (decision 277): on a phone the mark and
+/// Nage's name with the person's initial at the top and a tab for each room at the bottom, on a
+/// computer a rail with the mark and Nage's name, the rooms and, at its foot, the person's name
+/// and the Sign out button, which posts to `/logout`. The page carries both, each in a block
+/// marked for its device (`on-phone`, `on-computer`, decision 281). It lists only rooms that
+/// exist (decision 268); a later room joins in its own slice.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Menu {
+pub(crate) struct Shell {
     /// The display name of the signed-in user.
     pub(crate) display_name: String,
-    /// The entry of the page in view, which the menu marks; `None` on a page that has no
-    /// entry, such as the page for an unknown address.
-    pub(crate) current: Option<Entry>,
-    /// The page the appearance form returns to, in its hidden field `back`: the address of the
-    /// page the form stands on, on the pages of slices 5 and 6 its path with its query as the
-    /// request had them ([`here`]), which the template escapes like any text; on every account
-    /// page its own address as Nage writes it, never the request's text, so that no number from
-    /// a path or a query is printed (decision 128); `/` on the page for an unknown address, which
-    /// never holds its address (decision 118). `POST /theme` follows it only when it is a path
-    /// on this site (`session::safe_next`).
-    pub(crate) back: String,
+    /// The person's colour, 1 to 6: the colour of the pill an account they own carries
+    /// (decision 138, `SignedIn::colour`).
+    pub(crate) colour: u8,
+    /// What is in view, which the shell marks; `None` on the page for an unknown address.
+    pub(crate) in_view: Option<InView>,
 }
 
-/// The address of the page a request asks for, as the menu's appearance form returns to it:
-/// the request's path with its query, exactly as the request had them.
-pub(crate) fn here(uri: &Uri) -> String {
-    uri.path_and_query()
-        .map_or_else(|| uri.path().to_owned(), |path| path.as_str().to_owned())
+impl Shell {
+    /// The shell of `signed_in` with `in_view` marked.
+    pub(crate) fn of(signed_in: &SignedIn, in_view: Option<InView>) -> Self {
+        Self {
+            display_name: signed_in.user.display_name.clone(),
+            colour: signed_in.colour,
+            in_view,
+        }
+    }
+
+    /// The person's initial as the core reads it from the display name
+    /// ([`nage_core::users::initial`]): its first letter or digit as it is written, which the
+    /// style file shows in capitals. `None` for a name that holds neither: the circle is then an
+    /// empty element, in which the style file shows the person sign.
+    pub(crate) fn initial(&self) -> Option<String> {
+        users::initial(&self.display_name)
+    }
 }
 
-/// The pages the menu links.
+/// What the shell marks as in view (decision 277).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Entry {
-    /// `/`.
+pub(crate) enum InView {
+    /// The room Home: `/`.
     Home,
-    /// `/accounts` and every account page (decision 137).
+    /// The room Accounts: `/accounts` and every account and opening-balance page.
     Accounts,
-    /// `/account/password`.
-    ChangePassword,
+    /// The person's name or initial: `/account` and `/account/password`.
+    Person,
 }
 
 /// A one-time message as a page shows it (decision 117).
@@ -145,8 +159,15 @@ pub(crate) struct HomePage {
     pub(crate) home: Home,
 }
 
-/// The page of the 404 for an address no route answers (decision 118): what was not shown, why
-/// and what to do, with a button to the home page. It never holds the address.
+impl HomePage {
+    /// The day of the balances, which is today, as a page writes a day (decision 280).
+    pub(crate) fn balances_day(&self) -> String {
+        self.home.as_of.on_a_page(self.home.as_of)
+    }
+}
+
+/// The page of the 404 for an address no route answers (decision 118): a heading, one line and
+/// the button Home (decision 279). It never holds the address.
 #[derive(Template)]
 #[template(path = "not_found.html")]
 pub(crate) struct NotFoundPage {
@@ -154,8 +175,9 @@ pub(crate) struct NotFoundPage {
     pub(crate) message: String,
 }
 
-/// The 503 busy page (SPEC 5.4, decision 53): neutral about who holds the database, with a
-/// link back to `/`. Answered by [`crate::AppError`], never by a route of its own.
+/// The 503 busy page (SPEC 5.4, decision 53): a heading, one line that says when to try again and
+/// the link Home, drawn as a button (decision 279). Answered by [`crate::AppError`], never by a
+/// route of its own.
 #[derive(Template)]
 #[template(path = "busy.html")]
 pub(crate) struct BusyPage {
@@ -175,11 +197,11 @@ pub(crate) struct SetupView {
     pub(crate) starter_chart: bool,
 }
 
-/// The problems of a refused set-up form, each shown under its own box, all at once
-/// (decision 105). `notice` is the line above the form.
+/// The problems of a refused set-up form, each a line shown under its own box, all at once
+/// (decision 105). What was not done and the count of the refused boxes stand at the top, in
+/// the layout's message (decision 279).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SetupProblems {
-    pub(crate) notice: Option<String>,
     pub(crate) book_name: Option<String>,
     pub(crate) currency: Option<String>,
     pub(crate) username: Option<String>,
@@ -200,7 +222,7 @@ pub(crate) struct SetupPage {
 }
 
 /// The page `/setup` answers with 404 once a user exists (decision 105): Nage is already set
-/// up, with a button to the sign-in page.
+/// up, one line and the button Sign in, which leads to the sign-in page.
 #[derive(Template)]
 #[template(path = "setup_closed.html")]
 pub(crate) struct SetupClosedPage {
@@ -208,7 +230,9 @@ pub(crate) struct SetupClosedPage {
     pub(crate) message: String,
 }
 
-/// The sign-in page (decision 106): Nage's name and never the book's.
+/// The sign-in page (decision 106): Nage's name and never the book's. The one message of a
+/// refused sign-in, or the wait of a paused one, is the layout's message, above the heading
+/// (decision 279).
 #[derive(Template)]
 #[template(path = "login.html")]
 pub(crate) struct LoginPage {
@@ -217,37 +241,58 @@ pub(crate) struct LoginPage {
     pub(crate) username: String,
     /// Where a sign-in leads, already checked: a path on this site, or empty for `/`.
     pub(crate) next: String,
-    /// The one message of a refused sign-in, or the wait of a paused one.
-    pub(crate) problem: Option<String>,
 }
 
-/// The problems of a refused change of password, each under its own box (decision 112).
-/// `notice` is the line above the form.
+/// The problems of a refused change of password, each a line under its own box (decision 112).
+/// What was not done, with the count of the refused boxes or with the line of a refusal that
+/// belongs to no box, stands at the top, in the layout's message (decision 279).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PasswordProblems {
-    pub(crate) notice: Option<String>,
     pub(crate) current: Option<String>,
     pub(crate) new: Option<String>,
     pub(crate) again: Option<String>,
 }
 
-/// The change-password page at `/account/password` (decision 112): the current password and
-/// the new one twice, under the menu, whose Sign out button takes the place of the page's own
-/// (decision 116). The confirmation after a change is the layout's one-time message
-/// (decision 117).
+/// The page behind a person's name at `/account` (decision 278): the display name as its
+/// heading; one panel labelled You with the username, the Appearance group, whose form stands on
+/// this page alone and returns to it (`back` is this page's address, written in the template and
+/// never the request's text), and the line Change password; and Sign out in a phone's block,
+/// since a computer's rail holds it (decision 281).
+#[derive(Template)]
+#[template(path = "you.html")]
+pub(crate) struct YouPage {
+    pub(crate) layout: Layout,
+    /// Who is signed in: the name the pages show, and the one they sign in with.
+    pub(crate) display_name: String,
+    pub(crate) username: String,
+}
+
+/// The change-password page at `/account/password` (decisions 112 and 278): the trail of the
+/// person and Change password, the current password and the new one twice, the yellow Save and
+/// Cancel, which leads to the page behind the name. An accepted change leads there too, and that
+/// page confirms it.
 #[derive(Template)]
 #[template(path = "password.html")]
 pub(crate) struct PasswordPage {
     pub(crate) layout: Layout,
-    /// Who is signed in.
-    pub(crate) display_name: String,
-    pub(crate) username: String,
     pub(crate) problems: PasswordProblems,
 }
 
+impl PasswordPage {
+    /// The form under `layout`, with the trail from the page behind the name, by the signed-in
+    /// user's `display_name`, to Change password.
+    pub(crate) fn new(mut layout: Layout, display_name: &str, problems: PasswordProblems) -> Self {
+        layout.trail = vec![
+            crumb(display_name, Some(String::from("/account"))),
+            crumb("Change password", None),
+        ];
+        Self { layout, problems }
+    }
+}
+
 /// A page that only refuses: the 403 of the Origin check and the 413 of the body limit
-/// (decision 110), and the 422 of an appearance the menu does not offer (`theme`), each with a
-/// button back to Nage.
+/// (decision 110), and the 422 of an appearance Nage does not offer (`theme`), each a heading,
+/// one line and the button Home (decision 279).
 #[derive(Template)]
 #[template(path = "refusal.html")]
 pub(crate) struct RefusalPage {
@@ -267,20 +312,25 @@ pub(crate) struct AccountsPage {
 }
 
 impl AccountsPage {
-    /// The list under `layout`, its menu marking Accounts; the list has no trail.
+    /// The list under `layout`, its shell marking Accounts; the list has no trail.
     pub(crate) fn new(layout: Layout, chart: Chart) -> Self {
         Self {
             layout: place_layout(layout, Vec::new()),
             chart,
         }
     }
+
+    /// The day of the balances, which is today, as a page writes a day (decision 280).
+    pub(crate) fn balances_day(&self) -> String {
+        self.chart.as_of.on_a_page(self.chart.as_of)
+    }
 }
 
-/// `layout` as a page of the place Accounts wears it (decision 130): its menu marking
-/// Accounts as the entry in view, and `trail` at the top.
+/// `layout` as a page of the place Accounts wears it (decision 130): its shell marking
+/// Accounts as the room in view, and `trail` at the top.
 pub(crate) fn place_layout(mut layout: Layout, trail: Vec<Crumb>) -> Layout {
-    if let Some(menu) = layout.menu.as_mut() {
-        menu.current = Some(Entry::Accounts);
+    if let Some(shell) = layout.shell.as_mut() {
+        shell.in_view = Some(InView::Accounts);
     }
     layout.trail = trail;
     layout
@@ -367,7 +417,7 @@ pub(crate) struct AccountNewPage {
     pub(crate) form: NewForm,
     pub(crate) typed: AccountTyped,
     pub(crate) problems: AccountProblems,
-    /// The place the form was opened inside, from "New account inside Savings" (the pause's
+    /// The place the form was opened inside, from Add sub-account on Savings' page (the pause's
     /// P10): the way back leads to its page, and the form's action keeps `inside` in its query,
     /// so that a returned form keeps its trail.
     pub(crate) from: Option<TrailStep>,
@@ -401,10 +451,13 @@ impl AccountNewPage {
     }
 }
 
-/// One account's page (decision 133): what it is, its owner and balance under Assets and
-/// Liabilities, what is inside it with the Other line of its own amount, and its actions: an
-/// archived account's are Unarchive, the main one, and Change name (the pause's P4); a refusal
-/// of Archive or Unarchive stands at the top as the layout's message.
+/// One account's page (decision 133, worded as milestone 3 slice 0 words it): its name, the
+/// place line under it, its owner and balance under Assets and Liabilities, its sub-accounts
+/// (sub-categories) with the Other line of its own amount, and its actions: Opening balance,
+/// Change account (Change category), Add sub-account (Add sub-category) and Archive; an archived
+/// account's are Unarchive, the main one, and Change name (the pause's P4), a built-in one's
+/// Change name. A save or a removal of the opening balance that found the account archived
+/// meanwhile stands at the top as the layout's message.
 #[derive(Template)]
 #[template(path = "account.html")]
 pub(crate) struct AccountPage {
@@ -429,26 +482,46 @@ impl AccountPage {
     }
 
     /// The fact Opening balance's figure, as SPEC 6.10 writes it with the book's digits (a
-    /// minus before an amount below zero), and its day; `None` when there is none yet or the
-    /// page shows no such fact (decision 141).
-    pub(crate) fn opening_entered(&self) -> Option<(String, Date)> {
+    /// minus before an amount below zero), and its day as a page writes a day (decision 280),
+    /// today being the day of the page's balances; `None` when there is none yet or the page
+    /// shows no such fact (decision 141).
+    pub(crate) fn opening_entered(&self) -> Option<(String, String)> {
         match self.view.opening_balance {
-            Some(OpeningFact::Entered { date, amount }) => {
-                Some((amount.display(self.view.minor_digits).to_string(), date))
-            }
+            Some(OpeningFact::Entered { date, amount }) => Some((
+                amount.display(self.view.minor_digits).to_string(),
+                date.on_a_page(self.view.as_of),
+            )),
             Some(OpeningFact::NoneYet) | None => None,
         }
     }
 
-    /// Whether Enter opening balance is the page's yellow button, first among its actions: an
-    /// account that can have one and has none yet (decision 141).
+    /// Whether Opening balance is the page's yellow button, first among its actions: an account
+    /// that can have one and has none yet (decision 141).
     pub(crate) fn enters_opening_balance(&self) -> bool {
         self.view.opening_balance == Some(OpeningFact::NoneYet)
     }
 
-    /// Whether Change opening balance stands, outlined, among the actions (decision 141).
+    /// Whether Opening balance stands, outlined, first among the actions: an account that has
+    /// one (decision 141).
     pub(crate) fn changes_opening_balance(&self) -> bool {
         matches!(self.view.opening_balance, Some(OpeningFact::Entered { .. }))
+    }
+
+    /// The heading of the list of what is inside it: Sub-accounts, or Sub-categories on a
+    /// category's page.
+    pub(crate) fn inside_heading(&self) -> &'static str {
+        match self.view.word {
+            Word::Account => "Sub-accounts",
+            Word::Category => "Sub-categories",
+        }
+    }
+
+    /// The action that opens the create form inside it: Add sub-account, or Add sub-category.
+    pub(crate) fn add_inside(&self) -> &'static str {
+        match self.view.word {
+            Word::Account => "Add sub-account",
+            Word::Category => "Add sub-category",
+        }
     }
 }
 
@@ -506,9 +579,9 @@ impl AccountEditPage {
         }
     }
 
-    /// The help line under Inside.
-    pub(crate) fn inside_help(&self) -> String {
-        inside_help(self.form.kind, self.form.word)
+    /// The hint under Inside.
+    pub(crate) fn inside_help(&self) -> Option<String> {
+        Some(inside_help(self.form.kind))
     }
 
     /// The heading: Change name for a built-in or an archived account, else Change account or
@@ -564,9 +637,10 @@ pub(crate) fn shown_field(shown: &SentBoxes, field: &str) -> Option<String> {
     }
 }
 
-/// The help line under a change form's Inside box (decision 134): only places of the section,
-/// and how to have the thing in the other section of its group.
-pub(crate) fn inside_help(kind: Kind, word: Word) -> String {
+/// The one hint under a change form's Inside box (decision 134, worded as milestone 3 slice 0
+/// words it): the form's own section, and how to have the thing under the other section it could
+/// be mistaken for; under Equity, which has no other section to go to, the first sentence alone.
+pub(crate) fn inside_help(kind: Kind) -> String {
     let section = kind.root_name();
     let other = match kind {
         Kind::Asset => Some(Kind::Liability),
@@ -575,16 +649,12 @@ pub(crate) fn inside_help(kind: Kind, word: Word) -> String {
         Kind::Expense => Some(Kind::Income),
         Kind::Equity => None,
     };
-    let first = format!(
-        "Only places under {section}: {} stays in its section.",
-        word.with_article()
-    );
     match other {
         Some(other) => format!(
-            "{first} To move it to {}, make a new one there and archive this one.",
+            "It stays under {section}. To have it under {}, make a new one there and archive this one.",
             other.root_name()
         ),
-        None => first,
+        None => format!("It stays under {section}."),
     }
 }
 
@@ -592,7 +662,8 @@ pub(crate) fn inside_help(kind: Kind, word: Word) -> String {
 /// the refused box at the top, what is saved now in the clashing boxes only, the form with
 /// what the person typed in the boxes they changed and what is saved now in every other box,
 /// and hidden values that are what is saved now, so that Save mine writes only the person's
-/// own boxes; Save mine and Keep what is saved.
+/// own boxes; Save mine and Cancel, which leads to the account's page (milestone 3 slice 0's
+/// D6).
 #[derive(Template)]
 #[template(path = "account_clash.html")]
 pub(crate) struct AccountClashPage {
@@ -625,9 +696,10 @@ impl AccountClashPage {
         }
     }
 
-    /// The help line under Inside.
-    pub(crate) fn inside_help(&self) -> String {
-        inside_help(self.form.kind, self.form.word)
+    /// No hint under Inside: the form showed it already, and the opening balance's page of this
+    /// kind shows none either (words.md section 6).
+    pub(crate) fn inside_help(&self) -> Option<String> {
+        None
     }
 
     /// The heading, as the change form's; Change account when the form of an archived account
@@ -676,7 +748,11 @@ pub(crate) fn clash_boxes(clash: &Clash, typed: AccountTyped) -> AccountTyped {
     }
 }
 
-/// The confirmation of Archive or Unarchive (decision 135).
+/// The page of Archive or Unarchive (decision 135, as milestone 3 slice 0 makes it look first):
+/// the heading, the place line, and either what will happen with its two buttons (Archive or
+/// Unarchive, and Cancel) or, when the operation would be refused now, Not yet. with the
+/// refusal's line and the one outlined button Back. A refused POST shows the same page with the
+/// same words (422).
 #[derive(Template)]
 #[template(path = "account_confirm.html")]
 pub(crate) struct AccountConfirmPage {
@@ -684,26 +760,50 @@ pub(crate) struct AccountConfirmPage {
     pub(crate) view: AccountView,
     /// Archive when true, Unarchive when false.
     pub(crate) archive: bool,
+    /// The line of what the operation would refuse now (`nage_core::accounts::AccountError::line`
+    /// of the core's look, `archive_refusal` or `unarchive_refusal`, or of the operation's own
+    /// refusal on a POST), which the page writes after Not yet.; `None` when it can be done.
+    pub(crate) not_yet: Option<String>,
 }
 
 impl AccountConfirmPage {
     /// The page under `layout`, with the trail from Accounts through the account to Archive
-    /// or Unarchive.
-    pub(crate) fn new(layout: Layout, view: AccountView, archive: bool) -> Self {
+    /// or Unarchive, saying `not_yet` in place of what will happen when it is given.
+    pub(crate) fn new(
+        layout: Layout,
+        view: AccountView,
+        archive: bool,
+        not_yet: Option<String>,
+    ) -> Self {
         let last = if archive { "Archive" } else { "Unarchive" };
         let trail = account_trail(&view.trail, view.id, &view.name, Some(last));
         Self {
             layout: place_layout(layout, trail),
             view,
             archive,
+            not_yet,
+        }
+    }
+
+    /// What will happen: on the archive page an account's sentence, or a category's with the
+    /// one about reports (D5); on the unarchive page its own.
+    pub(crate) fn what_happens(&self) -> &'static str {
+        match (self.archive, self.view.word) {
+            (true, Word::Account) => {
+                "It leaves the lists and takes no new entries. Nothing is deleted; you can bring it back."
+            }
+            (true, Word::Category) => {
+                "It leaves the lists and takes no new entries. Its entries stay in every report. Nothing is deleted; you can bring it back."
+            }
+            (false, _) => "It returns to the lists and takes new entries again.",
         }
     }
 }
 
 /// What the clash page's block "Saved now" shows (decision 134): for each clashing box, its
-/// label (Name, Inside, Owner) and what is saved in it now, in words: the name, the full place
-/// of the account it sits inside or "Directly under" its section, the owner's display name or
-/// Joint.
+/// label (Name, Inside, Owner) and what is saved in it now, in words: the name; the place that
+/// holds it as a line of the pick list writes it, the section's own name for directly under it
+/// (`EditForm::parent_line`); the owner as the Owner box writes the person, or Joint.
 pub(crate) fn saved_lines(form: &EditForm, clash: &Clash) -> Vec<(&'static str, String)> {
     let saved = &clash.saved;
     clash
@@ -711,36 +811,14 @@ pub(crate) fn saved_lines(form: &EditForm, clash: &Clash) -> Vec<(&'static str, 
         .iter()
         .map(|name| match name {
             BoxName::Name => ("Name", saved.name.clone()),
-            BoxName::Inside => ("Inside", saved_place(form, clash)),
+            BoxName::Inside => ("Inside", form.parent_line.clone()),
             BoxName::Owner => ("Owner", saved_owner(form, saved.owner)),
         })
         .collect()
 }
 
-/// Where the account sits now, in words: "Directly under" its section, or the full place of
-/// the account that holds it, as the form's list writes it, else as the account's own full
-/// place says it (everything before its last colon).
-fn saved_place(form: &EditForm, clash: &Clash) -> String {
-    let parent = clash.saved.parent;
-    if parent == Some(form.section.id) {
-        return format!("Directly under {}", form.section.full_name);
-    }
-    form.places
-        .iter()
-        .flatten()
-        .find(|place| Some(place.id) == parent)
-        .map(|place| place.full_name.clone())
-        .or_else(|| {
-            clash
-                .place
-                .rsplit_once(':')
-                .map(|(holder, _)| holder.to_owned())
-        })
-        .unwrap_or_default()
-}
-
-/// Who owns the account now, in words: Joint, or the owner's display name as the form's list
-/// writes it.
+/// Who owns the account now, in words: Joint, or the person as the form's list writes them, the
+/// username in brackets where two people share a display name (decision 290).
 fn saved_owner(form: &EditForm, owner: Option<UserId>) -> String {
     match owner {
         None => String::from("Joint"),
@@ -761,8 +839,9 @@ fn saved_owner(form: &EditForm, owner: Option<UserId>) -> String {
 pub(crate) struct OpeningAccount {
     pub(crate) id: AccountId,
     pub(crate) name: String,
-    /// The full place, such as `Assets:Checking`.
-    pub(crate) place: String,
+    /// The place line under the heading, with the section in front, such as
+    /// `Assets › Checking` (`nage_core::chart::OpeningBalanceAccount::place_line`).
+    pub(crate) place_line: String,
     /// Assets or Liabilities: it words the amount box and the tick box.
     pub(crate) kind: Kind,
     /// The accounts that hold it, the top-level one first.
@@ -781,7 +860,8 @@ pub(crate) struct OpeningTyped {
 }
 
 /// The problems of a refused opening-balance form, each under its box, both at once (decision
-/// 145): the core's `OpeningBoxRefusal` in the core's own words.
+/// 145): the line alone of the core's `OpeningBoxRefusal` (`OpeningBoxRefusal::line`), what was
+/// not done standing at the top.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct OpeningProblems {
     pub(crate) date: Option<String>,
@@ -797,23 +877,18 @@ pub(crate) fn amount_label(kind: Kind) -> &'static str {
     }
 }
 
-/// The help line of the amount box (decision 141).
-pub(crate) fn amount_help(kind: Kind) -> &'static str {
+/// The words of the tick box under the amount box (decision 141, the pause's P6, worded as
+/// milestone 3 slice 0 words it), which makes the amount one below zero.
+pub(crate) fn tick_label(kind: Kind) -> &'static str {
     match kind {
-        Kind::Liability => "What the statement says you owed at the end of that day.",
-        _ => "What the account held at the end of that day.",
+        Kind::Liability => "It was in credit",
+        _ => "It was overdrawn",
     }
 }
 
-/// The words of the tick box under the amount box (decision 141, the pause's P6), which makes
-/// the amount one below zero; no text calls every account under Liabilities a card, since a
-/// loan stands there too.
-pub(crate) fn tick_label(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Liability => "The account was in credit (the amount was owed to you)",
-        _ => "The account was overdrawn (it held less than nothing)",
-    }
-}
+/// The one hint of the opening-balance form, under Day (milestone 3 slice 0): a fixed text.
+pub(crate) const DAY_HINT: &str =
+    "The day before your first file starts. For a file from 1 Oct: 30 Sep.";
 
 /// The trail's last step on the form and its clash pages (decision 140).
 pub(crate) const OPENING_BALANCE_STEP: &str = "Opening balance";
@@ -821,12 +896,13 @@ pub(crate) const OPENING_BALANCE_STEP: &str = "Opening balance";
 /// The trail's last step on the Remove confirmation (decision 143).
 pub(crate) const REMOVE_OPENING_BALANCE_STEP: &str = "Remove opening balance";
 
-/// The opening-balance form at `/accounts/<number>/opening-balance` (decisions 140 and 141): the
-/// trail, the heading Opening balance (Change opening balance when one exists), the account's
-/// place, the warning of SPEC 6.6 and its example, Date with its help line, the amount box
-/// labelled by section with its help line and the tick box, the yellow Save opening balance,
-/// the way back and, on the change form, Remove opening balance. A refused form (422) keeps
-/// what was typed, the tick as sent, every problem under its box.
+/// The opening-balance form at `/accounts/<number>/opening-balance` (decisions 140 and 141, as
+/// milestone 3 slice 0 words it): the trail, the heading Opening balance whether one exists or
+/// not, the place line, Day with its one hint, the amount box labelled by section (Balance,
+/// Amount owed) and the tick under it, the yellow Save, Cancel and, where an opening balance
+/// exists, Remove, outlined and apart. A refused form (422) keeps what was typed, the tick as
+/// sent, the line of every refused box under it, and what was not done with the count at the
+/// top.
 #[derive(Template)]
 #[template(path = "opening_balance.html")]
 pub(crate) struct OpeningBalancePage {
@@ -837,8 +913,7 @@ pub(crate) struct OpeningBalancePage {
     pub(crate) entry: Option<(TransactionId, i64)>,
     pub(crate) typed: OpeningTyped,
     pub(crate) problems: OpeningProblems,
-    /// Today, the server's day in the configured zone (A8): the help line and the date box's
-    /// hint.
+    /// Today, the server's day in the configured zone (A8): the day box's latest day.
     pub(crate) today: Date,
 }
 
@@ -869,28 +944,14 @@ impl OpeningBalancePage {
         }
     }
 
-    /// The heading: Change opening balance when the form changes one, else Opening balance.
-    pub(crate) fn heading(&self) -> &'static str {
-        if self.entry.is_some() {
-            "Change opening balance"
-        } else {
-            "Opening balance"
-        }
-    }
-
-    /// The help lines show on the form.
-    pub(crate) fn helps(&self) -> bool {
-        true
+    /// The form's one hint, under Day.
+    pub(crate) fn day_hint(&self) -> Option<&'static str> {
+        Some(DAY_HINT)
     }
 
     /// The amount box's label.
     pub(crate) fn amount_label(&self) -> &'static str {
         amount_label(self.account.kind)
-    }
-
-    /// The amount box's help line.
-    pub(crate) fn amount_help(&self) -> &'static str {
-        amount_help(self.account.kind)
     }
 
     /// The tick box's words.
@@ -899,11 +960,11 @@ impl OpeningBalancePage {
     }
 }
 
-/// The page of a save that met another save or removal (decision 144, 409): the sentence at
-/// the top, a block Saved now (the date and the amount saved now, or No opening balance), a
-/// block Your change with both boxes and the tick as sent, the yellow button (Save mine, or
-/// Save as a new opening balance after a removal) and an outlined way to the account's page
-/// (Keep what is saved, or Keep it removed). Nothing is merged.
+/// The page of a save that met another save or removal (decision 144, 409, as milestone 3 slice
+/// 0 words it): headed Opening balance on all three, the sentence at the top, a block Saved now
+/// (Day and the amount saved now, or No opening balance), a block Your change with both boxes
+/// and the tick as sent, without the hint, and the same pair of buttons on all three, Save mine
+/// and Cancel, which leads to the account's page (D6). Nothing is merged.
 #[derive(Template)]
 #[template(path = "opening_balance_clash.html")]
 pub(crate) struct OpeningBalanceClashPage {
@@ -913,6 +974,8 @@ pub(crate) struct OpeningBalanceClashPage {
     pub(crate) typed: OpeningTyped,
     /// No problem shows on this page; the shared boxes read it.
     pub(crate) problems: OpeningProblems,
+    /// Today, the server's day in the configured zone: the day box's latest day, and the year
+    /// the day under Saved now is written without (decision 280).
     pub(crate) today: Date,
 }
 
@@ -943,51 +1006,20 @@ impl OpeningBalanceClashPage {
         }
     }
 
-    /// The heading says what the person set out to do (decision 140, the pause's P9): Opening
-    /// balance on the entered-meanwhile page, whose save entered one; Change opening balance on
-    /// the changed-meanwhile and removed-meanwhile pages, whose save changed one.
-    pub(crate) fn heading(&self) -> &'static str {
-        match self.clash {
-            OpeningClash::Entered { .. } => "Opening balance",
-            _ => "Change opening balance",
-        }
-    }
-
     /// The entry and the version Save mine names, which are the ones saved now; `None` after a
-    /// removal, whose yellow button enters a new one.
+    /// removal, whose Save mine enters a new one.
     pub(crate) fn entry(&self) -> Option<(TransactionId, i64)> {
         self.clash.saved().map(|saved| (saved.id, saved.version))
     }
 
-    /// The yellow button's words.
-    pub(crate) fn save_words(&self) -> &'static str {
-        match self.clash {
-            OpeningClash::Removed { .. } => "Save as a new opening balance",
-            _ => "Save mine",
-        }
-    }
-
-    /// The outlined button's words.
-    pub(crate) fn keep_words(&self) -> &'static str {
-        match self.clash {
-            OpeningClash::Removed { .. } => "Keep it removed",
-            _ => "Keep what is saved",
-        }
-    }
-
-    /// No help line shows on this page.
-    pub(crate) fn helps(&self) -> bool {
-        false
+    /// No hint shows on this page.
+    pub(crate) fn day_hint(&self) -> Option<&'static str> {
+        None
     }
 
     /// The amount box's label.
     pub(crate) fn amount_label(&self) -> &'static str {
         amount_label(self.account.kind)
-    }
-
-    /// The amount box's help line.
-    pub(crate) fn amount_help(&self) -> &'static str {
-        amount_help(self.account.kind)
     }
 
     /// The tick box's words.
@@ -996,12 +1028,12 @@ impl OpeningBalanceClashPage {
     }
 }
 
-/// The confirmation of Remove at `/accounts/<number>/opening-balance/remove` (decision 143):
-/// the trail, Remove the opening balance?, the line You typed 0 when a zero saved on the form
-/// led here, the figure in full, the sentence that it cannot be brought back yet, the yellow
-/// Remove opening balance, which names the entry and the version shown, and Keep it. After a
-/// removal that met a change, the same page with the figure as it is now and the sentence at the
-/// top (409).
+/// The confirmation of Remove at `/accounts/<number>/opening-balance/remove` (decision 143, as
+/// milestone 3 slice 0 words it): the trail, Remove the opening balance?, the place line, the
+/// line You typed 0. when a zero saved on the form led here, the figure and its day on a line of
+/// their own, the sentence that it cannot be brought back, the yellow Remove, which names the
+/// entry and the version shown, and Cancel. After a removal that met a change, the same page
+/// with the figure as it is now and the sentence at the top (409).
 #[derive(Template)]
 #[template(path = "opening_balance_remove.html")]
 pub(crate) struct OpeningBalanceRemovePage {
@@ -1011,6 +1043,9 @@ pub(crate) struct OpeningBalanceRemovePage {
     pub(crate) saved: OpeningBalance,
     /// Whether the page answers a zero typed on the form (decision 143).
     pub(crate) typed_zero: bool,
+    /// Today, the server's day in the configured zone: the year the entry's day is written
+    /// without (decision 280).
+    pub(crate) today: Date,
 }
 
 impl OpeningBalanceRemovePage {
@@ -1021,6 +1056,7 @@ impl OpeningBalanceRemovePage {
         account: OpeningAccount,
         saved: OpeningBalance,
         typed_zero: bool,
+        today: Date,
     ) -> Self {
         let trail = account_trail(
             &account.trail,
@@ -1033,16 +1069,17 @@ impl OpeningBalanceRemovePage {
             account,
             saved,
             typed_zero,
+            today,
         }
     }
 }
 
-/// The heading of the Origin check's 403 page, which the refusal of an appearance the menu
-/// does not offer shares.
-pub(crate) const CROSS_SITE_HEADING: &str = "This form was not accepted";
+/// The heading of the Origin check's 403 page, which the refusal of an appearance Nage does
+/// not offer shares.
+pub(crate) const CROSS_SITE_HEADING: &str = "Form not accepted";
 
 /// The heading of the body limit's 413 page.
-pub(crate) const TOO_LARGE_HEADING: &str = "This form is too large";
+pub(crate) const TOO_LARGE_HEADING: &str = "Form too large";
 
 /// Renders `page` as [`render`] does and answers it with `status`; a failed render keeps its
 /// 500.

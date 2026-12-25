@@ -1,0 +1,22 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Trail: Accounts > New account
+
+# New account under Assets
+
+Name
+[ ________________________ ]
+
+Inside
+[ Assets v ]
+  choices: Assets | Chequing · Sam (sam) | Chequing · Sam (samuel) | Savings
+
+Owner
+[ Joint v ]
+  choices: Joint | Alex | Sam (sam) | Sam (samuel)
+
+( Create )
+
+( Cancel )

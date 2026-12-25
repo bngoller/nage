@@ -363,8 +363,9 @@ fn init_without_a_currency_is_a_usage_error_and_writes_nothing() {
 /// A currency code that is not in the table is refused, exit code 1, with three lines that
 /// quotes what was typed: an unknown code, a known code in small letters (the table's codes
 /// are compared exactly) and an empty value. It is refused before the password is read (the
-/// password on standard input is one the rules refuse, and the line is the currency's), and
-/// nothing is created.
+/// password on standard input is one the rules refuse, and the line is the currency's) and
+/// before the names are looked at (an unknown code with a refused book name gets the currency's
+/// line), and nothing is created.
 ///
 /// Proves: decision 113 (a refusal prints decision 102's three parts on standard error, as the
 /// three labelled lines of decision 157, and exits 1), SPEC 6.10 (the book's currency is one of
@@ -382,13 +383,23 @@ fn init_refuses_a_currency_code_it_does_not_know() {
         assert_stopped(&out, 1, &unknown_currency(typed));
         assert_nothing_created(dir.path(), &format!("for --currency {typed:?}"));
     }
+    let dir = TestDir::new();
+    let out = init(
+        dir.path(),
+        &[("--currency", Some("XYZ")), ("--book-name", Some("A: B"))],
+        &[],
+        TOO_SHORT.as_bytes(),
+    );
+    assert_stopped(&out, 1, &unknown_currency("XYZ"));
+    assert_nothing_created(dir.path(), "for --currency XYZ with a refused book name");
 }
 
 /// A book name, a username or a display name that the core's name rules refuse is refused in
 /// the core's words, exit code 1: an empty book name, a username of 65 characters, a display
 /// name with a tab in it. Each is refused before the password is read (the password on
 /// standard input is one the rules refuse, and the line is the name's), and nothing is
-/// created.
+/// created. Of several refused at once, the first in the order book name, username, display
+/// name is the one refused.
 ///
 /// Proves: decision 113 (a refusal prints one line and exits 1), decision 114 (the user and
 /// book refusals `init` shows first, in the three parts), decision 95 (the name rules).
@@ -431,6 +442,37 @@ fn init_refuses_a_name_the_name_rules_refuse_in_the_cores_words() {
         );
         assert_stopped(&out, 1, &line);
         assert_nothing_created(dir.path(), &format!("for {flag} {typed:?}"));
+    }
+    let all_three = [
+        ("--book-name", Some("")),
+        ("--username", Some(long.as_str())),
+        ("--display-name", Some("Sa\tm")),
+    ];
+    let book_first = at_the_terminal(
+        BOOK_NOT_SET_UP,
+        BookError::Name(NameError::Empty).at_the_terminal(),
+    );
+    let username_first = at_the_terminal(
+        BOOK_NOT_SET_UP,
+        UserError::Username(NameError::TooLong { chars: 65 }).at_the_terminal(),
+    );
+    for (with, line, label) in [
+        (&all_three[..], &book_first, "all three names refused"),
+        (
+            &all_three[..2],
+            &book_first,
+            "the book name and the username refused",
+        ),
+        (
+            &all_three[1..],
+            &username_first,
+            "the username and the display name refused",
+        ),
+    ] {
+        let dir = TestDir::new();
+        let out = init(dir.path(), with, &[], TOO_SHORT.as_bytes());
+        assert_stopped(&out, 1, line);
+        assert_nothing_created(dir.path(), label);
     }
 }
 
