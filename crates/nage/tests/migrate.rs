@@ -136,7 +136,7 @@ fn set_mode(path: &Path, mode: u32) {
 }
 
 /// Every state of `nage migrate`, run as a process and pinned as the text of its transcript: a
-/// database one change behind updated after its backup (exit 0), the mark's file left holding
+/// database two changes behind updated after its backup (exit 0), the mark's file left holding
 /// `migrate`; the same update whose backup replaced the older copy of its step, which is named
 /// (exit 0); one already up to date whose book
 /// passes (exit 0, nothing changed); and every refusal and failure, exit 1, with nothing changed: no
@@ -144,18 +144,18 @@ fn set_mode(path: &Path, mode: u32) {
 /// the backup's name, a backups folder Nage may not write in, a change that fails after the backup
 /// and the removal of the older copy of its step, a changed record of an applied change, a file
 /// that holds tables but is not Nage's, and a database a newer Nage wrote (with change 9999, and
-/// with change 3, named 0003). A data folder given relative to the working directory is updated
+/// with change 4, named 0004). A data folder given relative to the working directory is updated
 /// and named by its absolute path.
 ///
 /// Proves: decisions 151 to 157 (every state of nage migrate pinned as a text snapshot, the holders of the mark, a file at the backup's name, a changed record, a file that is not Nage's)
 #[test]
 fn migrate_reads_as_its_transcripts() {
-    // A database one change behind: updated, after its backup.
+    // A database two changes behind: updated, after its backup.
     let dir = commands::behind();
     let (out, transcript) = migrate(dir.path(), false);
     assert_exit(&out, 0);
     assert_streams(&out);
-    assert_eq!(commands::schema_version(dir.path()), Some(2));
+    assert_eq!(commands::schema_version(dir.path()), Some(3));
     assert_eq!(backups(dir.path()).len(), 1, "the backups after the update");
     // The mark's file stays, holding the word of its last holder.
     assert_eq!(
@@ -171,7 +171,7 @@ fn migrate_reads_as_its_transcripts() {
     let (out, transcript) = migrate(dir.path(), false);
     assert_exit(&out, 0);
     assert_streams(&out);
-    assert_eq!(commands::schema_version(dir.path()), Some(2));
+    assert_eq!(commands::schema_version(dir.path()), Some(3));
     let kept = backups(dir.path());
     assert!(
         kept.len() == 1 && !kept.contains(&older_copy()),
@@ -304,8 +304,8 @@ fn migrate_reads_as_its_transcripts() {
     );
     insta::assert_snapshot!("migrate_database_newer", transcript);
 
-    // A database the next version of Nage wrote: its change 3 named in four digits, as this
-    // version's own 0002 is on the same line.
+    // A database the next version of Nage wrote: its change 4 named in four digits, as this
+    // version's own 0003 is on the same line.
     let dir = commands::ahead_by_one();
     let (out, transcript) = migrate(dir.path(), false);
     assert_exit(&out, 1);
@@ -318,8 +318,25 @@ fn migrate_reads_as_its_transcripts() {
     let (out, transcript) = migrate_relative(dir.path(), false);
     assert_exit(&out, 0);
     assert_streams(&out);
-    assert_eq!(commands::schema_version(dir.path()), Some(2));
+    assert_eq!(commands::schema_version(dir.path()), Some(3));
     insta::assert_snapshot!("migrate_updated_relative", transcript);
+}
+
+/// `nage migrate` on a copy of the 0.2.0 book, which holds entries older than the history: the
+/// update gives each its first history line and says nothing of it, the answer the one every update
+/// gives, exit 0, after a backup of version 2, the check passing.
+///
+/// Proves: SPEC decisions 156 and 287: nage migrate on a copy of the 0.2.0 book reads as the snapshot migrate_updated_book, with no word for the first lines
+#[test]
+fn migrate_updates_a_book_that_holds_entries() {
+    let dir = TestDir::new();
+    commands::book_behind_in(dir.path());
+    let (out, transcript) = migrate(dir.path(), false);
+    assert_exit(&out, 0);
+    assert_streams(&out);
+    assert_eq!(commands::schema_version(dir.path()), Some(3));
+    assert_eq!(backups(dir.path()).len(), 1, "the backups after the update");
+    insta::assert_snapshot!("migrate_updated_book", transcript);
 }
 
 /// Runs `nage migrate --data-dir data` (with `--dry-run` when `dry_run`) in `dir`, the data folder
@@ -340,9 +357,9 @@ fn migrate_relative(dir: &Path, dry_run: bool) -> (Finished, String) {
     (out, transcript)
 }
 
-/// `nage migrate --dry-run` lists what waits and changes nothing, exit 0: the change a database one
-/// behind waits for, with the version and where a backup would be written; nothing waiting on a
-/// database at this version; and every change on an empty database (a one-page file without
+/// `nage migrate --dry-run` lists what waits and changes nothing, exit 0: the changes a database two
+/// behind waits for, with the version and where a backup would be written; the one change the 0.2.0
+/// book waits for, in the singular; nothing waiting on a database at this version; and every change on an empty database (a one-page file without
 /// tables), which needs no backup. The files stay byte for byte as they were, and no mark is taken.
 /// A data folder given relative to the working directory is named by its absolute path.
 ///
@@ -350,6 +367,8 @@ fn migrate_relative(dir: &Path, dry_run: bool) -> (Finished, String) {
 #[test]
 fn migrate_dry_run_reads_as_its_transcripts() {
     let behind = commands::behind();
+    let one_behind = TestDir::new();
+    commands::book_behind_in(one_behind.path());
     let migrated = commands::migrated();
     let empty = TestDir::new();
     fs::create_dir_all(data(empty.path()))
@@ -357,6 +376,7 @@ fn migrate_dry_run_reads_as_its_transcripts() {
     commands::one_page_without_tables(&commands::database(empty.path()));
     for (name, dir) in [
         ("migrate_dry_run_waiting", &behind),
+        ("migrate_dry_run_waiting_one", &one_behind),
         ("migrate_dry_run_nothing_waiting", &migrated),
         ("migrate_dry_run_empty", &empty),
     ] {
@@ -503,7 +523,7 @@ fn migrate_refuses_while_a_server_runs_on_the_folder() {
     assert_eq!(health.status, 200, "GET /health after the refusal");
     let status = server.stop();
     assert!(status.success(), "the server stopped with {status}");
-    assert_eq!(commands::schema_version(&dir), Some(2));
+    assert_eq!(commands::schema_version(&dir), Some(3));
     insta::assert_snapshot!("migrate_server_running", transcript);
 }
 
@@ -572,7 +592,7 @@ fn migrate_finishes_an_empty_database_file() {
     let (out, transcript) = migrate(zero.path(), false);
     assert_exit(&out, 0);
     assert_streams(&out);
-    assert_eq!(commands::schema_version(zero.path()), Some(2));
+    assert_eq!(commands::schema_version(zero.path()), Some(3));
     assert!(backups(zero.path()).is_empty(), "a backup was written");
     insta::assert_snapshot!("migrate_finished_empty", transcript);
 
@@ -583,7 +603,7 @@ fn migrate_finishes_an_empty_database_file() {
     let (out, again) = migrate(page.path(), false);
     assert_exit(&out, 0);
     assert_streams(&out);
-    assert_eq!(commands::schema_version(page.path()), Some(2));
+    assert_eq!(commands::schema_version(page.path()), Some(3));
     assert!(backups(page.path()).is_empty(), "a backup was written");
     assert_eq!(again, transcript, "the one-page file finished");
 }
@@ -608,7 +628,7 @@ fn migrate_exits_1_when_the_check_after_the_update_finds_broken_rules() {
     assert_streams(&out);
     assert_eq!(
         commands::schema_version(dir.path()),
-        Some(2),
+        Some(3),
         "the update did not stay"
     );
     assert_eq!(backups(dir.path()).len(), 1, "the backups after the update");
@@ -659,7 +679,7 @@ fn init_finishes_an_empty_database_file_a_cut_off_init_left() {
         assert_streams(&out);
         let holds = commands::holds(dir.path());
         assert!(
-            holds.book.is_some() && holds.users == 1 && holds.schema_version == Some(2),
+            holds.book.is_some() && holds.users == 1 && holds.schema_version == Some(3),
             "one page {one_page}: the database holds {holds:?}"
         );
         commands::assert_check_ok(dir.path());

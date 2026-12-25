@@ -772,7 +772,8 @@ fn the_guide_is_titled_nage_deployment_guide() {
 }
 
 /// Every `text` block of the guide is a command after `$ ` and then consecutive printed lines of
-/// one committed snapshot.
+/// one committed snapshot; and the changes a dry run lists there are the very numbers a snapshot
+/// lists under the same sentence.
 ///
 /// Proves: SPEC decision 180: every block of the guide whose info word is text begins with its
 /// command after a dollar sign and a space, and the lines under it are consecutive printed lines of
@@ -791,6 +792,32 @@ fn every_answer_the_guide_shows_is_a_run_of_lines_of_one_snapshot() {
         "{GUIDE} shows no answer (a text block)"
     );
     let mut problems = Vec::new();
+    // Any four-digit change number stands for another in the comparison below (decision 180), so
+    // the changes a dry run lists are held here as they are, with the sentence that counts them.
+    let as_printed: Vec<Vec<String>> = snapshot_files()
+        .iter()
+        .map(|path| {
+            let text = fs::read_to_string(path)
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+            printed_lines(&text)
+        })
+        .collect();
+    let mut listed = 0;
+    for block in &answers {
+        for pair in block.lines.windows(2) {
+            if !pair[1].starts_with("  Waiting: ") {
+                continue;
+            }
+            listed += 1;
+            if !as_printed.iter().any(|lines| holds_run(lines, pair)) {
+                problems.push(format!(
+                    "line {}: no snapshot lists these changes: {:?}",
+                    block.line, pair[1]
+                ));
+            }
+        }
+    }
+    assert!(listed > 0, "{GUIDE} shows no dry run that lists a change");
     for block in answers {
         let Some(command) = block.lines.first() else {
             problems.push(format!("line {}: an empty answer", block.line));

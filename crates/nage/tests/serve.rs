@@ -708,7 +708,7 @@ fn serve_logs_passing_health_requests_at_debug_only() {
 }
 
 /// `serve` creates `nage.sqlite` in the data directory, migrates it and logs one INFO
-/// `database ready` event naming the file, `applied=2` and `schema_version=2`, before the
+/// `database ready` event naming the file, `applied=3` and `schema_version=3`, before the
 /// listening line (`wait_database_ready` fails if the listening line comes first). One
 /// `GET /health` before the shutdown makes a read-only connection read the database, which
 /// is what makes the close order observable: in WAL mode a reader that has read keeps a
@@ -736,8 +736,8 @@ fn serve_creates_nage_sqlite_and_logs_database_ready() {
     );
     for (key, value) in [
         ("path", db_text.as_str()),
-        ("applied", "2"),
-        ("schema_version", "2"),
+        ("applied", "3"),
+        ("schema_version", "3"),
     ] {
         assert!(
             has_field(&ready, key, value),
@@ -758,7 +758,7 @@ fn serve_creates_nage_sqlite_and_logs_database_ready() {
 }
 
 /// A second start on the same data directory finds the schema current and applies nothing:
-/// its `database ready` line says `applied=0 schema_version=2`.
+/// its `database ready` line says `applied=0 schema_version=3`.
 ///
 /// Proves: SPEC 5.5.
 #[test]
@@ -768,8 +768,8 @@ fn serve_restart_applies_nothing() {
     let mut first = ServeProcess::spawn();
     let ready = first.wait_database_ready();
     assert!(
-        has_field(&ready, "applied", "2"),
-        "the first start did not apply both migrations: {ready}"
+        has_field(&ready, "applied", "3"),
+        "the first start did not apply every migration: {ready}"
     );
     first.wait_listening();
     let status = first.stop();
@@ -781,7 +781,7 @@ fn serve_restart_applies_nothing() {
 
     let mut second = serve().data_dir(first.dir().join("data")).spawn();
     let ready = second.wait_database_ready();
-    for (key, value) in [("applied", "0"), ("schema_version", "2")] {
+    for (key, value) in [("applied", "0"), ("schema_version", "3")] {
         assert!(
             has_field(&ready, key, value),
             "the restart's database-ready line lacks {key}={value}: {ready}"
@@ -898,7 +898,7 @@ fn write_newer_database(path: &Path) {
             .unwrap_or_else(|error| panic!("cannot migrate {}: {error}", path.display()));
         assert_eq!(
             report.applied,
-            2,
+            3,
             "migrations applied to the fresh database {}",
             path.display()
         );
@@ -1078,7 +1078,7 @@ fn behind_with_an_older_copy_in(dir: &Path) {
 /// Every log of a start, up to the listening line, pinned as text: a first start on a new data
 /// folder, an empty file a cut-off `nage init` left finished, an update after its backup, an
 /// update whose backup replaced the older copy of its step (`older backup removed` after `backup
-/// written`), a book that passes the check (`check ok rules=10`), one that breaks two rules
+/// written`), a book that passes the check (`check ok rules=11`), one that breaks two rules
 /// (`check failed problems=2`, then each line at ERROR, word for word as nage-core writes it), and
 /// one whose check cannot run (a table dropped: `check could not run` at ERROR, the start going
 /// on).
@@ -1117,6 +1117,22 @@ fn serve_reads_as_its_log_lines() {
         }
         insta::assert_snapshot!(name, transcript);
     }
+}
+
+/// The log of a start on a copy of the 0.2.0 book, which holds entries older than the history: the
+/// backup of version 2, the update and the check of eleven rules, with no line and no field for the
+/// first history lines the update wrote.
+///
+/// Proves: SPEC decisions 160 and 287: the server's start on a copy of the 0.2.0 book reads as the snapshot log_update_book, the check passing with eleven rules
+#[test]
+fn serve_logs_the_update_of_a_book_that_holds_entries() {
+    let (mut server, dir, shown) = server_in(commands::book_behind_in);
+    let (_lines, transcript) = log_until_listening(&mut server, shown);
+    let status = server.stop();
+    assert!(status.success(), "the server stopped with {status}");
+    assert_eq!(commands::schema_version(&dir), Some(3));
+    assert_eq!(backups(&dir).len(), 1, "the backups after the update");
+    insta::assert_snapshot!("log_update_book", transcript);
 }
 
 /// Every start failure a process can reach prints the log's lines, then the three lines of
@@ -1232,7 +1248,7 @@ fn serve_start_failures_read_as_their_transcripts() {
     insta::assert_snapshot!("change_failed", transcript);
 }
 
-/// A start on a database one change behind writes the backup, updates the database and checks
+/// A start on a database two changes behind writes the backup, updates the database and checks
 /// the book before it listens: `backup written`, `database ready`, the check's line and only then
 /// the listening line; the backup carries the step 0001 and this version in its name and passes
 /// its check.
@@ -1269,7 +1285,7 @@ fn serve_backs_up_updates_and_checks_before_it_listens() {
     let path = backups_folder(&dir).join(&written[0]);
     commands::block_on(nage_core::update::verify_backup(&path, 1))
         .unwrap_or_else(|reason| panic!("the backup did not pass its check: {reason}"));
-    assert_eq!(commands::schema_version(&dir), Some(2));
+    assert_eq!(commands::schema_version(&dir), Some(3));
 }
 
 /// A book that breaks rules is said loudly and the server serves as usual: `check failed
@@ -1352,10 +1368,10 @@ fn an_older_nage_names_the_newest_backup_it_can_open() {
     insta::assert_snapshot!("older_nage_without_a_backup", transcript);
 
     for name in [
-        "2027-01-01T00-00-00Z-pre-migrate-0002-to-0.2.5.sqlite",
-        "2027-03-14T02-00-00Z-pre-migrate-0002-to-0.3.0.sqlite",
-        "2027-05-01T00-00-00Z-pre-migrate-0001-to-0.3.0.sqlite",
-        "2027-06-01T00-00-00Z-pre-migrate-0003-to-0.4.0.sqlite",
+        "2027-01-01T00-00-00Z-pre-migrate-0003-to-0.2.5.sqlite",
+        "2027-03-14T02-00-00Z-pre-migrate-0003-to-0.3.0.sqlite",
+        "2027-05-01T00-00-00Z-pre-migrate-0002-to-0.3.0.sqlite",
+        "2027-06-01T00-00-00Z-pre-migrate-0004-to-0.4.0.sqlite",
     ] {
         plant_backup(dir.path(), name);
     }
@@ -1611,11 +1627,11 @@ fn serve_logs_a_container_start_as_the_deployment_guide_quotes_it() {
     insta::assert_snapshot!("log_container_start", log);
 }
 
-/// The log of a container's start on a database one change behind, version 0.1.0's, which holds
-/// no book, as the deployment guide quotes it for an update: the backup written, then the change
+/// The log of a container's start on a database two changes behind, version 0.1.0's, which holds
+/// no book, as the deployment guide quotes it for an update: the backup written, then the changes
 /// applied and the check skipped, the address shown as `[BIND]`.
 ///
-/// Proves: SPEC decisions 178 and 180: a start on 127.0.0.1:0 with the settings of the image and of the example Compose file on a copy of the book of version 0.1.0, one change behind, reads as the snapshot log_container_update (backup written, applied=1), the address shown as [BIND] as in log_container_start
+/// Proves: SPEC decisions 178 and 180: a start on 127.0.0.1:0 with the settings of the image and of the example Compose file on a copy of the book of version 0.1.0, two changes behind, reads as the snapshot log_container_update (backup written, applied=2), the address shown as [BIND] as in log_container_start
 #[test]
 fn serve_logs_a_container_update_as_the_deployment_guide_quotes_it() {
     let log = container_log(commands::behind_in);

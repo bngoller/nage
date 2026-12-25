@@ -3,7 +3,9 @@
 //! a change waits, its check, the older copy of the same step replaced, the update all or nothing,
 //! the private modes of what Nage creates, an empty database finished and a newer one refused.
 //! Databases at an older schema are copies of the committed books (`fixture_copy`); a failing
-//! change is planted by unchecked SQL, as a corruption test may (decision 57).
+//! change is planted by unchecked SQL, as a corruption test may (decision 57). A change after the
+//! last one this version carries, which fails or which changes a named CHECK (decision 260), is
+//! handed to the same update through `Storage::migrate_with`.
 
 mod common;
 
@@ -12,17 +14,17 @@ use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
-use nage_core::storage::{Storage, StorageOptions};
-use nage_core::test_support::{TestDir, fixture_copy};
+use nage_core::storage::{self, MIGRATOR, MigrationReport, Storage, StorageOptions};
+use nage_core::test_support::{TestDir, fixture_copy, migrate};
 use nage_core::timestamp::Timestamp;
 use nage_core::update::{
     self, Holder, Mark, Missing, Update, UpdateError, Updated, Waiting, Written,
 };
-use sqlx::migrate::Migrate as _;
+use sqlx::migrate::{Migrate as _, MigrateError, Migration, MigrationType, Migrator};
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{Connection as _, SqliteConnection};
+use sqlx::{Connection as _, SqlSafeStr as _, SqliteConnection};
 
-use common::{corrupt, exec};
+use common::{begin, corrupt, exec, roll_back};
 
 /// The version of Nage these tests hand to the update.
 const VERSION: &str = "0.2.0";
@@ -252,8 +254,8 @@ async fn a_backup_is_written_exactly_when_a_change_waits_and_the_table_holds_a_r
         Some(expected.clone()),
         "the backup at step 1"
     );
-    assert_eq!(report.applied, vec![2], "the changes applied at step 1");
-    assert_eq!(report.schema_version, Some(2), "the version afterwards");
+    assert_eq!(report.applied, vec![2, 3], "the changes applied at step 1");
+    assert_eq!(report.schema_version, Some(3), "the version afterwards");
     assert!(
         !report.created,
         "a database that existed reported as created"
@@ -266,7 +268,7 @@ async fn a_backup_is_written_exactly_when_a_change_waits_and_the_table_holds_a_r
     );
     assert_eq!(
         versions(&path).await,
-        vec![1, 2],
+        vec![1, 2, 3],
         "the database's bookkeeping"
     );
 
@@ -284,7 +286,7 @@ async fn a_backup_is_written_exactly_when_a_change_waits_and_the_table_holds_a_r
     assert!(report.created, "a new database not reported as created");
     assert_eq!(
         report.applied,
-        vec![1, 2],
+        vec![1, 2, 3],
         "the changes applied to a new one"
     );
     assert!(
@@ -309,7 +311,7 @@ async fn a_backup_is_written_exactly_when_a_change_waits_and_the_table_holds_a_r
         report.backup, None,
         "a backup with an empty bookkeeping table"
     );
-    assert_eq!(report.applied, vec![1, 2], "the changes applied");
+    assert_eq!(report.applied, vec![1, 2, 3], "the changes applied");
     assert!(
         names(&backups(rowless.path())).is_empty(),
         "a backup with an empty bookkeeping table"
@@ -319,8 +321,8 @@ async fn a_backup_is_written_exactly_when_a_change_waits_and_the_table_holds_a_r
 /// A database whose `book` table holds a NULL name under its NOT NULL (planted by editing the
 /// schema for a moment): `VACUUM INTO` copies the row as it is, the copy fails SQLite's integrity
 /// check, and so the copy is removed, the older copy of its step planted beside it stays, and
-/// nothing is updated. Without the check the update would go on, since the second change does not
-/// touch the book. And the copy is what is checked: a database whose own check fails on a free
+/// nothing is updated. Without the check the older copy would be removed and the update would go
+/// on to its changes. And the copy is what is checked: a database whose own check fails on a free
 /// page its header counts, which the copy does not carry, has its backup pass and kept; the reason
 /// that database's own check gives is one line, without a line break or another control character.
 ///
@@ -630,7 +632,7 @@ async fn the_backup_path_is_bound_so_an_apostrophe_in_the_data_folder_changes_no
     );
     assert_eq!(
         versions(&db).await,
-        vec![1, 2],
+        vec![1, 2, 3],
         "the database's bookkeeping"
     );
 }
@@ -732,6 +734,227 @@ async fn an_update_is_all_or_nothing() {
         other => panic!("the update failed with {other:?}, not Update"),
     }
     assert_as_planted(&path).await;
+}
+
+/// The changes this version carries and, after the last of them, the change `sql`, as a later
+/// version would carry it.
+fn with_a_later_change(sql: &'static str) -> Migrator {
+    let mut changes: Vec<Migration> = MIGRATOR.iter().cloned().collect();
+    changes.push(Migration::new(
+        LATER_CHANGE,
+        "a later change".into(),
+        MigrationType::Simple,
+        sql.into_sql_str(),
+        false,
+    ));
+    Migrator::with_migrations(changes)
+}
+
+/// The number of the change [`with_a_later_change`] adds.
+const LATER_CHANGE: i64 = 4;
+
+/// Every table, index and trigger of the database at `path` with its SQL, and every line of its
+/// history when it has one, as text: what a failed update must leave as it was. A schema question
+/// and a corruption test's read in unchecked SQL (decision 57).
+async fn schema_and_lines(path: &Path) -> Vec<String> {
+    let mut conn = read_only(path).await;
+    let mut found: Vec<String> = sqlx::query_scalar(
+        "SELECT type || ' ' || name || ' ' || tbl_name || ': ' || coalesce(sql, '') FROM sqlite_schema ORDER BY type, name",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap_or_else(|error| panic!("cannot read the schema of {}: {error}", path.display()));
+    if found.iter().any(|row| row.starts_with("table change_log ")) {
+        let lines: Vec<String> = sqlx::query_scalar(
+            "SELECT id || ' ' || transaction_id || ' ' || version || ' ' || how || ' ' || changed_by || ' ' || changed_at || ' ' || document FROM change_log ORDER BY id",
+        )
+        .fetch_all(&mut conn)
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the history of {}: {error}", path.display()));
+        found.extend(lines);
+    }
+    conn.close().await.unwrap_or_default();
+    found
+}
+
+/// Asserts that `result`, an update through [`with_a_later_change`], failed at that later change,
+/// so after every change before it had run, and that SQLite's words hold `words`.
+#[track_caller]
+fn assert_the_later_change_failed(result: Result<MigrationReport, storage::Error>, words: &str) {
+    match result {
+        Err(storage::Error::Migrate(MigrateError::ExecuteMigration(source, version))) => {
+            assert_eq!(version, LATER_CHANGE, "the change that failed: {source}");
+            assert!(
+                source.to_string().contains(words),
+                "the later change failed for another reason: {source}"
+            );
+        }
+        Err(other) => panic!("the update failed with {other:?}, not at its later change"),
+        Ok(report) => panic!("the update was accepted: {report:?}"),
+    }
+}
+
+/// Tries to write, in a transaction that is rolled back, a line of the history whose `how` is
+/// `how`; the error is SQLite's words. Unchecked SQL, as a schema test may (decision 57).
+async fn try_how(storage: &Storage, how: &str) -> Result<(), String> {
+    let mut tx = begin(storage, "a history line").await;
+    let written = sqlx::query(
+        "INSERT INTO change_log (transaction_id, version, how, changed_by, changed_at, document) VALUES (99, 1, ?1, 1, '2026-02-03T09:15:00Z', '{}')",
+    )
+    .bind(how)
+    .execute(&mut *tx)
+    .await;
+    roll_back(tx, "a history line").await;
+    match written {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error.as_database_error().map_or_else(
+            || error.to_string(),
+            |database| database.message().to_owned(),
+        )),
+    }
+}
+
+/// SQLite's words when the rule for the form of a line's key refuses it.
+const HOW_REFUSED: &str = "CHECK constraint failed: change_log_how_is_a_key";
+
+/// A copy of the 0.2.0 book updated by this version's changes and one more, which copies every
+/// line of the history over itself: it can only fail on a history that holds lines, so 0003 had
+/// written them when it failed. Afterwards the schema is the 0.2.0 book's letter for letter, no
+/// table, column or index of 0003 in it, there is no history, and the bookkeeping holds changes 1
+/// and 2 alone.
+///
+/// Proves: SPEC decisions 155 and 261: a 0.2.0 book whose update fails in a later change holds no table, column, index or history line of 0003 afterwards and is at version 2
+#[tokio::test]
+async fn a_change_that_fails_after_0003_leaves_nothing_of_0003() {
+    let (_dir, path) = fixture_copy("0.2.0");
+    let before = schema_and_lines(&path).await;
+    let storage = Storage::open(&path, &StorageOptions::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+    let result = storage
+        .migrate_with(&with_a_later_change(
+            "INSERT INTO change_log (transaction_id, version, how, changed_by, changed_at, document) SELECT transaction_id, version, how, changed_by, changed_at, document FROM change_log",
+        ))
+        .await;
+    storage.close().await;
+    assert_the_later_change_failed(
+        result,
+        "UNIQUE constraint failed: change_log.transaction_id, change_log.version",
+    );
+    assert_eq!(
+        schema_and_lines(&path).await,
+        before,
+        "the schema after the failed update"
+    );
+    assert!(
+        !tables(&path).await.contains(&String::from("change_log")),
+        "the history's table was left"
+    );
+    assert_eq!(versions(&path).await, vec![1, 2], "the bookkeeping");
+}
+
+/// The 0.2.0 book at this version, its history holding six lines: a key with a digit is refused by
+/// the named rule. A later change drops that rule and adds it again, wider, under the same name,
+/// and runs through the same update, inside its one transaction. Then the key with a digit is
+/// taken, a key with a capital letter is still refused by the rule's name, and the six lines are as
+/// they were.
+///
+/// Proves: SPEC decision 260: a later change drops a named CHECK of a table that holds rows and adds it again wider, through sqlx's migrator inside the outer transaction; a row the old rule refused is then taken and one the new rule refuses is refused
+#[tokio::test]
+async fn a_named_check_is_widened_inside_the_updates_transaction() {
+    let (_dir, path) = fixture_copy("0.2.0");
+    let storage = Storage::open(&path, &StorageOptions::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+    migrate(&storage).await;
+    let lines = |found: Vec<String>| -> Vec<String> {
+        found
+            .into_iter()
+            .filter(|row| row.contains(" at_update "))
+            .collect()
+    };
+    let before = lines(schema_and_lines(&path).await);
+    assert_eq!(before.len(), 6, "the lines before the later change");
+    assert_eq!(
+        try_how(&storage, "step_2").await,
+        Err(String::from(HOW_REFUSED)),
+        "a key with a digit before the later change"
+    );
+
+    let report = storage
+        .migrate_with(&with_a_later_change(
+            "ALTER TABLE change_log DROP CONSTRAINT change_log_how_is_a_key;
+             ALTER TABLE change_log ADD CONSTRAINT change_log_how_is_a_key CHECK (length(how) BETWEEN 1 AND 40 AND how NOT GLOB '*[^a-z0-9_]*');",
+        ))
+        .await
+        .unwrap_or_else(|error| panic!("the later change failed: {error}"));
+    assert_eq!(
+        report,
+        MigrationReport {
+            applied: 1,
+            schema_version: Some(LATER_CHANGE),
+        },
+        "the later change"
+    );
+    assert_eq!(
+        try_how(&storage, "step_2").await,
+        Ok(()),
+        "a key with a digit after the later change"
+    );
+    assert_eq!(
+        try_how(&storage, "Step").await,
+        Err(String::from(HOW_REFUSED)),
+        "a key with a capital letter after the later change"
+    );
+    storage.close().await;
+    assert_eq!(
+        lines(schema_and_lines(&path).await),
+        before,
+        "the lines after the later change"
+    );
+}
+
+/// The 0.2.0 book at this version: a later change drops the named rule and adds one, under the same
+/// name, that the six stored lines break. The change fails; the schema is as it was, the old rule
+/// in it and in force, the six lines are as they were, and the bookkeeping holds changes 1 to 3.
+///
+/// Proves: SPEC decisions 155 and 260: a later change whose added CHECK a stored row breaks fails, and the old rule, the rows and the version are as they were
+#[tokio::test]
+async fn a_changed_check_that_a_stored_row_breaks_rolls_everything_back() {
+    let (_dir, path) = fixture_copy("0.2.0");
+    let storage = Storage::open(&path, &StorageOptions::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+    migrate(&storage).await;
+    let before = schema_and_lines(&path).await;
+    assert!(
+        before.iter().any(|row| row.contains(" at_update ")),
+        "the history holds no line the new rule refuses"
+    );
+    let result = storage
+        .migrate_with(&with_a_later_change(
+            "ALTER TABLE change_log DROP CONSTRAINT change_log_how_is_a_key;
+             ALTER TABLE change_log ADD CONSTRAINT change_log_how_is_a_key CHECK (how IN ('created', 'edited', 'removed'));",
+        ))
+        .await;
+    assert_the_later_change_failed(result, "constraint failed");
+    assert_eq!(
+        try_how(&storage, "at_update").await,
+        Ok(()),
+        "a key the old rule takes and the new one refuses"
+    );
+    assert_eq!(
+        try_how(&storage, "step_2").await,
+        Err(String::from(HOW_REFUSED)),
+        "a key the old rule refuses"
+    );
+    storage.close().await;
+    assert_eq!(
+        schema_and_lines(&path).await,
+        before,
+        "the schema and the lines after the failed change"
+    );
+    assert_eq!(versions(&path).await, vec![1, 2, 3], "the bookkeeping");
 }
 
 /// A database at step 1 whose second change fails on a planted `accounts` table, with an older
@@ -984,9 +1207,9 @@ async fn the_mark_is_released_with_its_holder() {
     drop(third);
 }
 
-/// The dry run's read: a database at step 1 lists change 2, its version and the backups folder,
-/// an empty database lists every change and no backup, a database whose bookkeeping table holds
-/// no row lists every change and no backup either, a database at this version lists nothing;
+/// The dry run's read: a database at step 1 lists changes 2 and 3, its version and the backups
+/// folder, an empty database lists every change and no backup, a database whose bookkeeping table
+/// holds no row lists every change and no backup either, a database at this version lists nothing;
 /// none of the files changes by a byte, no side file appears beside a database, and no mark's
 /// file is created.
 ///
@@ -1005,8 +1228,8 @@ async fn what_waits_is_listed_and_nothing_changes() {
             database: path.clone(),
             empty: false,
             schema_version: Some(1),
-            expects: 2,
-            waiting: vec![2],
+            expects: 3,
+            waiting: vec![2, 3],
             backup_to: Some(backups(dir.path())),
         },
         "what waits at step 1"
@@ -1037,8 +1260,8 @@ async fn what_waits_is_listed_and_nothing_changes() {
             database: empty.db_path(),
             empty: true,
             schema_version: None,
-            expects: 2,
-            waiting: vec![1, 2],
+            expects: 3,
+            waiting: vec![1, 2, 3],
             backup_to: None,
         },
         "what waits in an empty database"
@@ -1070,8 +1293,8 @@ async fn what_waits_is_listed_and_nothing_changes() {
             database: rowless_path.clone(),
             empty: false,
             schema_version: None,
-            expects: 2,
-            waiting: vec![1, 2],
+            expects: 3,
+            waiting: vec![1, 2, 3],
             backup_to: None,
         },
         "what waits with a bookkeeping table without a row"
@@ -1214,7 +1437,7 @@ async fn an_empty_database_file_is_finished() {
         );
         assert_eq!(
             done.report.applied,
-            vec![1, 2],
+            vec![1, 2, 3],
             "the changes applied to the {label} file"
         );
         assert_eq!(done.report.backup, None, "a backup of the {label} file");
@@ -1224,7 +1447,7 @@ async fn an_empty_database_file_is_finished() {
         );
         assert_eq!(
             versions(&dir.db_path()).await,
-            vec![1, 2],
+            vec![1, 2, 3],
             "the {label} file's bookkeeping"
         );
     }
@@ -1259,8 +1482,8 @@ async fn a_missing_database_is_refused_when_nothing_may_be_created() {
 
 /// A database that carries change 9999: refused as newer before the database or a backup is
 /// written, the database's bytes unchanged and the mark's file the one file created; the
-/// refusal names the newest copy this version can open (step 2 preferred to a newer step 1,
-/// step 3 left out); with no backups folder, none is named and none is created.
+/// refusal names the newest copy this version can open (step 3 preferred to a newer step 2,
+/// step 4 left out); with no backups folder, none is named and none is created.
 ///
 /// Proves: decision 152, SPEC 10.3 Migrations row, ruling P5 (the database untouched, the mark's file the one file that may be created, the newest backup it can open named)
 #[tokio::test]
@@ -1276,9 +1499,9 @@ async fn a_newer_database_is_refused_before_anything_is_written() {
     std::fs::create_dir(&folder)
         .unwrap_or_else(|error| panic!("cannot create {}: {error}", folder.display()));
     let copies = [
-        "2026-10-01T00-00-00Z-pre-migrate-0002-to-0.3.0.sqlite",
-        "2026-11-01T00-00-00Z-pre-migrate-0001-to-0.2.0.sqlite",
-        "2026-11-15T00-00-00Z-pre-migrate-0003-to-0.4.0.sqlite",
+        "2026-10-01T00-00-00Z-pre-migrate-0003-to-0.4.0.sqlite",
+        "2026-11-01T00-00-00Z-pre-migrate-0002-to-0.3.0.sqlite",
+        "2026-11-15T00-00-00Z-pre-migrate-0004-to-0.5.0.sqlite",
     ];
     for name in copies {
         plant(&folder.join(name), name.as_bytes());
@@ -1293,7 +1516,7 @@ async fn a_newer_database_is_refused_before_anything_is_written() {
             ..
         } => {
             assert_eq!(version, 9999, "the change the database carries");
-            assert_eq!(latest, 2, "the last change this version knows");
+            assert_eq!(latest, 3, "the last change this version knows");
             assert_eq!(backup, Some(folder.join(copies[0])), "the copy named");
         }
         other => panic!("a newer database gave {other:?}, not Newer"),

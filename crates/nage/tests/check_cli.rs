@@ -19,7 +19,10 @@ use nage_core::users::NewUser;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection as _, SqliteConnection};
 
-use common::commands::{BOOK_NOT_CHECKED, NOTHING_TO_CHECK, check_passed, database_newer, refused};
+use common::commands::{
+    BOOK_NOT_CHECKED, NOTHING_TO_CHECK, book_behind_in, check_passed, database_newer,
+    record_planted, refused, schema_version,
+};
 use common::transcript::transcript;
 use common::{Finished, nage, run};
 
@@ -187,7 +190,7 @@ fn behind_lines(database: &str, version: i64) -> String {
     refused(
         BOOK_NOT_CHECKED,
         &format!(
-            "The database at {database} was left by an older version of Nage: it is at version {version}, and this Nage expects 2."
+            "The database at {database} was left by an older version of Nage: it is at version {version}, and this Nage expects 3."
         ),
         "Update it with nage migrate, or start the server, which updates it itself, then run nage check again.",
     )
@@ -214,7 +217,7 @@ fn check_reports_not_initialized_with_exit_0() {
     );
 }
 
-/// A set-up book passes every check: the sentence, the ten rules and the database, exit 0,
+/// A set-up book passes every check: the sentence, the eleven rules and the database, exit 0,
 /// nothing on stderr; the database is closed cleanly, no `-wal` or `-shm` file left beside it.
 ///
 /// Proves: W15 (check from the command line), decisions 97 and 157, decision 53 (a clean close).
@@ -322,8 +325,9 @@ fn check_refuses_a_missing_database_and_creates_nothing() {
 }
 
 /// A database at schema version 1 (a copy of the 0.1.0 fixture) is refused with three lines
-/// naming both versions, `nage migrate` and the server's start, exit 1, and is not migrated; a
-/// bookkeeping table without rows is behind at version 0.
+/// naming both versions, `nage migrate` and the server's start, exit 1, and is not migrated; so is
+/// a copy of the 0.2.0 book, one change behind; a bookkeeping table without rows is behind at
+/// version 0.
 ///
 /// Proves: decision 97 (check never migrates: a database behind this binary keeps its version).
 #[test]
@@ -353,6 +357,17 @@ fn check_refuses_a_database_behind_this_version_without_migrating_it() {
     });
     assert_eq!(version, 1, "check migrated the database");
 
+    // A book exactly one change behind, the 0.2.0 one, is refused alike.
+    let dir = TestDir::new();
+    book_behind_in(dir.path());
+    let out = check(dir.path(), &["--data-dir", "data"], &[]);
+    assert_refused(&out, &behind_lines(&printed(dir.path(), "data"), 2));
+    assert_eq!(
+        schema_version(dir.path()),
+        Some(2),
+        "check migrated the 0.2.0 book"
+    );
+
     // A database whose bookkeeping records no migration at all is behind at version 0.
     let dir = data_dir(true);
     exec(
@@ -363,7 +378,7 @@ fn check_refuses_a_database_behind_this_version_without_migrating_it() {
     assert_refused(&out, &behind_lines(&printed(dir.path(), "data"), 0));
 }
 
-/// A database recording a migration this binary does not carry (change 3, the next after this
+/// A database recording a migration this binary does not carry (change 4, the next after this
 /// version's) is refused as written by a newer Nage, with three lines naming the change it carries
 /// and the last this version knows, each in four digits, in the sentence every command shares,
 /// exit 1.
@@ -375,11 +390,11 @@ fn check_refuses_a_database_written_by_a_newer_nage() {
     exec(
         &dir.path().join("data").join("nage.sqlite"),
         &[
-            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (3, 'from the future', 1, X'00', 0)",
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (4, 'from the future', 1, X'00', 0)",
         ],
     );
     let out = check(dir.path(), &["--data-dir", "data"], &[]);
-    assert_refused(&out, &database_newer(BOOK_NOT_CHECKED, 3));
+    assert_refused(&out, &database_newer(BOOK_NOT_CHECKED, 4));
 }
 
 /// The data directory comes from `--data-dir`, else `NAGE_DATA_DIR`, else `./data` relative to
@@ -419,7 +434,8 @@ fn check_reads_the_data_dir_from_the_flag_the_variable_and_the_default() {
 /// prints every line whole, word for word as nage-core writes it: the INV-10, INV-13 and FK
 /// lines under a bare `Why:`, after the count of problems, then what now; exit 1, nothing on
 /// stdout. A book that breaks exactly one rule (only the second opening balance) is counted as
-/// "1 problem was found", its line pinned whole, exit 1.
+/// "1 problem was found", its line pinned whole, exit 1. Each planted entry has its history line,
+/// so that no line but the planted faults' is printed.
 ///
 /// Proves: decision 97 (every INV and FK line printed whole), inherited gap s5-final-cli-r2-3
 #[test]
@@ -441,8 +457,9 @@ fn check_lines_are_pinned_whole() {
     statements.extend_from_slice(&groceries);
     statements.extend_from_slice(&opening);
     statements.extend_from_slice(&opening);
-    statements.push("DELETE FROM accounts WHERE name = 'Groceries'");
     exec(&path, &statements);
+    record_planted(&path, &[1, 2, 3]);
+    exec(&path, &["DELETE FROM accounts WHERE name = 'Groceries'"]);
     let out = check(dir.path(), &["--data-dir", "data"], &[]);
     assert_refused(
         &out,
@@ -456,10 +473,12 @@ fn check_lines_are_pinned_whole() {
     // A book that breaks exactly one rule: a second opening balance on Assets:Checking. One
     // problem is counted in the singular, and the book does not pass.
     let dir = data_dir(true);
+    let path = dir.path().join("data").join("nage.sqlite");
     let mut statements: Vec<&str> = Vec::new();
     statements.extend_from_slice(&opening);
     statements.extend_from_slice(&opening);
-    exec(&dir.path().join("data").join("nage.sqlite"), &statements);
+    exec(&path, &statements);
+    record_planted(&path, &[1, 2]);
     let out = check(dir.path(), &["--data-dir", "data"], &[]);
     assert_refused(
         &out,

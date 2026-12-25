@@ -1,10 +1,10 @@
 //! The schema of migration 0002 (decision 92; the Schema halves of INV-2, INV-6, INV-9, INV-10
 //! and INV-26): what the `users`, `sessions`, `accounts`, `transactions` and `postings` tables
 //! accept and refuse, the kind triggers, the unique indexes, the restrict rule of every foreign
-//! key, the ids that are never reused and the shape of the whole schema. Every row is written
-//! with unchecked SQL assembled from test constants through `Storage::begin_write`, as decision
-//! 57 allows for schema tests, inside transactions that are rolled back, so no test leaves a row
-//! behind.
+//! key, the ids that are never reused and the shape of the tables but `postings`, whose shape
+//! `schema_0003.rs` holds with that of the whole schema. Every row is written with unchecked SQL
+//! assembled from test constants through `Storage::begin_write`, as decision 57 allows for schema
+//! tests, inside transactions that are rolled back, so no test leaves a row behind.
 
 mod common;
 
@@ -580,14 +580,14 @@ async fn assert_index_columns(tx: &mut WriteTransaction, index: &str, expected: 
     assert_eq!(found, expected, "the columns of the index {index}");
 }
 
-/// Migration 0002 leaves exactly the recorded schema (decision 92): `sqlite_schema` holds the
-/// six tables, the eight named indexes and the three triggers and nothing else beside SQLite's
-/// own `sqlite_*` entries and sqlx's bookkeeping table; `sqlite_sequence` exists, the mark of
-/// the two AUTOINCREMENT tables; each of the five new tables has exactly the recorded columns
-/// with their type, NOT NULL and primary key and no default; each foreign key names its target
-/// column with `ON DELETE RESTRICT`; each index has its recorded columns, uniqueness and
-/// partiality, and the three partial indexes keep their WHERE clauses (pinned as text, since
-/// no pragma shows them).
+/// The tables of migration 0002 have the recorded shape (decision 92): `sqlite_sequence` exists,
+/// the mark of the two AUTOINCREMENT tables; `users`, `sessions`, `accounts` and `transactions`
+/// have exactly the recorded columns with their type, NOT NULL and primary key and no default;
+/// each of their foreign keys names its target column with `ON DELETE RESTRICT`; each of their
+/// indexes has its recorded columns, uniqueness and partiality, and the three partial indexes keep
+/// their WHERE clauses (pinned as text, since no pragma shows them). `postings`, which migration
+/// 0003 gave columns and indexes, and the exact objects of the whole database are held by
+/// `schema_0003.rs`.
 ///
 /// Proves: decision 92, INV-26 (schema half).
 #[tokio::test]
@@ -596,35 +596,6 @@ async fn migration_0002_has_the_recorded_shape() {
     let label = "the shape of the schema";
     let mut tx = begin(&storage, label).await;
 
-    let objects = texts(
-        &mut tx,
-        "SELECT type || ' ' || name || ' ' || tbl_name FROM sqlite_schema \
-         WHERE name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY type, name",
-    )
-    .await;
-    assert_eq!(
-        objects,
-        [
-            "index accounts_parent_name_folded accounts",
-            "index accounts_root_name_folded accounts",
-            "index accounts_system_key accounts",
-            "index postings_account_transaction postings",
-            "index sessions_token_hash sessions",
-            "index transactions_date_id transactions",
-            "index transactions_live_date_id transactions",
-            "index users_username_folded users",
-            "table accounts accounts",
-            "table book book",
-            "table postings postings",
-            "table sessions sessions",
-            "table transactions transactions",
-            "table users users",
-            "trigger accounts_kind_matches_parent_on_insert accounts",
-            "trigger accounts_kind_matches_parent_on_move accounts",
-            "trigger accounts_kind_never_changes accounts",
-        ],
-        "the schema objects (type, name, table) of the migrated database"
-    );
     let sequences = integer(
         &mut tx,
         "SELECT count(*) FROM sqlite_schema WHERE name = 'sqlite_sequence'",
@@ -703,17 +674,6 @@ async fn migration_0002_has_the_recorded_shape() {
         ],
     )
     .await;
-    assert_columns(
-        &mut tx,
-        "postings",
-        &[
-            "id INTEGER 0 1",
-            "transaction_id INTEGER 1 0",
-            "account_id INTEGER 1 0",
-            "amount INTEGER 1 0",
-        ],
-    )
-    .await;
 
     assert_foreign_keys(
         &mut tx,
@@ -747,15 +707,6 @@ async fn migration_0002_has_the_recorded_shape() {
         ],
     )
     .await;
-    assert_foreign_keys(
-        &mut tx,
-        "postings",
-        &[
-            "account_id -> accounts.id RESTRICT",
-            "transaction_id -> transactions.id RESTRICT",
-        ],
-    )
-    .await;
 
     assert_indexes(&mut tx, "users", &["users_username_folded 1 c 0"]).await;
     assert_indexes(&mut tx, "sessions", &["sessions_token_hash 1 c 0"]).await;
@@ -778,7 +729,6 @@ async fn migration_0002_has_the_recorded_shape() {
         ],
     )
     .await;
-    assert_indexes(&mut tx, "postings", &["postings_account_transaction 0 c 0"]).await;
     assert_index_columns(&mut tx, "users_username_folded", &["username_folded"]).await;
     assert_index_columns(&mut tx, "sessions_token_hash", &["token_hash"]).await;
     assert_index_columns(
@@ -791,16 +741,10 @@ async fn migration_0002_has_the_recorded_shape() {
     assert_index_columns(&mut tx, "accounts_system_key", &["system_key"]).await;
     assert_index_columns(&mut tx, "transactions_date_id", &["date", "id"]).await;
     assert_index_columns(&mut tx, "transactions_live_date_id", &["date", "id"]).await;
-    assert_index_columns(
-        &mut tx,
-        "postings_account_transaction",
-        &["account_id", "transaction_id"],
-    )
-    .await;
 
     let partial = texts(
         &mut tx,
-        "SELECT name || ': ' || sql FROM sqlite_schema WHERE type = 'index' AND sql LIKE '% WHERE %' ORDER BY name",
+        "SELECT name || ': ' || sql FROM sqlite_schema WHERE type = 'index' AND tbl_name IN ('users', 'sessions', 'accounts', 'transactions') AND sql LIKE '% WHERE %' ORDER BY name",
     )
     .await;
     assert_eq!(

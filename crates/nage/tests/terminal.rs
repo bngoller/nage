@@ -516,11 +516,12 @@ type InitCase<'a> = (&'a str, (TestDir, bool), Vec<&'static str>, Input<'a>, i32
 /// accounts (the database then holding the book and its admin), and every refusal: a book already
 /// set up, no currency (exit 2), a currency in small letters, an empty username (the core's
 /// refusal in the terminal's own words, naming the option), a short password, nothing on standard
-/// input, standard input that is not text, no terminal (exit 2), a database behind this version
-/// and one a newer Nage wrote. A refusal in a fresh working directory creates nothing, not even the
-/// data folder. A username with a colon is refused, as the set-up page refuses it. The
-/// empty database a cut-off init left (a zero-byte file) is finished and set up; a password that
-/// is refused there leaves the file exactly as it was, still empty, no side file beside it.
+/// input, standard input that is not text, no terminal (exit 2), a database two changes behind this
+/// version, one a single change behind (the 0.2.0 book) and one a newer Nage wrote. A refusal in a
+/// fresh working directory creates nothing, not even the data folder. A username with a colon is
+/// refused, as the set-up page refuses it. The empty database a cut-off init left (a zero-byte
+/// file) is finished and set up; a password that is refused there leaves the file exactly as it
+/// was, still empty, no side file beside it.
 ///
 /// Proves: decisions 150 and 157 (every state of nage init, the core's refusals in the terminal's own words; ruling P8), decision 200 (a colon refused in a username)
 #[test]
@@ -529,6 +530,8 @@ fn init_reads_as_its_transcripts() {
     let stdin = init_words(&["--password-stdin"]);
     let fed = Input::File(PASSWORD_TXT, password.as_slice());
     let fresh = || (TestDir::new(), true);
+    let one_behind = TestDir::new();
+    commands::book_behind_in(one_behind.path());
     let cases: Vec<InitCase<'_>> = vec![
         ("init_done", fresh(), stdin.clone(), fed, 0),
         (
@@ -597,6 +600,13 @@ fn init_reads_as_its_transcripts() {
         (
             "init_database_behind",
             (commands::behind(), false),
+            stdin.clone(),
+            fed,
+            1,
+        ),
+        (
+            "init_database_one_behind",
+            (one_behind, false),
             stdin.clone(),
             fed,
             1,
@@ -972,7 +982,8 @@ fn plant(path: &Path, statements: &[&str]) {
 
 /// A working directory whose book breaks two rules: Assets:Checking carries a second opening
 /// balance, and the account Groceries was deleted under a posting with foreign keys off. The
-/// posting on Groceries is written through the core; the corruption is planted.
+/// posting on Groceries is written through the core; the corruption is planted, each planted entry
+/// with its history line.
 fn broken_book() -> TestDir {
     let (dir, initialized) = commands::set_up();
     block_on(async {
@@ -1032,8 +1043,13 @@ fn broken_book() -> TestDir {
     let mut statements: Vec<&str> = Vec::new();
     statements.extend_from_slice(&opening);
     statements.extend_from_slice(&opening);
-    statements.push("DELETE FROM accounts WHERE name = 'Groceries'");
-    plant(&commands::database(dir.path()), &statements);
+    let database = commands::database(dir.path());
+    plant(&database, &statements);
+    commands::record_planted(&database, &[2, 3]);
+    plant(
+        &database,
+        &["DELETE FROM accounts WHERE name = 'Groceries'"],
+    );
     dir
 }
 
@@ -1049,7 +1065,27 @@ fn one_problem_book() -> TestDir {
     let mut statements: Vec<&str> = Vec::new();
     statements.extend_from_slice(&opening);
     statements.extend_from_slice(&opening);
-    plant(&commands::database(dir.path()), &statements);
+    let database = commands::database(dir.path());
+    plant(&database, &statements);
+    commands::record_planted(&database, &[1, 2]);
+    dir
+}
+
+/// A working directory whose book, the 0.2.0 one updated through the core, passed the check and
+/// then lost one history line: that of the entry with the lowest number.
+fn book_without_a_history_line() -> TestDir {
+    let dir = TestDir::new();
+    commands::book_behind_in(dir.path());
+    block_on(async {
+        let storage = commands::open(dir.path()).await;
+        test_support::migrate(&storage).await;
+        storage.close().await;
+    });
+    commands::assert_check_ok(dir.path());
+    plant(
+        &commands::database(dir.path()),
+        &["DELETE FROM change_log WHERE transaction_id = (SELECT min(id) FROM transactions)"],
+    );
     dir
 }
 
@@ -1101,6 +1137,21 @@ fn check_reads_as_its_transcripts() {
         }
         insta::assert_snapshot!(name, transcript);
     }
+}
+
+/// `nage check` on a book whose entries are older than the history, the 0.2.0 one after its update:
+/// it passes, and once the history line of one entry is taken out by hand it is one problem, exit
+/// 1, its line naming the rule, the entry and the version without a line.
+///
+/// Proves: INV-29, SPEC decisions 284 and 287: nage check on the updated 0.2.0 book with one history line taken out reads as the snapshot check_no_history_line and exits 1
+#[test]
+fn check_reports_a_missing_history_line() {
+    let dir = book_without_a_history_line();
+    let args = ["check", "--data-dir", "DATA"];
+    let (out, transcript) = transcribed(&dir, &words(&dir, &args), Input::Nothing);
+    assert_exit(&out, 1);
+    assert_streams(&out);
+    insta::assert_snapshot!("check_no_history_line", transcript);
 }
 
 /// Leaves a database of one page and no table at `path`, as a set-up cut off after the open

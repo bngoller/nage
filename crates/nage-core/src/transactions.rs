@@ -6,14 +6,17 @@
 //! `opening_balance`. Every write takes the caller's write transaction, the acting user and the
 //! instant, reads the book's minor digits (they format the amounts its refusals name), decides
 //! every refusal before its first write, and refuses with a message that says what was refused,
-//! why and what to do instead (decision 102). The core reads no clock: the opening-balance
-//! create and edit are handed today's date.
+//! why and what to do instead (decision 102). A write that makes or changes an entry leaves one
+//! history line, written last in the same database transaction ([`crate::change_log`], decisions
+//! 243 and 283); an edit that changes nothing leaves none. The core reads no clock: the
+//! opening-balance create and edit are handed today's date.
 
 use std::fmt;
 use std::str::FromStr;
 
 use crate::accounts::{AccountError, AccountId, Kind};
 use crate::book::BookError;
+use crate::change_log::{self, How};
 use crate::date::{Date, DateError};
 use crate::money::{MinorDigits, Money, ParseMoneyError};
 use crate::storage::WriteTransaction;
@@ -448,6 +451,7 @@ pub async fn edit_opening_balance(
     )
     .execute(&mut **tx)
     .await?;
+    change_log::record(tx, edit.id, How::Edited).await?;
     reread(tx, account.id).await
 }
 
@@ -496,6 +500,7 @@ pub async fn remove_opening_balance(
     )
     .execute(&mut **tx)
     .await?;
+    change_log::record(tx, id, How::Removed).await?;
     Ok(reload(tx, id).await?)
 }
 
@@ -841,8 +846,8 @@ async fn book_digits(conn: &mut sqlx::SqliteConnection) -> Result<Option<MinorDi
 
 /// Writes a transaction of `origin` dated `date` by `by` at `now`, then `postings` in the order
 /// given, so that their ids rise in that order (decision 99): payee and memo the empty string,
-/// version 1, the updated pair equal to the created pair, no deleted pair. The one insert of
-/// both creates, which have decided every refusal before they call it; only
+/// version 1, the updated pair equal to the created pair, no deleted pair; then its history line
+/// (decision 283). The one insert of both creates, which have decided every refusal before they call it; only
 /// [`create_opening_balance`] passes the origin `opening_balance`.
 async fn insert(
     tx: &mut WriteTransaction,
@@ -873,6 +878,7 @@ async fn insert(
         .execute(&mut **tx)
         .await?;
     }
+    change_log::record(tx, id, How::Created).await?;
     Ok(id)
 }
 

@@ -5,7 +5,7 @@ expression: transcript
 $ nage migrate --data-dir /srv/nage/data
 [stdout]
 Success: The database is already up to date; nothing was changed.
-  Database version: 2
+  Database version: 3
   Check: the book passed every check
 [stderr]
 [exit] 0

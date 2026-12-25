@@ -320,19 +320,19 @@ async fn busy_errors_report_their_cause() {
     a.close().await;
 }
 
-/// The first `migrate` on a fresh file applies both migrations and reports schema version 2;
+/// The first `migrate` on a fresh file applies every migration and reports schema version 3;
 /// a second applies nothing and reports the same version.
 ///
 /// Proves: SPEC 5.5, decision 54.
 #[tokio::test]
-async fn migrate_applies_both_migrations_once() {
+async fn migrate_applies_every_migration_once() {
     let (_dir, storage) = open_fresh().await;
     let first = migrate(&storage).await;
     assert_eq!(
         first,
         MigrationReport {
-            applied: 2,
-            schema_version: Some(2),
+            applied: 3,
+            schema_version: Some(3),
         },
         "the first migrate on a fresh database"
     );
@@ -341,7 +341,7 @@ async fn migrate_applies_both_migrations_once() {
         second,
         MigrationReport {
             applied: 0,
-            schema_version: Some(2),
+            schema_version: Some(3),
         },
         "the second migrate on the same database"
     );

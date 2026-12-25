@@ -15,6 +15,9 @@ test-support = ["dep:tempfile", "dep:proptest"]
 argon2.workspace = true
 jiff.workspace = true
 proptest = { workspace = true, optional = true }
+# The documents of the history, read back into the core's own types (SPEC decision 283).
+serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 tempfile = { workspace = true, optional = true }
 unicode-normalization.workspace = true

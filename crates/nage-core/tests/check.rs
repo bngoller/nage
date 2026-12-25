@@ -6,17 +6,23 @@
 //! check constraints ignored or a trigger dropped where the schema would refuse the corruption;
 //! decision 98), and the foreign-key line. The sound transactions beside the corruptions are
 //! written by `create_transaction` and `create_opening_balance` (decision 104); the deleted
-//! ones are still planted, until the soft delete of milestone 4 slice 2.
+//! ones are still planted, until the soft delete of milestone 4 slice 2. A planted entry has its
+//! history line, unless the missing line is what a test proves (decision 284).
 
 mod common;
 
 use nage_core::accounts::{NewAccount, create_account};
 use nage_core::check::{self, Invariant, Outcome, Violation};
-use nage_core::test_support::open_migrated;
+use nage_core::storage::{Storage, StorageOptions};
+use nage_core::test_support::{fixture_copy, migrate, open_migrated};
+use nage_core::transactions::{
+    OpeningBalanceEdit, TransactionId, edit_opening_balance, remove_opening_balance,
+};
 
 use common::{
-    LATER_TEXT, NOW_TEXT, account_named, begin, check_report, commit, corrupt, insert_transaction,
-    labels, later, now, open_balance, post, reader, seeded,
+    LATER_TEXT, NOW_TEXT, account_named, begin, check_report, commit, corrupt, exec,
+    insert_transaction, insert_unlogged, labels, later, money, now, open_balance, post,
+    raw_connection, reader, seeded, today,
 };
 
 /// Asserts that `report` holds exactly the labels `expected`, in order, and that each detail
@@ -42,7 +48,7 @@ fn assert_violations(report: &check::Report, expected: &[(&str, &str)]) {
     }
 }
 
-/// A fresh, migrated database has no book row: the report is `NotInitialized`, knows ten
+/// A fresh, migrated database has no book row: the report is `NotInitialized`, knows eleven
 /// invariants, holds no violation and counts as sound (the binary words it, decision 157).
 ///
 /// Proves: SPEC 5.2 ("not initialized" on a database with no book row), decision 97.
@@ -51,14 +57,14 @@ async fn a_fresh_database_is_not_initialized() {
     let (_dir, storage) = open_migrated().await;
     let report = check_report(&storage).await;
     assert_eq!(report.outcome, Outcome::NotInitialized);
-    assert_eq!(report.invariants, 10);
+    assert_eq!(report.invariants, 11);
     assert!(report.violations().is_empty());
     assert!(report.is_sound());
     storage.close().await;
 }
 
 /// The standard setup, with and without the starter chart, passes every invariant: the outcome
-/// is `Checked` with no violation, the report counts as sound and knows ten invariants; the run
+/// is `Checked` with no violation, the report counts as sound and knows eleven invariants; the run
 /// also works inside a write transaction, where it sees that transaction's own rows.
 ///
 /// Proves: W15 (check over a sound book), INV-8, INV-11 (the system accounts as setup writes
@@ -76,7 +82,7 @@ async fn a_sound_chart_reports_nothing() {
             "starter chart {starter_chart}"
         );
         assert!(report.is_sound());
-        assert_eq!(report.invariants, 10);
+        assert_eq!(report.invariants, 11);
         let mut tx = begin(&storage, "an uncommitted corruption").await;
         sqlx::query("UPDATE accounts SET name = 'Food:Fruit', name_folded = 'food:fruit' WHERE system_key = 'uncategorized'")
             .execute(&mut *tx)
@@ -883,9 +889,12 @@ async fn inv13_finds_broken_opening_balances() {
 
 /// INV-26: a second user without a creator is reported although it is an admin like the first
 /// (the first admin, the lowest id, is not), and so are an account and a transaction whose
-/// stamps name no user (planted with foreign keys off), which the foreign-key line reports too.
+/// stamps name no user (planted with foreign keys off), which the foreign-key line reports too. The
+/// transaction's last change names nobody, so no history line can stand for it and INV-29 reports
+/// it as well.
 ///
-/// Proves: INV-26 (Check half), decision 97 (the first admin is the lowest id; the `FK` line).
+/// Proves: INV-26 (Check half), decision 97 (the first admin is the lowest id; the `FK` line),
+/// decision 284 (an entry whose last change names nobody has INV-29's line beside INV-26's).
 #[tokio::test]
 async fn inv26_finds_creator_less_users_and_dangling_stamps() {
     let (dir, storage, _initialized) = seeded(false).await;
@@ -913,6 +922,7 @@ async fn inv26_finds_creator_less_users_and_dangling_stamps() {
             ("INV-26", "user 2"),
             ("INV-26", "Uncategorized"),
             ("INV-26", "transaction 1"),
+            ("INV-29", "transaction 1: no history line for version 1"),
             ("FK", "accounts row"),
             ("FK", "transactions row 1"),
             ("FK", "transactions row 1"),
@@ -1337,8 +1347,315 @@ async fn the_foreign_key_line_names_the_dangling_row() {
     storage.close().await;
 }
 
+/// The lines of `report`, whole.
+fn printed(report: &check::Report) -> Vec<String> {
+    report
+        .violations()
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// A book with the starter chart and three entries made through the core, by the admin: entry 1 a
+/// paycheck, entry 2 an opening balance on Savings changed once (version 2), entry 3 one on Cash
+/// changed and then removed (version 3). Each of its versions has its history line.
+async fn three_entries() -> (nage_core::test_support::TestDir, Storage) {
+    let (dir, storage, initialized) = seeded(true).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "three entries").await;
+    let checking = account_named(&mut tx, "Assets:Checking").await;
+    let salary = account_named(&mut tx, "Income:Salary").await;
+    let paycheck = post(
+        &mut tx,
+        admin,
+        now(),
+        "2026-01-01",
+        &[(checking, 10), (salary, -10)],
+    )
+    .await;
+    assert_eq!(paycheck.id, TransactionId(1), "the paycheck's number");
+    for (name, number) in [("Assets:Savings", 2), ("Assets:Cash", 3)] {
+        let account = account_named(&mut tx, name).await;
+        let saved = open_balance(&mut tx, admin, now(), account, "2025-12-31", 500).await;
+        assert_eq!(saved.id, TransactionId(number), "the number of {name}'s");
+        let edit = OpeningBalanceEdit {
+            id: saved.id,
+            expected_version: 1,
+            date: saved.date,
+            amount: money(600),
+        };
+        edit_opening_balance(&mut tx, admin, later(), today(), &edit)
+            .await
+            .unwrap_or_else(|error| panic!("cannot change {name}'s opening balance: {error}"));
+    }
+    remove_opening_balance(&mut tx, admin, later(), TransactionId(3), 2)
+        .await
+        .unwrap_or_else(|error| panic!("cannot remove Cash's opening balance: {error}"));
+    commit(tx, "three entries").await;
+    (dir, storage)
+}
+
+/// INV-29: beside three entries with their lines, one planted by raw SQL without a line: one line,
+/// for that entry alone, letter for letter.
+///
+/// Proves: INV-29, SPEC decision 284: an entry planted without a line is reported once, the line letter for letter
+#[tokio::test]
+async fn inv29_an_entry_without_a_line_is_reported() {
+    let (_dir, storage) = three_entries().await;
+    let mut tx = begin(&storage, "an entry without a line").await;
+    let checking = account_named(&mut tx, "Assets:Checking").await;
+    let salary = account_named(&mut tx, "Income:Salary").await;
+    let planted = insert_unlogged(
+        &mut tx,
+        "2026-01-02",
+        "manual",
+        false,
+        NOW_TEXT,
+        &[(checking, 5), (salary, -5)],
+    )
+    .await;
+    assert_eq!(planted, 4, "the planted entry's number");
+    commit(tx, "an entry without a line").await;
+    let report = check_report(&storage).await;
+    assert_eq!(
+        printed(&report),
+        ["INV-29 transaction 4: no history line for version 1"]
+    );
+    assert_eq!(report.violations()[0].invariant, Some(Invariant::Inv29));
+    assert!(!report.is_sound());
+    storage.close().await;
+}
+
+/// INV-29: an entry with the lines of its versions 1 and 2, its version then raised to 4 by raw SQL:
+/// reported once, with its current version, and nothing said of version 3. The same entry at version
+/// 2 with a line for version 3 and none for version 2: a line of a later version is not its line, so
+/// version 2 is reported. And on the 0.2.0 book after its update, whose entries have the update's
+/// first lines: an entry raised past its line and one whose first line is emptied are reported like
+/// any other.
+///
+/// Proves: INV-29, SPEC decision 284: an entry whose lines stop before its current version is reported with the current version
+#[tokio::test]
+async fn inv29_an_entry_with_a_line_for_an_older_version_only_is_reported() {
+    let (dir, storage) = three_entries().await;
+    corrupt(
+        &dir.db_path(),
+        false,
+        &["UPDATE transactions SET version = 4 WHERE id = 2"],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_eq!(
+        printed(&report),
+        ["INV-29 transaction 2: no history line for version 4"]
+    );
+    corrupt(
+        &dir.db_path(),
+        false,
+        &[
+            "UPDATE transactions SET version = 2 WHERE id = 2",
+            "UPDATE change_log SET version = 3 WHERE transaction_id = 2 AND version = 2",
+        ],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_eq!(
+        printed(&report),
+        ["INV-29 transaction 2: no history line for version 2"],
+        "a line for a later version only"
+    );
+    storage.close().await;
+
+    let (_dir, path) = fixture_copy("0.2.0");
+    let storage = Storage::open(&path, &StorageOptions::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+    migrate(&storage).await;
+    let report = check_report(&storage).await;
+    assert_eq!(printed(&report), [""; 0], "the updated book");
+    corrupt(
+        &path,
+        false,
+        &[
+            "UPDATE transactions SET version = 2 WHERE id = 4",
+            "UPDATE change_log SET document = NULL WHERE transaction_id = 5",
+        ],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_eq!(
+        printed(&report),
+        [
+            "INV-29 transaction 4: no history line for version 2",
+            "INV-29 transaction 5: the history line for version 1 is empty"
+        ],
+        "entries older than the history"
+    );
+    storage.close().await;
+}
+
+/// INV-29: an entry whose line for its current version, 4, stands without a document, its older line
+/// whole: one line in the words of an empty line, the entry's number and the version each in its
+/// place.
+///
+/// Proves: INV-29, SPEC decision 284: a line for the current version without a document is reported with its own sentence, the history line for version N is empty, letter for letter, and not as a missing line
+#[tokio::test]
+async fn inv29_an_entry_whose_line_has_no_document_is_reported() {
+    let (dir, storage) = three_entries().await;
+    corrupt(
+        &dir.db_path(),
+        false,
+        &[
+            "UPDATE transactions SET version = 4 WHERE id = 2",
+            "UPDATE change_log SET version = 4, document = NULL WHERE transaction_id = 2 AND version = 2",
+        ],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_eq!(
+        printed(&report),
+        ["INV-29 transaction 2: the history line for version 4 is empty"]
+    );
+    storage.close().await;
+}
+
+/// INV-29: a removed entry whose removal has no line, and then an empty one: reported like a live
+/// one, although its earlier versions have theirs.
+///
+/// Proves: INV-29, SPEC decision 284: no exemption for a removed entry
+#[tokio::test]
+async fn inv29_a_removed_entry_without_a_line_is_reported() {
+    let (dir, storage) = three_entries().await;
+    for (statement, line) in [
+        (
+            "UPDATE change_log SET document = NULL WHERE transaction_id = 3 AND version = 3",
+            "INV-29 transaction 3: the history line for version 3 is empty",
+        ),
+        (
+            "DELETE FROM change_log WHERE transaction_id = 3 AND version = 3",
+            "INV-29 transaction 3: no history line for version 3",
+        ),
+    ] {
+        corrupt(&dir.db_path(), false, &[statement]).await;
+        let report = check_report(&storage).await;
+        assert_eq!(printed(&report), [line], "after `{statement}`");
+    }
+    storage.close().await;
+}
+
+/// INV-29: two entries of three without their lines, first both missing, then the lower one's empty,
+/// then the higher one's: two lines each time, the lower number first, whichever sentence each
+/// has, also when SQLite answers a question that names no order backwards.
+///
+/// Proves: INV-29, SPEC decision 284: one line for each entry, in the order of the entries' numbers
+#[tokio::test]
+async fn inv29_two_entries_give_two_lines_in_the_order_of_their_numbers() {
+    let empty = "UPDATE change_log SET document = NULL WHERE transaction_id";
+    let missing = "DELETE FROM change_log WHERE transaction_id";
+    for (first, third) in [(missing, missing), (empty, missing), (missing, empty)] {
+        let (dir, storage) = three_entries().await;
+        corrupt(
+            &dir.db_path(),
+            false,
+            &[&format!("{first} = 1"), &format!("{third} = 3")],
+        )
+        .await;
+        let words = |statement: &str, version: i64| {
+            if statement == empty {
+                format!("the history line for version {version} is empty")
+            } else {
+                format!("no history line for version {version}")
+            }
+        };
+        let expected = [
+            format!("INV-29 transaction 1: {}", words(first, 1)),
+            format!("INV-29 transaction 3: {}", words(third, 3)),
+        ];
+        let report = check_report(&storage).await;
+        assert_eq!(printed(&report), expected);
+
+        let mut conn = raw_connection(&dir.db_path(), true).await;
+        exec(&mut conn, &["PRAGMA reverse_unordered_selects = ON"]).await;
+        let backwards = check::run(&mut conn)
+            .await
+            .unwrap_or_else(|error| panic!("the check read backwards failed: {error}"));
+        assert_eq!(printed(&backwards), expected, "read backwards");
+        drop(conn);
+        storage.close().await;
+    }
+}
+
+/// INV-29: the three entries with every line pass; and they still do with an older version's line
+/// taken out, another's left empty, and lines of entries that are gone, one with a document and one
+/// without. The check leaves the history as it found it.
+///
+/// Proves: INV-29, SPEC decision 284: a book in order gives no line, and neither does a missing line of an older version or a line whose entry is gone
+#[tokio::test]
+async fn inv29_asks_nothing_about_older_versions_or_entries_that_are_gone() {
+    let (dir, storage) = three_entries().await;
+    let report = check_report(&storage).await;
+    assert_eq!(printed(&report), [""; 0], "the book in order");
+    corrupt(
+        &dir.db_path(),
+        false,
+        &[
+            "DELETE FROM change_log WHERE transaction_id = 2 AND version = 1",
+            "UPDATE change_log SET document = NULL WHERE transaction_id = 3 AND version = 1",
+            &format!("INSERT INTO change_log (transaction_id, version, how, changed_by, changed_at, document) VALUES (98, 1, 'created', 1, '{NOW_TEXT}', '{{}}'), (99, 1, 'removed', 1, '{NOW_TEXT}', NULL)"),
+        ],
+    )
+    .await;
+    let mut conn = reader(&storage).await;
+    let count = "SELECT COUNT(*), COUNT(document) FROM change_log";
+    let before: (i64, i64) = sqlx::query_as(count)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap_or_else(|error| panic!("cannot count the lines: {error}"));
+    assert_eq!(before, (7, 5), "the lines planted");
+    let report = check_report(&storage).await;
+    assert_eq!(printed(&report), [""; 0], "the book with those lines");
+    assert!(report.is_sound());
+    let after: (i64, i64) = sqlx::query_as(count)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap_or_else(|error| panic!("cannot count the lines: {error}"));
+    assert_eq!(after, before, "the lines after the check");
+    drop(conn);
+    storage.close().await;
+}
+
+/// INV-29 is the last of the eleven rules: an account whose last change names nobody (INV-26 and a
+/// foreign-key line) beside an entry without its line give three lines, INV-29's in the middle.
+///
+/// Proves: INV-29, SPEC decision 284: the eleventh and last rule of the check, its lines after INV-26's and before SQLite's foreign-key lines
+#[tokio::test]
+async fn inv29_stands_after_inv26_and_before_the_foreign_key_lines() {
+    let (dir, storage) = three_entries().await;
+    corrupt(
+        &dir.db_path(),
+        true,
+        &[
+            "DELETE FROM change_log WHERE transaction_id = 1",
+            "UPDATE accounts SET updated_by = 99 WHERE system_key = 'uncategorized'",
+        ],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_violations(
+        &report,
+        &[
+            ("INV-26", "Uncategorized"),
+            ("INV-29", "transaction 1: no history line for version 1"),
+            ("FK", "accounts row"),
+        ],
+    );
+    assert_eq!(report.invariants, 11, "the rules the check counts");
+    assert_eq!(Invariant::ALL.len(), 11, "the rules");
+    assert_eq!(Invariant::ALL.last(), Some(&Invariant::Inv29));
+    storage.close().await;
+}
+
 /// The invariants print their ids, a violation prints as `<id> <detail>`, and the labels of the
-/// ten invariants are SPEC 9's.
+/// eleven invariants are SPEC 9's.
 ///
 /// Proves: W15 (violations by id), decision 97.
 #[test]
@@ -1347,7 +1664,7 @@ fn violations_print_by_id() {
         Invariant::ALL.map(Invariant::id),
         [
             "INV-1", "INV-2", "INV-4", "INV-8", "INV-9", "INV-10", "INV-11", "INV-12", "INV-13",
-            "INV-26"
+            "INV-26", "INV-29"
         ]
     );
     let violation = Violation {

@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: i64\", profile_id AS \"profile_id: i64\", account_id AS \"account_id!: i64\", selector_value AS \"selector_value: String\", file_name AS \"file_name!: String\", file_sha256 AS \"file_sha256!: String\", header AS \"header: String\", config_fingerprint_hash AS \"config_fingerprint_hash: String\", min_date AS \"min_date: String\", max_date AS \"max_date: String\", row_count AS \"row_count: i64\", imported_by AS \"imported_by!: i64\", imported_at AS \"imported_at!: String\" FROM imports ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "profile_id: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "profile_id"
+          }
+        }
+      },
+      {
+        "name": "account_id!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "name": "selector_value: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "selector_value"
+          }
+        }
+      },
+      {
+        "name": "file_name!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "file_name"
+          }
+        }
+      },
+      {
+        "name": "file_sha256!: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "file_sha256"
+          }
+        }
+      },
+      {
+        "name": "header: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "header"
+          }
+        }
+      },
+      {
+        "name": "config_fingerprint_hash: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "config_fingerprint_hash"
+          }
+        }
+      },
+      {
+        "name": "min_date: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "min_date"
+          }
+        }
+      },
+      {
+        "name": "max_date: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "max_date"
+          }
+        }
+      },
+      {
+        "name": "row_count: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "row_count"
+          }
+        }
+      },
+      {
+        "name": "imported_by!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "imported_by"
+          }
+        }
+      },
+      {
+        "name": "imported_at!: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "imports",
+            "name": "imported_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "1f066770d709ac6f3c153db70a1b80286ede7ba18d0db3efb32a9cf0620f9875"
+}

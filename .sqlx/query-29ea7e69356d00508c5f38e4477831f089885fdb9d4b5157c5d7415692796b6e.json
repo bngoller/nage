@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: i64\", name AS \"name!: String\", currency AS \"currency!: String\", minor_digits AS \"minor_digits!: i64\", created_at AS \"created_at!: String\" FROM book ORDER BY id",
+  "query": "SELECT id AS \"id!: i64\", name AS \"name!: String\", currency AS \"currency!: String\", minor_digits AS \"minor_digits!: i64\", created_at AS \"created_at!: String\", start_here_done_at AS \"start_here_done_at: String\" FROM book ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,17 @@
             "name": "created_at"
           }
         }
+      },
+      {
+        "name": "start_here_done_at: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "book",
+            "name": "start_here_done_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -67,8 +78,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "0abf325501c180439ab5825c48efaeaec98beeda6291d150917e9da0ccb2bfc0"
+  "hash": "29ea7e69356d00508c5f38e4477831f089885fdb9d4b5157c5d7415692796b6e"
 }

@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: i64\", name AS \"name!: String\", default_account_id AS \"default_account_id: i64\", config AS \"config!: String\", config_fingerprint_hash AS \"config_fingerprint_hash!: String\", created_by AS \"created_by!: i64\", created_at AS \"created_at!: String\", updated_by AS \"updated_by!: i64\", updated_at AS \"updated_at!: String\" FROM import_profiles ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "default_account_id: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "default_account_id"
+          }
+        }
+      },
+      {
+        "name": "config!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "config"
+          }
+        }
+      },
+      {
+        "name": "config_fingerprint_hash!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "config_fingerprint_hash"
+          }
+        }
+      },
+      {
+        "name": "created_by!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "name": "created_at!: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "updated_by!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "updated_by"
+          }
+        }
+      },
+      {
+        "name": "updated_at!: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "import_profiles",
+            "name": "updated_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5346ede641924a76d7ae0a1427077d1b5fe70fe0fd9ff510f1f1701c2a4c9ebf"
+}

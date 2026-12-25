@@ -1,8 +1,8 @@
-//! The integrity check (SPEC 5.2, W15, 9's Check-marked invariants, decision 97): every query
-//! runs on the connection the caller gives (a read transaction for `nage check`, the test's own
-//! transaction in a test), reports "not initialized" when the book has no row, and otherwise
-//! lists every violation of INV-1, 2, 4, 8 to 13 and 26 and of SQLite's foreign-key check, each
-//! with the invariant's id. Nothing here writes.
+//! The integrity check (SPEC 5.2, W15, 9's Check-marked invariants, decisions 97 and 284): every
+//! query runs on the connection the caller gives (a read transaction for `nage check`, the test's
+//! own transaction in a test), reports "not initialized" when the book has no row, and otherwise
+//! lists every violation of INV-1, 2, 4, 8 to 13, 26 and 29 and of SQLite's foreign-key check,
+//! each with the invariant's id. Nothing here writes.
 
 use std::fmt;
 
@@ -19,11 +19,12 @@ pub enum Invariant {
     Inv12,
     Inv13,
     Inv26,
+    Inv29,
 }
 
 impl Invariant {
-    /// The ten invariants, in SPEC 9's order.
-    pub const ALL: [Invariant; 10] = [
+    /// The eleven invariants, in SPEC 9's order.
+    pub const ALL: [Invariant; 11] = [
         Invariant::Inv1,
         Invariant::Inv2,
         Invariant::Inv4,
@@ -34,9 +35,10 @@ impl Invariant {
         Invariant::Inv12,
         Invariant::Inv13,
         Invariant::Inv26,
+        Invariant::Inv29,
     ];
 
-    /// The id as SPEC 9 writes it: `INV-1`, ..., `INV-26`.
+    /// The id as SPEC 9 writes it: `INV-1`, ..., `INV-29`.
     pub const fn id(self) -> &'static str {
         match self {
             Invariant::Inv1 => "INV-1",
@@ -49,6 +51,7 @@ impl Invariant {
             Invariant::Inv12 => "INV-12",
             Invariant::Inv13 => "INV-13",
             Invariant::Inv26 => "INV-26",
+            Invariant::Inv29 => "INV-29",
         }
     }
 }
@@ -94,7 +97,7 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub outcome: Outcome,
-    /// How many invariants the check knows (ten).
+    /// How many invariants the check knows (eleven).
     pub invariants: usize,
 }
 
@@ -115,7 +118,7 @@ impl Report {
 }
 
 /// Runs the check on `conn` (decision 97): `NotInitialized` when `book` has no row, before any
-/// invariant runs; otherwise the queries of INV-1, 2, 4, 8 to 13 and 26 in SPEC 9's order, then
+/// invariant runs; otherwise the queries of INV-1, 2, 4, 8 to 13, 26 and 29 in SPEC 9's order, then
 /// `PRAGMA foreign_key_check`, each violation reported. A database failure is returned as it
 /// is; the caller decides what it means.
 pub async fn run(conn: &mut sqlx::SqliteConnection) -> Result<Report, sqlx::Error> {
@@ -141,6 +144,7 @@ pub async fn run(conn: &mut sqlx::SqliteConnection) -> Result<Report, sqlx::Erro
     inv12(conn, &rows, &mut violations).await?;
     inv13(conn, &rows, &mut violations).await?;
     inv26(conn, &rows, &mut violations).await?;
+    inv29(conn, &mut violations).await?;
     foreign_keys(conn, &mut violations).await?;
     Ok(Report {
         outcome: Outcome::Checked { violations },
@@ -761,6 +765,35 @@ async fn inv26(
                 row.id, row.created_by, row.updated_by
             ),
         );
+    }
+    Ok(())
+}
+
+/// INV-29: every transaction, live or deleted, has a history line for its current version, and that
+/// line has a document (decision 284). One violation for each that does not, by id. Nothing is
+/// asked about older versions, what a document holds or the lines of a transaction that is gone.
+async fn inv29(
+    conn: &mut sqlx::SqliteConnection,
+    violations: &mut Vec<Violation>,
+) -> Result<(), sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"SELECT t.id AS "id!: i64", t.version AS "version!: i64", l.id IS NOT NULL AS "has_line!: bool" FROM transactions t LEFT JOIN change_log l ON l.transaction_id = t.id AND l.version = t.version WHERE l.document IS NULL ORDER BY t.id"#
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in rows {
+        let detail = if row.has_line {
+            format!(
+                "transaction {}: the history line for version {} is empty",
+                row.id, row.version
+            )
+        } else {
+            format!(
+                "transaction {}: no history line for version {}",
+                row.id, row.version
+            )
+        };
+        report(violations, Invariant::Inv29, detail);
     }
     Ok(())
 }

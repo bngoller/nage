@@ -1,0 +1,45 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.id AS \"id!: i64\", t.version AS \"version!: i64\", l.id IS NOT NULL AS \"has_line!: bool\" FROM transactions t LEFT JOIN change_log l ON l.transaction_id = t.id AND l.version = t.version WHERE l.document IS NULL ORDER BY t.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "version!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "transactions",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "has_line!: bool",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "40709937f43d16e04c58aa7fa1cb78613af7b378d1ad092553bded4208390a82"
+}

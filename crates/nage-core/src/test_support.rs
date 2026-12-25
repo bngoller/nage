@@ -19,11 +19,13 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection as _, SqliteConnection};
 use tempfile::TempDir;
 
+use crate::change_log::{self, How};
 use crate::currency::Currency;
 use crate::password::{self, HashParams};
 use crate::setup::{self, Initialized, Setup};
-use crate::storage::{MigrationReport, Storage, StorageOptions};
+use crate::storage::{MigrationReport, Storage, StorageOptions, WriteTransaction};
 use crate::timestamp::Timestamp;
+use crate::transactions::TransactionId;
 use crate::users::{self, NewUser, User, UserId};
 
 /// The file name `serve` gives the database (SPEC 5.2).
@@ -144,6 +146,12 @@ pub fn tables_read() -> &'static [&'static str] {
         "accounts",
         "transactions",
         "postings",
+        "import_profiles",
+        "imports",
+        "import_rows",
+        "rules",
+        "whose_picks",
+        "change_log",
     ]
 }
 
@@ -171,14 +179,19 @@ async fn read_rows(conn: &mut SqliteConnection) -> Result<Vec<String>, sqlx::Err
         ));
     }
     for row in sqlx::query!(
-        r#"SELECT id AS "id!: i64", name AS "name!: String", currency AS "currency!: String", minor_digits AS "minor_digits!: i64", created_at AS "created_at!: String" FROM book ORDER BY id"#
+        r#"SELECT id AS "id!: i64", name AS "name!: String", currency AS "currency!: String", minor_digits AS "minor_digits!: i64", created_at AS "created_at!: String", start_here_done_at AS "start_here_done_at: String" FROM book ORDER BY id"#
     )
     .fetch_all(&mut *conn)
     .await?
     {
         rows.push(format!(
-            "book id={} name={:?} currency={:?} minor_digits={} created_at={}",
-            row.id, row.name, row.currency, row.minor_digits, row.created_at
+            "book id={} name={:?} currency={:?} minor_digits={} created_at={} start_here_done_at={}",
+            row.id,
+            row.name,
+            row.currency,
+            row.minor_digits,
+            row.created_at,
+            shown(&row.start_here_done_at)
         ));
     }
     for row in sqlx::query!(
@@ -259,14 +272,137 @@ async fn read_rows(conn: &mut SqliteConnection) -> Result<Vec<String>, sqlx::Err
         ));
     }
     for row in sqlx::query!(
-        r#"SELECT id AS "id!: i64", transaction_id AS "transaction_id!: i64", account_id AS "account_id!: i64", amount AS "amount!: i64" FROM postings ORDER BY id"#
+        r#"SELECT id AS "id!: i64", transaction_id AS "transaction_id!: i64", account_id AS "account_id!: i64", amount AS "amount!: i64", bank_date AS "bank_date: String", import_row_id AS "import_row_id: i64", fingerprint AS "fingerprint: String", expects_mirror AS "expects_mirror!: i64" FROM postings ORDER BY id"#
     )
     .fetch_all(&mut *conn)
     .await?
     {
         rows.push(format!(
-            "postings id={} transaction_id={} account_id={} amount={}",
-            row.id, row.transaction_id, row.account_id, row.amount
+            "postings id={} transaction_id={} account_id={} amount={} bank_date={} import_row_id={} fingerprint={} expects_mirror={}",
+            row.id,
+            row.transaction_id,
+            row.account_id,
+            row.amount,
+            shown(&row.bank_date),
+            shown(&row.import_row_id),
+            shown(&row.fingerprint),
+            row.expects_mirror
+        ));
+    }
+    for row in sqlx::query!(
+        r#"SELECT id AS "id!: i64", name AS "name!: String", default_account_id AS "default_account_id: i64", config AS "config!: String", config_fingerprint_hash AS "config_fingerprint_hash!: String", created_by AS "created_by!: i64", created_at AS "created_at!: String", updated_by AS "updated_by!: i64", updated_at AS "updated_at!: String" FROM import_profiles ORDER BY id"#
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    {
+        rows.push(format!(
+            "import_profiles id={} name={:?} default_account_id={} config={:?} config_fingerprint_hash={:?} created_by={} created_at={} updated_by={} updated_at={}",
+            row.id,
+            row.name,
+            shown(&row.default_account_id),
+            row.config,
+            row.config_fingerprint_hash,
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+        ));
+    }
+    for row in sqlx::query!(
+        r#"SELECT id AS "id!: i64", profile_id AS "profile_id: i64", account_id AS "account_id!: i64", selector_value AS "selector_value: String", file_name AS "file_name!: String", file_sha256 AS "file_sha256!: String", header AS "header: String", config_fingerprint_hash AS "config_fingerprint_hash: String", min_date AS "min_date: String", max_date AS "max_date: String", row_count AS "row_count: i64", imported_by AS "imported_by!: i64", imported_at AS "imported_at!: String" FROM imports ORDER BY id"#
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    {
+        rows.push(format!(
+            "imports id={} profile_id={} account_id={} selector_value={} file_name={:?} file_sha256={:?} header={} config_fingerprint_hash={} min_date={} max_date={} row_count={} imported_by={} imported_at={}",
+            row.id,
+            shown(&row.profile_id),
+            row.account_id,
+            shown(&row.selector_value),
+            row.file_name,
+            row.file_sha256,
+            shown(&row.header),
+            shown(&row.config_fingerprint_hash),
+            shown(&row.min_date),
+            shown(&row.max_date),
+            shown(&row.row_count),
+            row.imported_by,
+            row.imported_at
+        ));
+    }
+    for row in sqlx::query!(
+        r#"SELECT id AS "id!: i64", import_id AS "import_id!: i64", row_index AS "row_index!: i64", raw AS "raw!: String", date AS "date: String", amount AS "amount: i64", description AS "description: String", payee AS "payee: String", memo AS "memo: String", bank_id AS "bank_id: String", fingerprint AS "fingerprint: String", outcome AS "outcome!: String", duplicate_of_posting_id AS "duplicate_of_posting_id: i64" FROM import_rows ORDER BY id"#
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    {
+        rows.push(format!(
+            "import_rows id={} import_id={} row_index={} raw={:?} date={} amount={} description={} payee={} memo={} bank_id={} fingerprint={} outcome={} duplicate_of_posting_id={}",
+            row.id,
+            row.import_id,
+            row.row_index,
+            row.raw,
+            shown(&row.date),
+            shown(&row.amount),
+            shown(&row.description),
+            shown(&row.payee),
+            shown(&row.memo),
+            shown(&row.bank_id),
+            shown(&row.fingerprint),
+            row.outcome,
+            shown(&row.duplicate_of_posting_id)
+        ));
+    }
+    for row in sqlx::query!(
+        r#"SELECT id AS "id!: i64", priority AS "priority!: i64", name AS "name!: String", enabled AS "enabled!: i64", conditions AS "conditions!: String", set_account_id AS "set_account_id!: i64", set_payee AS "set_payee: String", created_by AS "created_by!: i64", created_at AS "created_at!: String", updated_by AS "updated_by!: i64", updated_at AS "updated_at!: String" FROM rules ORDER BY id"#
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    {
+        rows.push(format!(
+            "rules id={} priority={} name={:?} enabled={} conditions={:?} set_account_id={} set_payee={} created_by={} created_at={} updated_by={} updated_at={}",
+            row.id,
+            row.priority,
+            row.name,
+            row.enabled,
+            row.conditions,
+            row.set_account_id,
+            shown(&row.set_payee),
+            row.created_by,
+            row.created_at,
+            row.updated_by,
+            row.updated_at
+        ));
+    }
+    for row in sqlx::query!(
+        r#"SELECT id AS "id!: i64", user_id AS "user_id!: i64", picked_user_id AS "picked_user_id: i64" FROM whose_picks ORDER BY id"#
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    {
+        rows.push(format!(
+            "whose_picks id={} user_id={} picked_user_id={}",
+            row.id,
+            row.user_id,
+            shown(&row.picked_user_id)
+        ));
+    }
+    for row in sqlx::query!(
+        r#"SELECT id AS "id!: i64", transaction_id AS "transaction_id!: i64", version AS "version!: i64", how AS "how!: String", changed_by AS "changed_by!: i64", changed_at AS "changed_at!: String", document AS "document: String" FROM change_log ORDER BY id"#
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    {
+        rows.push(format!(
+            "change_log id={} transaction_id={} version={} how={} changed_by={} changed_at={} document={}",
+            row.id,
+            row.transaction_id,
+            row.version,
+            row.how,
+            row.changed_by,
+            row.changed_at,
+            shown(&row.document)
         ));
     }
     Ok(rows)
@@ -393,6 +529,20 @@ pub async fn damage_user_unchecked(conn: &mut sqlx::SqliteConnection, user: User
         .unwrap_or_else(|error| panic!("cannot damage user {user}: {error}"))
         .rows_affected();
     assert_eq!(changed, 1, "rows changed by damaging user {user}");
+}
+
+/// Writes the history line of the entry `id`, which a test planted by raw SQL, for the version it
+/// now has and as `how`, in `tx` (which the caller commits or rolls back), through the core's own
+/// function (`change_log::record`), so that a planted book shows the faults it means to show and
+/// no INV-29 line beside them (decision 284). Not for a test that proves the missing line, and not
+/// for an entry whose last change names nobody in the book, for which no line can stand. Panics
+/// unless exactly one line was written.
+pub async fn record_planted(tx: &mut WriteTransaction, id: TransactionId, how: How) {
+    change_log::record(tx, id, how)
+        .await
+        .unwrap_or_else(|error| {
+            panic!("cannot write the history line of the planted entry {id}: {error}")
+        });
 }
 
 /// How many rows `sessions` holds as `conn` sees them, valid, expired and deactivated users'
@@ -669,8 +819,9 @@ mod tests {
     /// (asked of `sqlite_schema`, so a table a later migration adds fails here until it is read);
     /// two databases set up alike at the same instant, each with a second user, give the same
     /// rows although their password hashes and sqlx's bookkeeping times differ; every table read
-    /// has a line, none of them shows a hash or `installed_on`, and a value a row holds is shown:
-    /// each posting's line is pinned whole, its amount with its sign.
+    /// has a line, none of them shows a password hash or `installed_on`, and a value a row holds is
+    /// shown: the book's line, each posting's, its amount with its sign, and the lines of the
+    /// tables of migration 0003 are pinned whole.
     ///
     /// Proves: decision 161, ruling P1 (each table read by a checked query of its own; the tables read equal the tables the schema holds; hashes and bookkeeping times left out)
     #[tokio::test]
@@ -730,6 +881,25 @@ mod tests {
             )
             .await
             .unwrap_or_else(|error| panic!("cannot create a transaction: {error}"));
+            // No operation writes the tables and columns of migration 0003 but the history yet,
+            // so their rows are planted by raw SQL (decision 285), a row's own number unlike the
+            // numbers beside it, so that a column shown in another's place is seen; the history
+            // line is one of an entry that is gone, beside whatever the operations above wrote.
+            for sql in [
+                "INSERT INTO import_profiles (id, name, default_account_id, config, config_fingerprint_hash, created_by, created_at, updated_by, updated_at) VALUES (5, 'Everyday export', 9, '{}', '1111111111111111111111111111111111111111111111111111111111111111', 1, '2026-11-09T12:00:00Z', 2, '2026-11-10T12:00:00Z')",
+                "INSERT INTO imports (id, profile_id, account_id, selector_value, file_name, file_sha256, header, config_fingerprint_hash, min_date, max_date, row_count, imported_by, imported_at) VALUES (6, 5, 9, 'everyday', 'november.csv', '2222222222222222222222222222222222222222222222222222222222222222', '[]', '1111111111111111111111111111111111111111111111111111111111111111', '2026-11-01', '2026-11-08', 12, 2, '2026-11-09T12:00:00Z')",
+                "INSERT INTO import_rows (id, import_id, row_index, raw, date, amount, description, payee, memo, bank_id, fingerprint, outcome, duplicate_of_posting_id) VALUES (7, 6, 0, '[\"x\"]', '2026-11-08', -4500, 'MARKET 12', 'Market', 'Food', 'A-1', '3333333333333333333333333333333333333333333333333333333333333333', 'linked_manual', 2)",
+                "INSERT INTO rules (id, priority, name, enabled, conditions, set_account_id, set_payee, created_by, created_at, updated_by, updated_at) VALUES (4, 3, 'Food', 0, '[]', 8, 'Market', 1, '2026-11-09T12:00:00Z', 2, '2026-11-10T12:00:00Z')",
+                "INSERT INTO whose_picks (id, user_id, picked_user_id) VALUES (1, 1, 2), (2, 1, NULL)",
+                "INSERT INTO change_log (id, transaction_id, version, how, changed_by, changed_at, document) VALUES (50, 99, 4, 'removed', 2, '2026-11-10T12:00:00Z', '{}')",
+                "UPDATE postings SET bank_date = '2026-11-08', import_row_id = 7, fingerprint = '3333333333333333333333333333333333333333333333333333333333333333', expects_mirror = 1 WHERE id = 1",
+                "UPDATE book SET start_here_done_at = '2026-11-10T12:00:00Z'",
+            ] {
+                sqlx::query(sql)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap_or_else(|error| panic!("cannot execute `{sql}`: {error}"));
+            }
             tx.commit()
                 .await
                 .unwrap_or_else(|error| panic!("cannot commit: {error}"));
@@ -788,14 +958,23 @@ mod tests {
                 .any(|line| line.starts_with("book ") && line.contains("Household")),
             "the book is not shown with its name: {first:#?}"
         );
-        // Each posting's line whole, its amount as it is stored, sign and all.
-        for posting in [
-            "postings id=1 transaction_id=1 account_id=9 amount=-4500",
-            "postings id=2 transaction_id=1 account_id=8 amount=4500",
+        // The book's line, each posting's, its amount as it is stored, sign and all, and the lines
+        // of migration 0003's tables whole.
+        for expected in [
+            "book id=1 name=\"Household\" currency=\"CAD\" minor_digits=2 created_at=2026-11-09T12:00:00Z start_here_done_at=\"2026-11-10T12:00:00Z\"",
+            "postings id=1 transaction_id=1 account_id=9 amount=-4500 bank_date=\"2026-11-08\" import_row_id=7 fingerprint=\"3333333333333333333333333333333333333333333333333333333333333333\" expects_mirror=1",
+            "postings id=2 transaction_id=1 account_id=8 amount=4500 bank_date=NULL import_row_id=NULL fingerprint=NULL expects_mirror=0",
+            "import_profiles id=5 name=\"Everyday export\" default_account_id=9 config=\"{}\" config_fingerprint_hash=\"1111111111111111111111111111111111111111111111111111111111111111\" created_by=1 created_at=2026-11-09T12:00:00Z updated_by=2 updated_at=2026-11-10T12:00:00Z",
+            "imports id=6 profile_id=5 account_id=9 selector_value=\"everyday\" file_name=\"november.csv\" file_sha256=\"2222222222222222222222222222222222222222222222222222222222222222\" header=\"[]\" config_fingerprint_hash=\"1111111111111111111111111111111111111111111111111111111111111111\" min_date=\"2026-11-01\" max_date=\"2026-11-08\" row_count=12 imported_by=2 imported_at=2026-11-09T12:00:00Z",
+            "import_rows id=7 import_id=6 row_index=0 raw=\"[\\\"x\\\"]\" date=\"2026-11-08\" amount=-4500 description=\"MARKET 12\" payee=\"Market\" memo=\"Food\" bank_id=\"A-1\" fingerprint=\"3333333333333333333333333333333333333333333333333333333333333333\" outcome=linked_manual duplicate_of_posting_id=2",
+            "rules id=4 priority=3 name=\"Food\" enabled=0 conditions=\"[]\" set_account_id=8 set_payee=\"Market\" created_by=1 created_at=2026-11-09T12:00:00Z updated_by=2 updated_at=2026-11-10T12:00:00Z",
+            "whose_picks id=1 user_id=1 picked_user_id=2",
+            "whose_picks id=2 user_id=1 picked_user_id=NULL",
+            "change_log id=50 transaction_id=99 version=4 how=removed changed_by=2 changed_at=2026-11-10T12:00:00Z document=\"{}\"",
         ] {
             assert!(
-                first.iter().any(|line| line == posting),
-                "no line {posting:?} in {first:#?}"
+                first.iter().any(|line| line == expected),
+                "no line {expected:?} in {first:#?}"
             );
         }
     }

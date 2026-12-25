@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use nage_core::accounts;
 use nage_core::book::{self, Book};
+use nage_core::change_log::How;
 use nage_core::money::Money;
 use nage_core::password::{self, Verification};
 use nage_core::sessions::{self, TokenHash};
@@ -23,7 +24,7 @@ use nage_core::setup::Initialized;
 use nage_core::storage::{Storage, StorageOptions};
 use nage_core::test_support::{self, TestDir, fixture_copy};
 use nage_core::timestamp::Timestamp;
-use nage_core::transactions::{self, NewPosting, NewTransaction};
+use nage_core::transactions::{self, NewPosting, NewTransaction, TransactionId};
 use nage_core::users::{self, Credentials, User, UserId};
 use nage_core::words::AtTheTerminal;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
@@ -133,12 +134,12 @@ pub fn database_behind(not_done: &str, database: &str, version: i64, expects: i6
 
 /// What `nage check`, `nage init`, `nage user add` and `nage user reset-password` say about a
 /// database a newer Nage wrote, in the one sentence every command shares; `version` is the change
-/// it carries, and this version knows up to 0002.
+/// it carries, and this version knows up to 0003.
 pub fn database_newer(not_done: &str, version: i64) -> String {
     refused(
         not_done,
         &format!(
-            "A newer Nage wrote this database: it carries the change {version:04}, and this version knows up to 0002."
+            "A newer Nage wrote this database: it carries the change {version:04}, and this version knows up to 0003."
         ),
         "Run the command with the newer Nage.",
     )
@@ -190,7 +191,7 @@ pub fn unknown_user(typed: &str) -> String {
 /// the database, as the command prints its path.
 pub fn check_passed(database: &str) -> String {
     format!(
-        "Success: The book passed every check.\n  Checked: 10 rules and the links between rows\n  Database: {database}\n"
+        "Success: The book passed every check.\n  Checked: 11 rules and the links between rows\n  Database: {database}\n"
     )
 }
 
@@ -391,7 +392,18 @@ pub fn behind() -> TestDir {
 /// Leaves the working directory `dir` with `data/` and in it a copy of the 0.1.0 fixture, as
 /// [`behind`] does.
 pub fn behind_in(dir: &Path) {
-    let (fixture_dir, copy) = fixture_copy("0.1.0");
+    fixture_in(dir, "0.1.0");
+}
+
+/// Leaves the working directory `dir` with `data/` and in it a copy of the 0.2.0 fixture: a book
+/// that holds entries, at schema version 2, one change behind this binary.
+pub fn book_behind_in(dir: &Path) {
+    fixture_in(dir, "0.2.0");
+}
+
+/// Leaves the working directory `dir` with `data/` and in it a copy of the fixture of `version`.
+fn fixture_in(dir: &Path, version: &str) {
+    let (fixture_dir, copy) = fixture_copy(version);
     let data = dir.join("data");
     fs::create_dir_all(&data)
         .unwrap_or_else(|error| panic!("cannot create {}: {error}", data.display()));
@@ -425,10 +437,33 @@ pub fn plant(path: &Path, statements: &[&str]) {
     });
 }
 
+/// Writes the history line of each of `entries`, the numbers of entries [`plant`] put in the
+/// database at `path`, through the core's helper (`test_support::record_planted`), so that the
+/// check shows the faults a test planted and no missing history line beside them (decision 284).
+/// Called before an account under one of them is deleted.
+pub fn record_planted(path: &Path, entries: &[i64]) {
+    block_on(async {
+        let storage = Storage::open(path, &StorageOptions::default())
+            .await
+            .unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+        let mut tx = storage
+            .begin_write()
+            .await
+            .unwrap_or_else(|error| panic!("cannot begin the history lines: {error}"));
+        for entry in entries {
+            test_support::record_planted(&mut tx, TransactionId(*entry), How::Created).await;
+        }
+        tx.commit()
+            .await
+            .unwrap_or_else(|error| panic!("cannot commit the history lines: {error}"));
+        storage.close().await;
+    });
+}
+
 /// Leaves the working directory `dir` with a book that breaks two rules, as `nage check`'s
 /// transcripts plant it: set up through the core, a posting on Groceries written through the core,
-/// then a second opening balance planted on Assets:Checking and the account Groceries deleted
-/// under its posting, foreign keys off.
+/// then a second opening balance planted on Assets:Checking (each planted entry with its history
+/// line) and the account Groceries deleted under its posting, foreign keys off.
 pub fn broken_book_in(dir: &Path) {
     let initialized = set_up_in(dir);
     block_on(async {
@@ -488,8 +523,10 @@ pub fn broken_book_in(dir: &Path) {
     let mut statements: Vec<&str> = Vec::new();
     statements.extend_from_slice(&opening);
     statements.extend_from_slice(&opening);
-    statements.push("DELETE FROM accounts WHERE name = 'Groceries'");
-    plant(&database(dir), &statements);
+    let path = database(dir);
+    plant(&path, &statements);
+    record_planted(&path, &[2, 3]);
+    plant(&path, &["DELETE FROM accounts WHERE name = 'Groceries'"]);
 }
 
 /// Writes at `path` the one page an init cut off after the open leaves: SQLite's header, written
@@ -545,11 +582,11 @@ pub fn ahead() -> TestDir {
     ahead_at(9999)
 }
 
-/// A working directory whose database records the migration 3, the one after this binary's
+/// A working directory whose database records the migration 4, the one after this binary's
 /// last, as the next version of Nage would leave it: a change below 1000, which the commands name
 /// in four digits.
 pub fn ahead_by_one() -> TestDir {
-    ahead_at(3)
+    ahead_at(4)
 }
 
 /// A working directory whose database records the migration `version`, which this binary does

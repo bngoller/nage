@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT transaction_id AS \"transaction_id!: i64\", version AS \"version!: i64\", how AS \"how!: String\", changed_by AS \"changed_by!: i64\", changed_at AS \"changed_at!: String\", document AS \"document: Vec<u8>\" FROM change_log WHERE transaction_id = ?1 AND version = ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "transaction_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "change_log",
+            "name": "transaction_id"
+          }
+        }
+      },
+      {
+        "name": "version!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "change_log",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "name": "how!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "change_log",
+            "name": "how"
+          }
+        }
+      },
+      {
+        "name": "changed_by!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "change_log",
+            "name": "changed_by"
+          }
+        }
+      },
+      {
+        "name": "changed_at!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "change_log",
+            "name": "changed_at"
+          }
+        }
+      },
+      {
+        "name": "document: Vec<u8>",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "change_log",
+            "name": "document"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b1676215474827210e4f3abc28937fb7ad4d3190b6378399299892b4120df820"
+}

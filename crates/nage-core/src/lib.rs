@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod backup;
 pub mod balances;
 pub mod book;
+pub mod change_log;
 pub mod chart;
 pub mod check;
 pub mod column;
