@@ -41,8 +41,8 @@ quick-xml = { version = "0.42.0", default-features = false }
 # itself, never on standard input. Apache-2.0, as is rtoolbox beneath it, so the licence allowlist
 # gains no line.
 rpassword = "7.5.5"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 sha2 = "0.11.1"
 # One SQLite file, no TLS, no `any` driver; sqlx-cli is installed at the same minor (SPEC decision 57).
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "macros", "migrate"] }
