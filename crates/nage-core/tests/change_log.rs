@@ -2,15 +2,15 @@
 //! each write leaves and the writes that leave none, the names and the persons of a place as they
 //! were, and the update's first lines beside the core's own. Every entry is written through the
 //! core's operations, but for the entries planted to prove the plants' helper and the import
-//! columns, which no operation writes yet; those plants, a line in a write's way, the history
-//! emptied for the update's own statement, that statement and a PRAGMA are the file's unchecked SQL
-//! (decision 57), and the history is read by a checked query.
+//! columns, which no operation writes yet; those plants, an owner planted on a category, a line in a
+//! write's way, the history emptied for the update's own statement, that statement and a PRAGMA are
+//! the file's unchecked SQL (decision 57), and the history is read by a checked query.
 
 mod common;
 
 use std::collections::BTreeMap;
 
-use nage_core::accounts::{self, AccountId, NewAccount};
+use nage_core::accounts::{self, AccountError, AccountId, NewAccount};
 use nage_core::change_log::{self, How, Line, PlacePart};
 use nage_core::check;
 use nage_core::money::Money;
@@ -1092,7 +1092,8 @@ fn first_lines_statement() -> String {
 /// opening balance changed after every column no operation writes was filled by hand (the payee, the
 /// memo and the import columns), one removed by another person than its last editor, a damaged entry
 /// with a side on an account that is gone, and an entry on an account six parts deep, the most the
-/// rules allow: the core's last line of each, then the history emptied and the migration's own
+/// rules allow, with an owner planted on the category Salary, which may have none: the core's last
+/// line of each, that owner in Salary's place, then the history emptied and the migration's own
 /// statement run over the same tables, which writes the same lines but for the key.
 ///
 /// Proves: SPEC decision 283: for an entry made, one edited and one removed, the last statement of migration 0003 run over the same tables gives the core's line letter for letter, who and when included, but for the key
@@ -1104,6 +1105,13 @@ async fn the_core_and_the_update_write_the_same_document() {
     let savings = account_named(&mut tx, "Assets:Savings").await;
     let cash = account_named(&mut tx, "Assets:Cash").await;
     let salary = account_named(&mut tx, "Income:Salary").await;
+    exec(
+        &mut tx,
+        &[&format!(
+            "UPDATE accounts SET owner_user_id = {alex} WHERE id = {salary}"
+        )],
+    )
+    .await;
     let vault = account(&mut tx, admin, r#"Alex's "vault" \"#, savings).await;
     give(&mut tx, admin, vault, Some(alex)).await;
     post(
@@ -1184,6 +1192,13 @@ async fn the_core_and_the_update_write_the_same_document() {
             .contains(r#""account_id":999,"account_place":null"#),
         "the damaged entry's document: {}",
         core[3].5
+    );
+    assert!(
+        core[0]
+            .5
+            .contains(r#"[{"name":"Income","owner":null},{"name":"Salary","owner":2}]"#),
+        "the place of a category with an owner: {}",
+        core[0].5
     );
     let filled = &lines(&mut tx, edited.id).await[1].document;
     assert_eq!(
@@ -1382,11 +1397,13 @@ async fn take(
             Ok(None)
         }
         (Step::Give { person, .. }, _) => {
+            // A person who has an account of that name there already is refused (SPEC decision 288),
+            // which is as good: no entry is written.
             let person = people[person.index(people.len())];
-            accounts::set_owner(tx, by, at, account, Some(person))
-                .await
-                .map_err(|error| TestCaseError::fail(format!("{step:?} failed: {error}")))?;
-            Ok(None)
+            match accounts::set_owner(tx, by, at, account, Some(person)).await {
+                Ok(_) | Err(AccountError::NameTaken { .. }) => Ok(None),
+                Err(error) => Err(TestCaseError::fail(format!("{step:?} failed: {error}"))),
+            }
         }
         (_, None) => Ok(None),
         (Step::Entry { .. }, Some(_)) => unreachable!("an entry was written above"),

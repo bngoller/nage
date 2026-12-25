@@ -158,11 +158,13 @@ use sqlx::Row as _;
 
 use crate::accounts::{AccountId, Kind, MAX_DEPTH, SystemKey};
 use crate::fold::fold;
+use crate::full_name::{self, Person};
 use crate::money::Money;
 use crate::timestamp::Timestamp;
 use crate::users::UserId;
 
-/// The columns of `accounts` the tree checks read.
+/// The columns of `accounts` the tree checks read, with the owner's username, which is all that
+/// is read of a user, so that a user's row damaged elsewhere stops no line.
 struct Row {
     id: AccountId,
     name: String,
@@ -171,19 +173,35 @@ struct Row {
     kind: Kind,
     system_key: Option<SystemKey>,
     archived_at: Option<Timestamp>,
+    owner_user_id: Option<UserId>,
+    /// `None` for an account without an owner, and where the owner's row is missing.
+    owner_username: Option<String>,
+}
+
+impl Row {
+    /// The account's own name with its person, as a part of a full name writes it
+    /// ([`full_name::part`]).
+    fn part(&self) -> String {
+        let owner = self.owner_user_id.map(|id| Person {
+            id,
+            username: self.owner_username.as_deref(),
+        });
+        full_name::part(&self.name, owner)
+    }
 }
 
 /// Every account, by id.
 async fn load_rows(conn: &mut sqlx::SqliteConnection) -> Result<Vec<Row>, sqlx::Error> {
     sqlx::query_as!(
         Row,
-        r#"SELECT id AS "id!: AccountId", name, name_folded, parent_id AS "parent_id?: AccountId", kind AS "kind!: Kind", system_key AS "system_key?: SystemKey", archived_at AS "archived_at?: Timestamp" FROM accounts ORDER BY id"#
+        r#"SELECT a.id AS "id!: AccountId", a.name, a.name_folded, a.parent_id AS "parent_id?: AccountId", a.kind AS "kind!: Kind", a.system_key AS "system_key?: SystemKey", a.archived_at AS "archived_at?: Timestamp", a.owner_user_id AS "owner_user_id?: UserId", u.username AS "owner_username?: String" FROM accounts a LEFT JOIN users u ON u.id = a.owner_user_id ORDER BY a.id"#
     )
     .fetch_all(conn)
     .await
 }
 
-/// `account <id> (<path>)`, the path being the names from the root down joined with a colon, or
+/// `account <id> (<path>)`, the path being the full name from the root down with each part's person
+/// (`Assets:Chequing · sam`, [`crate::full_name`], SPEC decision 289), or
 /// as far as the parent chain goes within a few steps more than the depth limit (a corrupt
 /// cycle stops there); an unknown id is named by its number alone.
 fn label(rows: &[Row], id: AccountId) -> String {
@@ -197,14 +215,14 @@ fn label(rows: &[Row], id: AccountId) -> String {
         if segments.len() > MAX_DEPTH.saturating_add(1) {
             break;
         }
-        segments.push(row.name.as_str());
+        segments.push(row.part());
         cursor = row.parent_id;
     }
     if segments.is_empty() {
         return format!("account {id}");
     }
     segments.reverse();
-    format!("account {id} ({})", segments.join(":"))
+    format!("account {id} ({})", full_name::join(&segments))
 }
 
 /// Adds a violation of `invariant`.
@@ -420,9 +438,13 @@ fn inv9(rows: &[Row], violations: &mut Vec<Violation>) {
 }
 
 /// INV-10: no colon in a name (as stored or after NFKC), every stored fold equal to the fold
-/// recomputed now, and no two siblings or roots whose recomputed folds collide. The angle and the
-/// middle dot are refused only in a name typed or changed: a name stored before that rule keeps
-/// its sign and is not reported (SPEC decision 272).
+/// recomputed now, and no two siblings of one owner, and no two without an owner, or roots, whose
+/// recomputed folds collide: two people may each have an account of one name in one place, and a
+/// person's may stand beside a joint one (SPEC decision 288). An account that may not have an owner
+/// (a category, an account under Equity, a built-in one) is judged as one without, whatever owner a
+/// damaged book stores for it, while its line still writes the person the book stores, so that the
+/// damage can be seen. The angle and the middle dot are refused only in a name typed or changed: a
+/// name stored before that rule keeps its sign and is not reported (SPEC decision 272).
 fn inv10(rows: &[Row], violations: &mut Vec<Violation>) {
     for row in rows {
         let folded = fold(&row.name);
@@ -446,18 +468,24 @@ fn inv10(rows: &[Row], violations: &mut Vec<Violation>) {
             );
         }
     }
-    let mut groups: BTreeMap<(Option<AccountId>, String), Vec<&Row>> = BTreeMap::new();
+    // By place, fold and owner, nobody being one owner; the owner is read only where the account may
+    // have one.
+    type Group = (Option<AccountId>, String, Option<UserId>);
+    let mut groups: BTreeMap<Group, Vec<&Row>> = BTreeMap::new();
     for row in rows {
+        let owner = row
+            .owner_user_id
+            .filter(|_| row.kind.allows_owner() && row.system_key.is_none());
         groups
-            .entry((row.parent_id, fold(&row.name)))
+            .entry((row.parent_id, fold(&row.name), owner))
             .or_default()
             .push(row);
     }
-    for ((_, folded), members) in groups {
+    for ((_, folded, _), members) in groups {
         if members.len() > 1 {
             let named: Vec<String> = members
                 .iter()
-                .map(|member| format!("{} ({})", member.id, member.name))
+                .map(|member| format!("{} ({})", member.id, member.part()))
                 .collect();
             report(
                 violations,

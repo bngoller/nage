@@ -8,11 +8,11 @@ Trail: Accounts > Holiday fund > Change
 
 # Change account
 
-Assets › Holiday fund
+Assets › Holiday fund · Alex
 
 Name
 [ Holiday fund____________ ]
-  ! Savings already has Holiday fund. Pick another name or another place.
+  ! Savings already has Holiday fund · Alex. Pick another name, place or owner.
 
 Inside
 [ Savings v ]
@@ -20,7 +20,7 @@ Inside
   It stays under Assets. To have it under Liabilities, make a new one there and archive this one.
 
 Owner
-[ Joint v ]
+[ Alex v ]
   choices: Joint | Alex | Sam
 
 ( Save )

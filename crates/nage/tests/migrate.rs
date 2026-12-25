@@ -339,6 +339,34 @@ fn migrate_updates_a_book_that_holds_entries() {
     insta::assert_snapshot!("migrate_updated_book", transcript);
 }
 
+/// `nage migrate` on a copy of the 0.2.0 book in which one side of an entry has the amount 0, which
+/// the rules of its own table refuse and no version of Nage writes: the change 0003 fails, exit 1,
+/// after the backup, which the refusal names; the book stays at version 2.
+///
+/// Proves: SPEC decisions 156, 283 and 291: nage migrate on a copy of the 0.2.0 book with a side of 0 reads as the snapshot migrate_refused_by_a_rule, exits 1 and leaves the book at version 2 beside its backup
+#[test]
+fn migrate_refuses_a_book_that_breaks_a_rule_of_its_tables() {
+    let dir = TestDir::new();
+    commands::book_behind_in(dir.path());
+    plant(
+        &commands::database(dir.path()),
+        &[
+            "PRAGMA ignore_check_constraints = ON",
+            "UPDATE postings SET amount = 0 WHERE id = 1",
+        ],
+    );
+    let (out, transcript) = migrate(dir.path(), false);
+    assert_exit(&out, 1);
+    assert_streams(&out);
+    assert_eq!(commands::schema_version(dir.path()), Some(2));
+    let kept = backups(dir.path());
+    assert!(
+        kept.len() == 1 && kept[0].contains("-pre-migrate-0002-to-"),
+        "the backups after the refused update: {kept:?}"
+    );
+    insta::assert_snapshot!("migrate_refused_by_a_rule", transcript);
+}
+
 /// Runs `nage migrate --data-dir data` (with `--dry-run` when `dry_run`) in `dir`, the data folder
 /// given relative to the working directory: the process and its transcript, as [`migrate`] shows
 /// them.

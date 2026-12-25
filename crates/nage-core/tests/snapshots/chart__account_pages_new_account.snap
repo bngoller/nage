@@ -26,7 +26,7 @@ NewForm {
             id: AccountId(
                 9,
             ),
-            full_name: "Assets:Checking",
+            full_name: "Assets:Checking · alex",
             line: "Checking · Alex",
             archived: false,
         },
@@ -50,7 +50,7 @@ NewForm {
             id: AccountId(
                 29,
             ),
-            full_name: "Assets:Savings:Holiday fund",
+            full_name: "Assets:Savings:Holiday fund · alex",
             line: "Savings › Holiday fund · Alex",
             archived: false,
         },

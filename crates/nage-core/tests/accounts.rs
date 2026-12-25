@@ -9,13 +9,14 @@ mod common;
 
 use nage_core::accounts::{
     self, Account, AccountBoxes, AccountError, AccountId, Action, BoxName, ChangeError, Changed,
-    Clash, FormRefusals, Kind, NewAccount, Refused, Sent, SentBoxes, SystemKey, Word,
+    Clash, FormRefusals, Kind, NewAccount, Offers, Refused, Sent, SentBoxes, SystemKey, Word,
     archive_account, archive_refusal, capitals_or_spaces_differ, change_account, create_account,
     create_from_form, move_account, rename_account, set_owner, unarchive_account,
     unarchive_refusal,
 };
 use nage_core::balances::{self, KindBalance};
 use nage_core::book::{self, BookError};
+use nage_core::chart::{self, ChartLine};
 use nage_core::fold::{self, NameError};
 use nage_core::money::{MinorDigits, Money};
 use nage_core::setup::{Setup, initialize};
@@ -28,7 +29,7 @@ use sqlx::AssertSqlSafe;
 use common::{
     LATER_SECOND, LATER_TEXT, NOW_TEXT, account_named, assert_sound, begin, currency, date,
     insert_transaction, later, ledger_rows, member, new_transaction, now, post, refusal, roll_back,
-    seeded, stamp, standard_setup,
+    seeded, stamp, standard_setup, today,
 };
 
 /// Asserts that `result` is a refusal that `expected` accepts: a match on the variant and its
@@ -908,7 +909,7 @@ fn account_refusals_explain_themselves() {
             name: String::from("Checking"),
             archived: false,
             capitals: true,
-            moves: false,
+            offers: Offers::Name,
         },
         AccountError::NoSuchAccount,
         AccountError::PlaceNotListed {
@@ -1286,7 +1287,7 @@ async fn create_account_refusals_name_their_places() {
     assert!(
         matches!(
             &error,
-            AccountError::NameTaken { refused, holder, name, archived: false, capitals: true, moves: false }
+            AccountError::NameTaken { refused, holder, name, archived: false, capitals: true, offers: Offers::NameOrOwner }
                 if *refused == new_refused(Word::Account) && holder == "Assets" && name == "Checking"
         ),
         "a name taken: {error:?}"
@@ -1402,7 +1403,7 @@ async fn rename_move_and_owner_refusals_name_their_places() {
     assert!(
         matches!(
             &error,
-            AccountError::NameTaken { refused, holder, name, archived: false, capitals: true, moves: false }
+            AccountError::NameTaken { refused, holder, name, archived: false, capitals: true, offers: Offers::Name }
                 if *refused == refused_at(Word::Account, "Holiday fund", Action::Renamed)
                     && holder == "Savings"
                     && name == "Emergency fund"
@@ -1489,7 +1490,7 @@ async fn rename_move_and_owner_refusals_name_their_places() {
     assert!(
         matches!(
             &error,
-            AccountError::NameTaken { refused, holder, name, archived: false, capitals: false, moves: true }
+            AccountError::NameTaken { refused, holder, name, archived: false, capitals: false, offers: Offers::NameOrPlace }
                 if *refused == refused_at(Word::Account, "Holiday fund", Action::Moved)
                     && holder == "Savings"
                     && name == "Holiday fund"
@@ -1915,8 +1916,35 @@ async fn the_account_refusals_in_words() {
     create_account(&mut tx, admin, later(), &owned("Coins", wallet))
         .await
         .unwrap_or_else(|error| panic!("cannot create Coins: {error}"));
-    let label = "A new account named coins inside Wallet, which is sam's and holds Coins";
+    let label =
+        "A new account of sam's named coins inside Wallet, which is sam's and holds sam's Coins";
+    let result = create_account(&mut tx, admin, later(), &owned("coins", wallet)).await;
+    said.push((label, refusal(result, label).to_string()));
+    let joint_coins = create(&mut tx, admin, "Coins", wallet).await.id;
+    let label =
+        "A new joint account named coins inside Wallet, which is sam's and holds a joint Coins too";
     let result = create_account(&mut tx, admin, later(), &new("coins", wallet)).await;
+    said.push((label, refusal(result, label).to_string()));
+    let label =
+        "The joint Coins inside Wallet, which is sam's, given to sam, who has a Coins there";
+    let result = set_owner(&mut tx, admin, later(), joint_coins, Some(s.sam)).await;
+    said.push((label, refusal(result, label).to_string()));
+    archive_account(&mut tx, admin, later(), joint_coins)
+        .await
+        .unwrap_or_else(|error| panic!("cannot archive the joint Coins: {error}"));
+    let sams_rainy = create_account(&mut tx, admin, later(), &owned("Rainy day", s.assets))
+        .await
+        .unwrap_or_else(|error| panic!("cannot create sam's Rainy day: {error}"))
+        .id;
+    let label = "A new account of sam's named Rainy day, under Assets, which holds sam's Rainy day";
+    let result = create_account(&mut tx, admin, later(), &owned("Rainy day", s.assets)).await;
+    said.push((label, refusal(result, label).to_string()));
+    let joint_rainy = create(&mut tx, admin, "Rainy day", s.assets).await.id;
+    let label = "The joint Rainy day under Assets given to sam, who has a Rainy day there";
+    let result = set_owner(&mut tx, admin, later(), joint_rainy, Some(s.sam)).await;
+    said.push((label, refusal(result, label).to_string()));
+    let label = "The Rainy day of sam's under Assets made joint, where a joint Rainy day stands";
+    let result = set_owner(&mut tx, admin, later(), sams_rainy, None).await;
     said.push((label, refusal(result, label).to_string()));
     let label = "Wallet archived while Coins, which is sam's, inside it is not";
     let result = archive_account(&mut tx, admin, later(), wallet).await;
@@ -1936,12 +1964,12 @@ async fn the_account_refusals_in_words() {
 }
 
 /// `create_from_form` returns every refusal of the form at once, at most one per box in the
-/// order name, inside, owner, leaves the name taken out when the place itself is refused, and
-/// writes nothing; a form without a problem creates the account where it was asked, for the
-/// owner chosen, Joint when the box is empty; a name taken inside a person's account names that
-/// account with its person.
+/// order name, inside, owner, leaves the name taken out when the place or the owner itself is
+/// refused, and writes nothing; a form without a problem creates the account where it was asked,
+/// for the owner chosen, Joint when the box is empty; a name taken inside a person's account names
+/// that account with its person.
 ///
-/// Proves: Decision 132 with P3 and decision 99: create_from_form returns every refusal at once, one per box in the order name, inside, owner, leaves out the name taken when the place is refused, and writes nothing.
+/// Proves: Decision 132 with P3, decision 99 and SPEC decision 288: create_from_form returns every refusal at once, one per box in the order name, inside, owner, leaves out the name taken when the place or the owner is refused, and writes nothing.
 #[tokio::test]
 async fn a_create_form_refused_in_two_boxes_writes_nothing() {
     let (_dir, storage, initialized) = seeded(true).await;
@@ -2003,8 +2031,8 @@ async fn a_create_form_refused_in_two_boxes_writes_nothing() {
         "a name taken and an owner no user is",
     );
     assert!(
-        matches!(&refusals.name, Some(AccountError::NameTaken { holder, name, .. }) if holder == "Assets" && name == "Checking"),
-        "the name box: {refusals:?}"
+        refusals.name.is_none(),
+        "the name taken for a refused owner is left out: {refusals:?}"
     );
     assert!(refusals.inside.is_none(), "the inside box: {refusals:?}");
     assert!(
@@ -2065,7 +2093,7 @@ async fn a_create_form_refused_in_two_boxes_writes_nothing() {
         "a name taken inside sam's Rainy day",
     );
     assert!(
-        matches!(&refusals.name, Some(AccountError::NameTaken { holder, name, .. }) if holder == "Rainy day \u{00B7} sam" && name == "Coins"),
+        matches!(&refusals.name, Some(AccountError::NameTaken { holder, name, .. }) if holder == "Rainy day \u{00B7} sam" && name == "Coins \u{00B7} Joint"),
         "the name box names the place chosen with its person: {refusals:?}"
     );
     let piggy = create_from_form(
@@ -2400,7 +2428,7 @@ async fn change_account_refuses_a_clash_and_writes_nothing() {
     assert_eq!(
         clash,
         Clash {
-            place: String::from("Assets:Nest egg"),
+            place: String::from("Assets:Nest egg · sam"),
             boxes: vec![BoxName::Name],
             changed: vec![BoxName::Name],
             saved: AccountBoxes {
@@ -2595,7 +2623,7 @@ async fn change_account_judges_a_form_where_it_ends() {
         "a new name taken in the new place",
     );
     assert!(
-        matches!(&refusals.name, Some(AccountError::NameTaken { holder, name, refused, archived: false, capitals: false, moves: true }) if holder == "Savings" && name == "Holiday fund" && refused.name.as_deref() == Some("Other spare") && refused.action == Action::Renamed),
+        matches!(&refusals.name, Some(AccountError::NameTaken { holder, name, refused, archived: false, capitals: false, offers: Offers::NamePlaceOrOwner }) if holder == "Savings" && name == "Holiday fund" && refused.name.as_deref() == Some("Other spare") && refused.action == Action::Renamed),
         "{refusals:?}"
     );
     let refusals = change_refusals(
@@ -2611,7 +2639,7 @@ async fn change_account_judges_a_form_where_it_ends() {
         "a move alone into a place holding its name",
     );
     assert!(
-        matches!(&refusals.name, Some(AccountError::NameTaken { holder, name, refused, archived: false, capitals: false, moves: true }) if holder == "Savings" && name == "Holiday fund" && refused.action == Action::Moved),
+        matches!(&refusals.name, Some(AccountError::NameTaken { holder, name, refused, archived: false, capitals: false, offers: Offers::NamePlaceOrOwner }) if holder == "Savings" && name == "Holiday fund" && refused.action == Action::Moved),
         "{refusals:?}"
     );
     let refusals = change_refusals(
@@ -3607,8 +3635,9 @@ async fn every_kind_of_name_refuses_the_angle_and_the_middle_dot() {
 }
 
 /// Plants `name` as the name of `account`, with its fold, as a book written before the angle and
-/// the middle dot were refused holds it: the one row of this file written with unchecked SQL
-/// besides the deleted transactions (decision 98), since no operation can write such a name now.
+/// the middle dot were refused holds it: a row of this file written with unchecked SQL, as the
+/// deleted transactions (decision 98) and the owners of [`plant_owner`] are, since no operation can
+/// write such a name now.
 async fn plant_name(tx: &mut WriteTransaction, account: AccountId, name: &str) {
     let sql = format!(
         "UPDATE accounts SET name = '{name}', name_folded = '{}' WHERE id = {}",
@@ -3757,6 +3786,1486 @@ async fn an_account_named_with_a_sign_before_this_rule_keeps_working() {
     assert_eq!(renamed.name, "Tin");
     assert_sound(&mut tx, "the names changed").await;
     roll_back(tx, "an older name").await;
+    storage.close().await;
+}
+
+/// The two people of the tests of one name for one owner in one place (SPEC decision 288), shown
+/// as Sam and Alex, with the sections and the starter accounts those tests write in.
+struct TwoPeople {
+    admin: UserId,
+    sam: UserId,
+    alex: UserId,
+    assets: AccountId,
+    liabilities: AccountId,
+    equity: AccountId,
+    expenses: AccountId,
+    savings: AccountId,
+}
+
+/// Adds Sam and Alex to the standard setup with the starter chart in `tx`, the admin `admin`
+/// acting.
+async fn two_people(tx: &mut WriteTransaction, admin: UserId) -> TwoPeople {
+    TwoPeople {
+        admin,
+        sam: person(tx, admin, "sam", "Sam").await,
+        alex: person(tx, admin, "alex", "Alex").await,
+        assets: account_named(tx, "Assets").await,
+        liabilities: account_named(tx, "Liabilities").await,
+        equity: account_named(tx, "Equity").await,
+        expenses: account_named(tx, "Expenses").await,
+        savings: account_named(tx, "Assets:Savings").await,
+    }
+}
+
+/// Creates the user `username` shown as `display_name`, not an admin, by `admin` at [`later`].
+async fn person(
+    tx: &mut WriteTransaction,
+    admin: UserId,
+    username: &str,
+    display_name: &str,
+) -> UserId {
+    let new = NewUser {
+        username: username.to_owned(),
+        display_name: display_name.to_owned(),
+        password_hash: String::from("hash"),
+        is_admin: false,
+    };
+    users::create_user(tx, Some(admin), later(), &new)
+        .await
+        .unwrap_or_else(|error| panic!("cannot create the user {username}: {error}"))
+        .id
+}
+
+/// One plain operation on the chart, as the tests of decision 288 ask for it.
+#[derive(Clone, Copy, Debug)]
+enum Ask<'a> {
+    /// A new account of this name inside this one for this owner, nobody being joint.
+    Create(&'a str, AccountId, Option<UserId>),
+    Rename(AccountId, &'a str),
+    Move(AccountId, AccountId),
+    Give(AccountId, Option<UserId>),
+}
+
+/// Does `ask` by `by` at [`later`].
+async fn try_ask(
+    tx: &mut WriteTransaction,
+    by: UserId,
+    ask: Ask<'_>,
+) -> Result<Account, AccountError> {
+    match ask {
+        Ask::Create(name, parent, owner) => {
+            let new = NewAccount {
+                owner,
+                ..new(name, parent)
+            };
+            create_account(tx, by, later(), &new).await
+        }
+        Ask::Rename(account, name) => rename_account(tx, by, later(), account, name).await,
+        Ask::Move(account, parent) => move_account(tx, by, later(), account, parent).await,
+        Ask::Give(account, owner) => set_owner(tx, by, later(), account, owner).await,
+    }
+}
+
+/// Does `ask`, which must be taken, and returns the account as stored.
+async fn taken(tx: &mut WriteTransaction, by: UserId, ask: Ask<'_>) -> Account {
+    try_ask(tx, by, ask)
+        .await
+        .unwrap_or_else(|error| panic!("{ask:?} was refused: {error}"))
+}
+
+/// Asks for `ask`, which must be refused in exactly `sentence` and must write nothing.
+async fn said(tx: &mut WriteTransaction, by: UserId, ask: Ask<'_>, sentence: &str) {
+    let before = chart_rows(tx).await;
+    let error = refusal(try_ask(tx, by, ask).await, &format!("{ask:?}"));
+    assert_eq!(error.to_string(), sentence, "{ask:?}");
+    assert_eq!(chart_rows(tx).await, before, "{ask:?}: the refusal wrote");
+}
+
+/// Archives `account` by `by`, which must be taken.
+async fn archived(tx: &mut WriteTransaction, by: UserId, account: AccountId) {
+    archive_account(tx, by, later(), account)
+        .await
+        .unwrap_or_else(|error| panic!("cannot archive account {account}: {error}"));
+}
+
+/// Asserts that a form is refused in the box `under` alone, in exactly `line`, one box counted.
+#[track_caller]
+fn assert_only(refusals: &FormRefusals, under: BoxName, line: &str, label: &str) {
+    let found = |refusal: &Option<AccountError>| refusal.as_ref().and_then(AccountError::line);
+    let expected = |name: BoxName| (name == under).then(|| line.to_owned());
+    assert_eq!(
+        [
+            found(&refusals.name),
+            found(&refusals.inside),
+            found(&refusals.owner)
+        ],
+        [
+            expected(BoxName::Name),
+            expected(BoxName::Inside),
+            expected(BoxName::Owner)
+        ],
+        "{label}: the lines under Name, Inside and Owner"
+    );
+    assert!(refusals.top.is_none(), "{label}: {refusals:?}");
+    assert_eq!(refusals.boxes(), 1, "{label}: the boxes counted");
+}
+
+/// The names and the owners of the accounts inside `parent` whose name is `name` ignoring ASCII
+/// capitals, in the order they were made.
+async fn namesakes(
+    tx: &mut WriteTransaction,
+    parent: AccountId,
+    name: &str,
+) -> Vec<(String, Option<UserId>)> {
+    accounts::children(tx, parent)
+        .await
+        .unwrap_or_else(|error| panic!("cannot read what is inside {parent}: {error}"))
+        .into_iter()
+        .filter(|account| account.name.eq_ignore_ascii_case(name))
+        .map(|account| (account.name, account.owner_user_id))
+        .collect()
+}
+
+/// The household's Chequing, Alex's chequing and Sam's CHEQUING are created under Assets, under
+/// Liabilities and inside Alex's Wallet, and so are three accounts named Rainy day through the
+/// create form; each keeps its name as typed and its owner, and nage check finds nothing wrong.
+///
+/// Proves: SPEC decision 288, INV-10 (Core half): a joint account and two people's of one name, also apart by capitals, are created in one place, under Assets, under Liabilities and inside a person's account, by create_account and by the create form, and nage check reports nothing
+#[tokio::test]
+async fn two_people_may_each_have_an_account_of_one_name_in_one_place() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "one name, three owners").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let wallet = taken(
+        &mut tx,
+        h.admin,
+        Ask::Create("Wallet", h.assets, Some(h.alex)),
+    )
+    .await
+    .id;
+    for (parent, under, label) in [
+        (h.assets, Kind::Asset, "Assets"),
+        (h.liabilities, Kind::Liability, "Liabilities"),
+        (wallet, Kind::Asset, "Alex's Wallet"),
+    ] {
+        let chequing = [
+            ("Chequing", None),
+            ("chequing", Some(h.alex)),
+            ("CHEQUING", Some(h.sam)),
+        ];
+        for (name, owner) in chequing {
+            let made = taken(&mut tx, h.admin, Ask::Create(name, parent, owner)).await;
+            assert_eq!(made.kind, under, "{label}: {name}");
+        }
+        let rainy = [
+            ("Rainy day", Some(h.sam)),
+            ("RAINY DAY", None),
+            ("rainy day", Some(h.alex)),
+        ];
+        for (name, owner) in rainy {
+            create_from_form(&mut tx, h.admin, later(), under, &sent(name, parent, owner))
+                .await
+                .unwrap_or_else(|error| panic!("{label}: the form refused {name}: {error}"));
+        }
+        for expected in [chequing, rainy] {
+            assert_eq!(
+                namesakes(&mut tx, parent, expected[0].0).await,
+                expected.map(|(name, owner)| (name.to_owned(), owner)),
+                "{label}"
+            );
+        }
+    }
+    assert_sound(&mut tx, "one name, three owners").await;
+    roll_back(tx, "one name, three owners").await;
+    storage.close().await;
+}
+
+/// Beside the household's House fund, Sam's HOUSE FUND and Alex's archived House Fund in one place,
+/// each of the three owners is refused another one, whatever the capitals, the spaces and a
+/// full-width letter, typed or stored; the line names the owner's own account and never another's,
+/// and nothing is written.
+///
+/// Proves: SPEC decision 288, INV-10 (Core half): a second account of one person, a second joint one and one whose twin is archived are each refused beside another owner's of that name, ignoring capitals, extra spaces and compatibility signs, the twin named being the owner's own, and nothing is written
+#[tokio::test]
+async fn one_owner_never_has_two_accounts_of_one_name_in_one_place() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "one owner, one name").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let mut twins = Vec::new();
+    for (name, owner) in [
+        ("House fund", None),
+        ("HOUSE FUND", Some(h.sam)),
+        ("House Fund", Some(h.alex)),
+    ] {
+        twins.push(
+            taken(&mut tx, h.admin, Ask::Create(name, h.assets, owner))
+                .await
+                .id,
+        );
+    }
+    archived(&mut tx, h.admin, twins[2]).await;
+    for (owner, own, fact, or_unarchive) in [
+        (None, "House fund", "House fund.", ""),
+        (Some(h.sam), "HOUSE FUND", "HOUSE FUND \u{00B7} Sam.", ""),
+        (
+            Some(h.alex),
+            "House Fund",
+            "House Fund \u{00B7} Alex, which is archived.",
+            ", or unarchive that one",
+        ),
+    ] {
+        for typed in [
+            "House fund",
+            "HOUSE FUND",
+            "House Fund",
+            "  house   fund ",
+            "\u{FF28}ouse fund",
+        ] {
+            let capitals = if typed == own || typed.starts_with('\u{FF28}') {
+                ""
+            } else {
+                " Capitals and extra spaces do not count."
+            };
+            said(
+                &mut tx,
+                h.admin,
+                Ask::Create(typed, h.assets, owner),
+                &format!(
+                    "Not created. Assets already has {fact}{capitals} Pick another name or owner{or_unarchive}."
+                ),
+            )
+            .await;
+        }
+    }
+    let wide = Ask::Create("\u{FF26}erry fund", h.assets, None);
+    taken(&mut tx, h.admin, wide).await;
+    said(
+        &mut tx,
+        h.admin,
+        Ask::Create("Ferry fund", h.assets, None),
+        "Not created. Assets already has \u{FF26}erry fund. Pick another name or owner.",
+    )
+    .await;
+    assert_sound(&mut tx, "one owner, one name").await;
+    roll_back(tx, "one owner, one name").await;
+    storage.close().await;
+}
+
+/// A category beside Groceries and beside the built-in Uncategorized, and an account under Equity
+/// beside Reserve and beside the built-in Opening Balances, are refused when created, renamed and
+/// moved there, and so is a built-in account renamed to a neighbour's name; no line offers an
+/// owner, and nothing is written.
+///
+/// Proves: SPEC decision 288, INV-10 (Core half): a second category, a second account under Equity and one beside a built-in account's name are refused at create, rename and move, their line offering no owner
+#[tokio::test]
+async fn categories_equity_and_built_in_accounts_keep_one_name_in_one_place() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "names without owners").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    taken(&mut tx, h.admin, Ask::Create("Reserve", h.equity, None)).await;
+    for (root, section, name) in [
+        (h.expenses, "Expenses", "Groceries"),
+        (h.expenses, "Expenses", "Uncategorized"),
+        (h.equity, "Equity", "Reserve"),
+        (h.equity, "Equity", "Opening Balances"),
+    ] {
+        let holder = format!("Beside {name}");
+        let holder = taken(&mut tx, h.admin, Ask::Create(&holder, root, None))
+            .await
+            .id;
+        let inside = taken(&mut tx, h.admin, Ask::Create(name, holder, None))
+            .await
+            .id;
+        let fact = format!("{section} already has {name}.");
+        let lower = name.to_lowercase();
+        said(
+            &mut tx,
+            h.admin,
+            Ask::Create(&lower, root, None),
+            &format!(
+                "Not created. {fact} Capitals and extra spaces do not count. Pick another name."
+            ),
+        )
+        .await;
+        said(
+            &mut tx,
+            h.admin,
+            Ask::Rename(holder, name),
+            &format!("Not saved. {fact} Pick another name."),
+        )
+        .await;
+        said(
+            &mut tx,
+            h.admin,
+            Ask::Move(inside, root),
+            &format!("Not saved. {fact} Pick another name or another place."),
+        )
+        .await;
+    }
+    for (built_in, name, line) in [
+        (
+            "Equity:Valuation Changes",
+            "Reserve",
+            "Not saved. Equity already has Reserve. Pick another name.",
+        ),
+        (
+            "Expenses:Uncategorized",
+            "Groceries",
+            "Not saved. Expenses already has Groceries. Pick another name.",
+        ),
+    ] {
+        let built_in = account_named(&mut tx, built_in).await;
+        said(&mut tx, h.admin, Ask::Rename(built_in, name), line).await;
+    }
+    assert_sound(&mut tx, "names without owners").await;
+    roll_back(tx, "names without owners").await;
+    storage.close().await;
+}
+
+/// Sam's account takes the name the household's and Alex's have, and the household's the one that
+/// only Sam's has; a second one of Sam's and a second joint one are refused it; a change of
+/// capitals of its own name is taken.
+///
+/// Proves: SPEC decision 288: rename_account takes a name another person's or the household's account has in that place and refuses one that the account's own owner has there, a change of capitals of its own name being taken, and a refusal writes nothing
+#[tokio::test]
+async fn a_rename_is_judged_for_the_accounts_own_owner() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "renames by owner").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    taken(&mut tx, h.admin, Ask::Create("Chequing", h.assets, None)).await;
+    taken(
+        &mut tx,
+        h.admin,
+        Ask::Create("Travel", h.assets, Some(h.sam)),
+    )
+    .await;
+    let mut made = Vec::new();
+    for (name, owner) in [
+        ("Sam's first", Some(h.sam)),
+        ("Sam's second", Some(h.sam)),
+        ("Alex's first", Some(h.alex)),
+        ("Spare", None),
+    ] {
+        made.push(
+            taken(&mut tx, h.admin, Ask::Create(name, h.assets, owner))
+                .await
+                .id,
+        );
+    }
+    let [sams, sams_second, alexs, spare] = made[..] else {
+        panic!("four accounts were made: {made:?}");
+    };
+    for (account, name, owner) in [
+        (sams, "Chequing", Some(h.sam)),
+        (alexs, "chequing", Some(h.alex)),
+        (sams, "CHEQUING", Some(h.sam)),
+    ] {
+        let renamed = taken(&mut tx, h.sam, Ask::Rename(account, name)).await;
+        assert_eq!(
+            (
+                renamed.name.as_str(),
+                renamed.parent_id,
+                renamed.owner_user_id
+            ),
+            (name, Some(h.assets), owner)
+        );
+        assert_eq!((renamed.updated_by, renamed.updated_at), (h.sam, later()));
+    }
+    said(
+        &mut tx,
+        h.admin,
+        Ask::Rename(sams_second, "Chequing"),
+        "Not saved. Assets already has CHEQUING \u{00B7} Sam. Capitals and extra spaces do not count. Pick another name.",
+    )
+    .await;
+    said(
+        &mut tx,
+        h.admin,
+        Ask::Rename(spare, "Chequing"),
+        "Not saved. Assets already has Chequing. Pick another name.",
+    )
+    .await;
+    let renamed = taken(&mut tx, h.admin, Ask::Rename(spare, "Travel")).await;
+    assert_eq!(
+        (renamed.name.as_str(), renamed.owner_user_id),
+        ("Travel", None),
+        "the household's takes the name only Sam's has"
+    );
+    assert_sound(&mut tx, "renames by owner").await;
+    roll_back(tx, "renames by owner").await;
+    storage.close().await;
+}
+
+/// The household's Holiday fund moves inside Savings beside Sam's, and Alex's beside both; a second
+/// one of Sam's, of Alex's and of the household's is each refused there.
+///
+/// Proves: SPEC decision 288: move_account takes an account beside another owner's of its name and refuses it beside one of its own owner's, joint and person's alike, and a refusal writes nothing
+#[tokio::test]
+async fn a_move_is_judged_for_the_accounts_own_owner() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "moves by owner").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let name = "Holiday fund";
+    taken(&mut tx, h.admin, Ask::Create(name, h.savings, Some(h.sam))).await;
+    for owner in [None, Some(h.alex)] {
+        let account = taken(&mut tx, h.admin, Ask::Create(name, h.assets, owner))
+            .await
+            .id;
+        let moved = taken(&mut tx, h.sam, Ask::Move(account, h.savings)).await;
+        assert_eq!(
+            (moved.parent_id, moved.owner_user_id),
+            (Some(h.savings), owner)
+        );
+        assert_eq!((moved.updated_by, moved.updated_at), (h.sam, later()));
+    }
+    for (owner, other) in [
+        (None, "Holiday fund"),
+        (Some(h.sam), "Holiday fund \u{00B7} Sam"),
+        (Some(h.alex), "Holiday fund \u{00B7} Alex"),
+    ] {
+        let account = taken(&mut tx, h.admin, Ask::Create(name, h.assets, owner))
+            .await
+            .id;
+        said(
+            &mut tx,
+            h.admin,
+            Ask::Move(account, h.savings),
+            &format!("Not saved. Savings already has {other}. Pick another name or another place."),
+        )
+        .await;
+    }
+    assert_sound(&mut tx, "moves by owner").await;
+    roll_back(tx, "moves by owner").await;
+    storage.close().await;
+}
+
+/// The household's Chequing cannot be given to Sam, who has one there, nor to Alex, whose own is
+/// archived, and Sam's cannot be made joint beside the household's; it can be given to a third
+/// person, after which Sam's can be made joint.
+///
+/// Proves: SPEC decision 288: set_owner refuses a person, or nobody, who has an account of that name in that place, archived or not, with Not saved. and the line that offers another owner or name, takes one who has none, and a refusal writes nothing
+#[tokio::test]
+async fn a_change_of_owner_is_judged_for_the_new_owner() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "owners by name").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let create = |owner| Ask::Create("Chequing", h.assets, owner);
+    let joint = taken(&mut tx, h.admin, create(None)).await.id;
+    let sams = taken(&mut tx, h.admin, create(Some(h.sam))).await.id;
+    let alexs = taken(&mut tx, h.admin, create(Some(h.alex))).await.id;
+    archived(&mut tx, h.admin, alexs).await;
+    for (account, owner, line) in [
+        (
+            joint,
+            Some(h.sam),
+            "Not saved. Assets already has Chequing \u{00B7} Sam. Pick another owner or name.",
+        ),
+        (
+            joint,
+            Some(h.alex),
+            "Not saved. Assets already has Chequing \u{00B7} Alex, which is archived. Pick another owner or name, or unarchive that one.",
+        ),
+        (
+            sams,
+            None,
+            "Not saved. Assets already has Chequing \u{00B7} Joint. Pick another owner or name.",
+        ),
+    ] {
+        said(&mut tx, h.admin, Ask::Give(account, owner), line).await;
+    }
+    for (account, owner) in [(joint, Some(h.admin)), (sams, None), (joint, Some(h.sam))] {
+        let given = taken(&mut tx, h.sam, Ask::Give(account, owner)).await;
+        assert_eq!(given.owner_user_id, owner);
+        assert_eq!((given.updated_by, given.updated_at), (h.sam, later()));
+    }
+    assert_sound(&mut tx, "owners by name").await;
+    roll_back(tx, "owners by name").await;
+    storage.close().await;
+}
+
+/// The create form makes Sam's and Alex's Chequing beside the household's, and refuses each owner
+/// a second one under Name alone, one box counted; an empty Owner box is Joint, both where the
+/// household has the name and where only Sam has it; a category's form, which has no Owner box,
+/// offers another name alone.
+///
+/// Proves: SPEC decisions 132 and 288: create_from_form creates a name for an owner who has none of it in that place and refuses it under Name, counted as one box, for an owner who has, an empty Owner box being Joint
+#[tokio::test]
+async fn the_create_form_judges_the_name_for_the_owner_it_sends() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "the create form by owner").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let owners = [
+        (Sent::Absent, None, "Chequing"),
+        (
+            Sent::Value(Some(h.sam)),
+            Some(h.sam),
+            "Chequing \u{00B7} Sam",
+        ),
+        (
+            Sent::Value(Some(h.alex)),
+            Some(h.alex),
+            "Chequing \u{00B7} Alex",
+        ),
+    ];
+    for (owner, stored, _) in &owners {
+        let boxes = SentBoxes {
+            owner: owner.clone(),
+            ..sent_name("Chequing")
+        };
+        let made = create_from_form(&mut tx, h.admin, later(), Kind::Asset, &boxes)
+            .await
+            .unwrap_or_else(|error| panic!("{owner:?}: {error}"));
+        assert_eq!(
+            (made.parent_id, made.owner_user_id),
+            (Some(h.assets), *stored)
+        );
+    }
+    let before = chart_rows(&mut tx).await;
+    let joint = (Sent::Value(None), None, "Chequing");
+    for (owner, _, other) in owners.iter().chain([&joint]) {
+        let boxes = SentBoxes {
+            owner: owner.clone(),
+            ..sent_name("Chequing")
+        };
+        let label = format!("a second Chequing for {owner:?}");
+        let refusals = form_refusals(
+            create_from_form(&mut tx, h.admin, later(), Kind::Asset, &boxes).await,
+            &label,
+        );
+        assert_only(
+            &refusals,
+            BoxName::Name,
+            &format!("Assets already has {other}. Pick another name or owner."),
+            &label,
+        );
+        assert_eq!(
+            refusals.top_line().as_deref(),
+            Some("Not created. One box needs a change."),
+            "{label}"
+        );
+    }
+    let label = "a second Groceries under Expenses, whose form has no Owner box";
+    let refusals = form_refusals(
+        create_from_form(
+            &mut tx,
+            h.admin,
+            later(),
+            Kind::Expense,
+            &sent_name("Groceries"),
+        )
+        .await,
+        label,
+    );
+    let line = "Expenses already has Groceries. Pick another name.";
+    assert_only(&refusals, BoxName::Name, line, label);
+    assert_eq!(chart_rows(&mut tx).await, before, "a refused form wrote");
+    taken(
+        &mut tx,
+        h.admin,
+        Ask::Create("Bike fund", h.assets, Some(h.sam)),
+    )
+    .await;
+    let made = create_from_form(
+        &mut tx,
+        h.admin,
+        later(),
+        Kind::Asset,
+        &sent_name("Bike fund"),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("a joint one beside Sam's: {error}"));
+    assert_eq!(made.owner_user_id, None);
+    assert_sound(&mut tx, "the create form by owner").await;
+    roll_back(tx, "the create form by owner").await;
+    storage.close().await;
+}
+
+/// Each mix of a new name, a new place and a new owner in one save that would leave Sam a second
+/// account of one name inside Savings is refused, under Owner when the owner is the one box
+/// changed and under Name otherwise, with the ending that fits what the save changes, and writes
+/// nothing; the very same save is taken once Sam's other account has another name, though Alex has
+/// one of that name there. The form of an archived account, a category's and that of an account
+/// under Equity end without an owner. A box the person left as the form showed it counts as it is
+/// saved now: a new name for an account another save gave to Sam meanwhile is judged for Sam, and a
+/// new owner for one renamed meanwhile by its new name.
+///
+/// Proves: SPEC decisions 134 and 288: change_account judges the final name, place and owner whenever a save changes any of them, each of the seven mixes once allowed and once refused, under Owner when the owner alone changes and under Name otherwise, with the ending of its mix, and an archived or a category's form without an owner in its ending
+#[tokio::test]
+async fn the_change_form_judges_the_name_the_place_and_the_owner_together() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "the change form's mixes").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let in_place = "Pick another name or owner.";
+    let moving = "Pick another name, place or owner.";
+    for (number, (renames, moves, gives), under, ending) in [
+        (1, (true, false, false), BoxName::Name, in_place),
+        (2, (false, true, false), BoxName::Name, moving),
+        (
+            3,
+            (false, false, true),
+            BoxName::Owner,
+            "Pick another owner or name.",
+        ),
+        (4, (true, true, false), BoxName::Name, moving),
+        (5, (true, false, true), BoxName::Name, in_place),
+        (6, (false, true, true), BoxName::Name, moving),
+        (7, (true, true, true), BoxName::Name, moving),
+    ] {
+        let last = format!("Fund {number}");
+        let first = if renames {
+            format!("Start {number}")
+        } else {
+            last.clone()
+        };
+        let place = if moves { h.assets } else { h.savings };
+        let owner = if gives { None } else { Some(h.sam) };
+        let account = taken(&mut tx, h.admin, Ask::Create(&first, place, owner))
+            .await
+            .id;
+        taken(
+            &mut tx,
+            h.admin,
+            Ask::Create(&last, h.savings, Some(h.alex)),
+        )
+        .await;
+        let twin = taken(&mut tx, h.admin, Ask::Create(&last, h.savings, Some(h.sam)))
+            .await
+            .id;
+        let shown = sent(&first, place, owner);
+        let wanted = sent(&last, h.savings, Some(h.sam));
+        let label = format!("mix {number}");
+        let before = chart_rows(&mut tx).await;
+        let refusals = change_refusals(
+            change_account(&mut tx, h.sam, later(), account, &shown, &wanted).await,
+            &label,
+        );
+        assert_only(
+            &refusals,
+            under,
+            &format!("Savings already has {last} \u{00B7} Sam. {ending}"),
+            &label,
+        );
+        assert_eq!(
+            refusals.top_line().as_deref(),
+            Some("Not saved. One box needs a change."),
+            "{label}"
+        );
+        assert_eq!(chart_rows(&mut tx).await, before, "{label}: it wrote");
+        taken(
+            &mut tx,
+            h.admin,
+            Ask::Rename(twin, &format!("Gone {number}")),
+        )
+        .await;
+        let saved = saved_by(
+            change_account(&mut tx, h.sam, later(), account, &shown, &wanted).await,
+            &label,
+        );
+        assert_eq!(
+            (saved.name, saved.parent_id, saved.owner_user_id),
+            (last, Some(h.savings), Some(h.sam)),
+            "{label}"
+        );
+    }
+
+    let chest = taken(
+        &mut tx,
+        h.admin,
+        Ask::Create("Old chest", h.assets, Some(h.sam)),
+    )
+    .await
+    .id;
+    archived(&mut tx, h.admin, chest).await;
+    taken(
+        &mut tx,
+        h.admin,
+        Ask::Create("Chest", h.assets, Some(h.sam)),
+    )
+    .await;
+    let dining = account_named(&mut tx, "Expenses:Dining").await;
+    let stray = taken(&mut tx, h.admin, Ask::Create("Groceries", dining, None))
+        .await
+        .id;
+    let reserve = taken(&mut tx, h.admin, Ask::Create("Reserve", h.equity, None))
+        .await
+        .id;
+    let buffer = taken(&mut tx, h.admin, Ask::Create("Buffer", reserve, None))
+        .await
+        .id;
+    taken(&mut tx, h.admin, Ask::Create("Buffer", h.equity, None)).await;
+    let before = chart_rows(&mut tx).await;
+    for (account, shown, wanted, line) in [
+        (
+            chest,
+            sent_name("Old chest"),
+            sent_name("Chest"),
+            "Assets already has Chest \u{00B7} Sam. Pick another name.",
+        ),
+        (
+            dining,
+            sent_category("Dining", h.expenses),
+            sent_category("Groceries", h.expenses),
+            "Expenses already has Groceries. Pick another name.",
+        ),
+        (
+            stray,
+            sent_category("Groceries", dining),
+            sent_category("Groceries", h.expenses),
+            "Expenses already has Groceries. Pick another name or another place.",
+        ),
+        (
+            reserve,
+            sent_category("Reserve", h.equity),
+            sent_category("Buffer", h.equity),
+            "Equity already has Buffer. Pick another name.",
+        ),
+        (
+            buffer,
+            sent_category("Buffer", reserve),
+            sent_category("Buffer", h.equity),
+            "Equity already has Buffer. Pick another name or another place.",
+        ),
+    ] {
+        let refusals = change_refusals(
+            change_account(&mut tx, h.sam, later(), account, &shown, &wanted).await,
+            line,
+        );
+        assert_only(&refusals, BoxName::Name, line, line);
+    }
+    assert_eq!(chart_rows(&mut tx).await, before, "a refused form wrote");
+    let saved = saved_by(
+        change_account(
+            &mut tx,
+            h.sam,
+            later(),
+            chest,
+            &sent_name("Old chest"),
+            &sent_name("Checking"),
+        )
+        .await,
+        "Sam's archived account given a name only the household has",
+    );
+    assert_eq!(saved.name, "Checking");
+
+    let spare = create(&mut tx, h.admin, "Spare", h.assets).await.id;
+    let tin = create(&mut tx, h.admin, "Old tin", h.assets).await.id;
+    let sams_tin = Ask::Create("Tin", h.assets, Some(h.sam));
+    taken(&mut tx, h.admin, sams_tin).await;
+    // What another save changed after the two forms were opened.
+    taken(&mut tx, h.admin, Ask::Give(spare, Some(h.sam))).await;
+    taken(&mut tx, h.admin, Ask::Rename(tin, "Tin")).await;
+    let before = chart_rows(&mut tx).await;
+    for (account, shown, wanted, under, line) in [
+        (
+            spare,
+            sent("Spare", h.assets, None),
+            sent("Chest", h.assets, None),
+            BoxName::Name,
+            "Assets already has Chest \u{00B7} Sam. Pick another name or owner.",
+        ),
+        (
+            tin,
+            sent("Old tin", h.assets, None),
+            sent("Old tin", h.assets, Some(h.sam)),
+            BoxName::Owner,
+            "Assets already has Tin \u{00B7} Sam. Pick another owner or name.",
+        ),
+    ] {
+        let label = format!("beside a box another save changed: {line}");
+        let refusals = change_refusals(
+            change_account(&mut tx, h.sam, later(), account, &shown, &wanted).await,
+            &label,
+        );
+        assert_only(&refusals, under, line, &label);
+    }
+    assert_eq!(
+        chart_rows(&mut tx).await,
+        before,
+        "a form refused beside a box another save changed wrote"
+    );
+    assert_sound(&mut tx, "the change form's mixes").await;
+    roll_back(tx, "the change form's mixes").await;
+    storage.close().await;
+}
+
+/// A name in use beside a refused place, a refused owner or a name refused by its own rule has no
+/// line on either form, nor has it where the form is refused at its top, the owner sent for a
+/// category and the move of an account archived meanwhile; the same name has its line once the
+/// refused box is mended.
+///
+/// Proves: SPEC decision 288: on the create form and on the change form a name in use has no line while Inside or Owner is refused, or the name by its own rule, and has it once the box is mended
+#[tokio::test]
+async fn a_refused_box_leaves_the_name_in_use_unjudged() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "a refused box").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let card = account_named(&mut tx, "Liabilities:Credit Card").await;
+    let chest = create(&mut tx, h.admin, "Old chest", h.assets).await.id;
+    archived(&mut tx, h.admin, chest).await;
+    let cash = account_named(&mut tx, "Assets:Cash").await;
+    taken(&mut tx, h.admin, Ask::Create("Cash", h.assets, Some(h.sam))).await;
+    let before = chart_rows(&mut tx).await;
+    let mended = sent("Checking", h.assets, None);
+    let nobody = Some(UserId(99));
+    let cases = [
+        (sent("Checking", card, None), BoxName::Inside),
+        (
+            SentBoxes {
+                inside: Sent::Malformed,
+                ..mended.clone()
+            },
+            BoxName::Inside,
+        ),
+        (sent("Checking", h.assets, nobody), BoxName::Owner),
+        (
+            SentBoxes {
+                owner: Sent::Malformed,
+                ..mended.clone()
+            },
+            BoxName::Owner,
+        ),
+        (sent("Check:ing", h.assets, None), BoxName::Name),
+    ];
+    let shown = sent("Savings", h.assets, None);
+    let line = "Assets already has Checking. Pick another name or owner.";
+    for (boxes, refused) in &cases {
+        let label = format!("{boxes:?}");
+        let on_create = form_refusals(
+            create_from_form(&mut tx, h.admin, later(), Kind::Asset, boxes).await,
+            &label,
+        );
+        let on_change = change_refusals(
+            change_account(&mut tx, h.admin, later(), h.savings, &shown, boxes).await,
+            &label,
+        );
+        for refusals in [on_create, on_change] {
+            let marked = [
+                refusals.name.is_some(),
+                refusals.inside.is_some(),
+                refusals.owner.is_some(),
+            ];
+            assert_eq!(
+                marked,
+                [BoxName::Name, BoxName::Inside, BoxName::Owner].map(|name| name == *refused),
+                "{label}: {refusals:?}"
+            );
+            assert!(
+                !matches!(&refusals.name, Some(error) if name_taken(error)),
+                "{label}: {refusals:?}"
+            );
+        }
+    }
+    let on_create = form_refusals(
+        create_from_form(&mut tx, h.admin, later(), Kind::Asset, &mended).await,
+        "the create form mended",
+    );
+    assert_only(&on_create, BoxName::Name, line, "the create form mended");
+    let on_change = change_refusals(
+        change_account(&mut tx, h.admin, later(), h.savings, &shown, &mended).await,
+        "the change form mended",
+    );
+    assert_only(&on_change, BoxName::Name, line, "the change form mended");
+
+    let shown = sent("Cash", h.assets, None);
+    let refusals = change_refusals(
+        change_account(
+            &mut tx,
+            h.admin,
+            later(),
+            cash,
+            &shown,
+            &sent("Ca:sh", h.assets, Some(h.sam)),
+        )
+        .await,
+        "a bad name and an owner who has the old one",
+    );
+    assert!(
+        matches!(&refusals.name, Some(error) if name_refused(error, NameError::Colon))
+            && refusals.owner.is_none(),
+        "{refusals:?}"
+    );
+    let refusals = change_refusals(
+        change_account(
+            &mut tx,
+            h.admin,
+            later(),
+            cash,
+            &shown,
+            &sent("Cash", h.assets, Some(h.sam)),
+        )
+        .await,
+        "the bad name mended",
+    );
+    assert_only(
+        &refusals,
+        BoxName::Owner,
+        "Assets already has Cash \u{00B7} Sam. Pick another owner or name.",
+        "the bad name mended",
+    );
+
+    let owned = SentBoxes {
+        owner: Sent::Value(Some(h.sam)),
+        ..sent_name("Groceries")
+    };
+    let refusals = form_refusals(
+        create_from_form(&mut tx, h.admin, later(), Kind::Expense, &owned).await,
+        "an owner sent for a category",
+    );
+    assert!(
+        matches!(&refusals.top, Some(AccountError::OwnerNotAllowed { .. }))
+            && refusals.boxes() == 0,
+        "{refusals:?}"
+    );
+    let shown = sent("Old chest", h.assets, None);
+    let refusals = change_refusals(
+        change_account(
+            &mut tx,
+            h.admin,
+            later(),
+            chest,
+            &shown,
+            &sent("Checking", h.savings, None),
+        )
+        .await,
+        "a name in use and a move of an archived account",
+    );
+    assert!(
+        matches!(&refusals.top, Some(AccountError::ArchivedMeanwhile { .. }))
+            && refusals.boxes() == 0,
+        "{refusals:?}"
+    );
+    let refusals = change_refusals(
+        change_account(&mut tx, h.admin, later(), chest, &shown, &mended).await,
+        "the archived account left where it is",
+    );
+    assert_only(
+        &refusals,
+        BoxName::Name,
+        "Assets already has Checking. Pick another name.",
+        "the archived account left where it is",
+    );
+    assert_eq!(chart_rows(&mut tx).await, before, "a refused form wrote");
+    assert_sound(&mut tx, "a refused box").await;
+    roll_back(tx, "a refused box").await;
+    storage.close().await;
+}
+
+/// A joint account given to Sam with a new name, in a new place, or both, in one save, where every
+/// state between the first and the last (the new name with the old owner, the old name with the
+/// new owner, each in either place) is already another account's: the save is taken, that one
+/// account is as the save asks with the updated pair of the person and the instant, and every
+/// other account stands as it was.
+///
+/// Proves: SPEC decision 288: change_account saves a name and an owner, a place and an owner, and all three together where each half-way state would meet an account of one owner and one name, writing the updated pair once
+#[tokio::test]
+async fn a_save_that_ends_allowed_meets_no_index_half_way() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "half-way states").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    for (first, last, to) in [
+        ("Bowl", "Plate", h.assets),
+        ("Tent", "Tent", h.savings),
+        ("Lamp", "Torch", h.savings),
+    ] {
+        let account = create(&mut tx, h.admin, first, h.assets).await.id;
+        let mut between = Vec::new();
+        for name in [first, last] {
+            for place in [h.assets, to] {
+                for owner in [None, Some(h.sam)] {
+                    let state = (name, place, owner);
+                    if state != (first, h.assets, None)
+                        && state != (last, to, Some(h.sam))
+                        && !between.contains(&state)
+                    {
+                        between.push(state);
+                    }
+                }
+            }
+        }
+        assert!(between.len() >= 2, "the half-way states: {between:?}");
+        for (name, place, owner) in between {
+            taken(&mut tx, h.admin, Ask::Create(name, place, owner)).await;
+        }
+        let mut expected = chart_rows(&mut tx).await;
+        let at = stamp(LATER_SECOND + 60);
+        let saved = saved_by(
+            change_account(
+                &mut tx,
+                h.alex,
+                at,
+                account,
+                &sent(first, h.assets, None),
+                &sent(last, to, Some(h.sam)),
+            )
+            .await,
+            &format!("{first} to {last}"),
+        );
+        for row in expected.iter_mut().filter(|row| row.id == account) {
+            row.name = last.to_owned();
+            row.parent_id = Some(to);
+            row.owner_user_id = Some(h.sam);
+            (row.updated_by, row.updated_at) = (h.alex, at);
+            assert_eq!(&saved, row, "{first} to {last}");
+        }
+        assert_eq!(chart_rows(&mut tx).await, expected, "{first} to {last}");
+    }
+    assert_sound(&mut tx, "half-way states").await;
+    roll_back(tx, "half-way states").await;
+    storage.close().await;
+}
+
+/// The whole lines, word for word, as the operations and the forms refuse a name in use: whose the
+/// other account is under Assets, inside Alex's Wallet (Alex's own bare, a joint one with Joint,
+/// Sam's with Sam) and inside a joint account there, an archived one, one apart by capitals, a
+/// rename, a move and a change of owner, each with its ending; on the change form a change of owner
+/// alone stands under Owner, to a person and to Joint alike. A change of owner, on the form and
+/// outside it, always says whose the other account is, also where the line under Name writes it
+/// bare: Alex's own Coins inside Alex's Wallet with Alex, the household's Chequing with Joint.
+///
+/// Proves: SPEC decisions 276 and 288: the whole lines as the operations and forms refuse, word for word: a person's account and a joint one under Assets, a person's own inside that person's account bare and a joint one there with Joint, an archived one, one apart by capitals, a move, and the lines under Owner, where the other account always carries its person or Joint
+#[tokio::test]
+async fn the_line_for_a_name_in_use_says_whose_the_other_account_is() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "whose the other account is").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let (sam, alex) = (Some(h.sam), Some(h.alex));
+    let mut made = Vec::new();
+    for ask in [
+        Ask::Create("Chequing", h.assets, None),
+        Ask::Create("Chequing", h.assets, sam),
+        Ask::Create("Checking", h.assets, sam),
+        Ask::Create("Rent jar", h.assets, None),
+        Ask::Create("rent jar", h.assets, sam),
+        Ask::Create("Old jar", h.assets, None),
+        Ask::Create("Old jar", h.assets, sam),
+        Ask::Create("Old savings", h.assets, None),
+        Ask::Create("Wallet", h.assets, alex),
+        Ask::Create("Holiday fund", h.savings, alex),
+        Ask::Create("Holiday fund", h.assets, alex),
+        Ask::Create("Coins", h.assets, alex),
+    ] {
+        made.push(taken(&mut tx, h.admin, ask).await.id);
+    }
+    let [
+        chequing,
+        sams_chequing,
+        sams_checking,
+        rent_jar,
+        _,
+        old_jar,
+        sams_old_jar,
+        old_savings,
+        wallet,
+        saved_holiday,
+        holiday,
+        loose_coins,
+    ] = made[..]
+    else {
+        panic!("twelve accounts were made: {made:?}");
+    };
+    for account in [sams_old_jar, old_savings] {
+        archived(&mut tx, h.admin, account).await;
+    }
+    let coins = taken(&mut tx, h.admin, Ask::Create("Coins", wallet, None))
+        .await
+        .id;
+    let alexs_coins = taken(&mut tx, h.admin, Ask::Create("Coins", wallet, alex))
+        .await
+        .id;
+    taken(&mut tx, h.admin, Ask::Create("Coins", wallet, sam)).await;
+    let inner = taken(&mut tx, h.admin, Ask::Create("Box", wallet, None))
+        .await
+        .id;
+    for owner in [None, alex] {
+        taken(&mut tx, h.admin, Ask::Create("Key", inner, owner)).await;
+    }
+    for (ask, sentence) in [
+        (
+            Ask::Create("Chequing", h.assets, sam),
+            "Not created. Assets already has Chequing · Sam. Pick another name or owner.",
+        ),
+        (
+            Ask::Create("Chequing", h.assets, None),
+            "Not created. Assets already has Chequing. Pick another name or owner.",
+        ),
+        (
+            Ask::Create("checking", h.assets, sam),
+            "Not created. Assets already has Checking · Sam. Capitals and extra spaces do not count. Pick another name or owner.",
+        ),
+        (
+            Ask::Create("Old savings", h.assets, None),
+            "Not created. Assets already has Old savings, which is archived. Pick another name or owner, or unarchive that one.",
+        ),
+        (
+            Ask::Create("Old jar", h.assets, sam),
+            "Not created. Assets already has Old jar · Sam, which is archived. Pick another name or owner, or unarchive that one.",
+        ),
+        (
+            Ask::Create("Coins", wallet, alex),
+            "Not created. Wallet · Alex already has Coins. Pick another name or owner.",
+        ),
+        (
+            Ask::Create("Coins", wallet, None),
+            "Not created. Wallet · Alex already has Coins · Joint. Pick another name or owner.",
+        ),
+        (
+            Ask::Create("Coins", wallet, sam),
+            "Not created. Wallet · Alex already has Coins · Sam. Pick another name or owner.",
+        ),
+        (
+            Ask::Create("Key", inner, None),
+            "Not created. Box already has Key. Pick another name or owner.",
+        ),
+        (
+            Ask::Create("Key", inner, alex),
+            "Not created. Box already has Key · Alex. Pick another name or owner.",
+        ),
+        (
+            Ask::Create("Groceries", h.expenses, None),
+            "Not created. Expenses already has Groceries. Pick another name.",
+        ),
+        (
+            Ask::Rename(sams_checking, "Chequing"),
+            "Not saved. Assets already has Chequing · Sam. Pick another name.",
+        ),
+        (
+            Ask::Rename(rent_jar, "Old savings"),
+            "Not saved. Assets already has Old savings, which is archived. Pick another name, or unarchive that one.",
+        ),
+        (
+            Ask::Move(holiday, h.savings),
+            "Not saved. Savings already has Holiday fund · Alex. Pick another name or another place.",
+        ),
+        (
+            Ask::Move(loose_coins, wallet),
+            "Not saved. Wallet · Alex already has Coins. Pick another name or another place.",
+        ),
+        (
+            Ask::Give(chequing, sam),
+            "Not saved. Assets already has Chequing · Sam. Pick another owner or name.",
+        ),
+        (
+            Ask::Give(rent_jar, sam),
+            "Not saved. Assets already has rent jar · Sam. Capitals and extra spaces do not count. Pick another owner or name.",
+        ),
+        (
+            Ask::Give(old_jar, sam),
+            "Not saved. Assets already has Old jar · Sam, which is archived. Pick another owner or name, or unarchive that one.",
+        ),
+        (
+            Ask::Give(coins, alex),
+            "Not saved. Wallet · Alex already has Coins · Alex. Pick another owner or name.",
+        ),
+        (
+            Ask::Give(sams_chequing, None),
+            "Not saved. Assets already has Chequing · Joint. Pick another owner or name.",
+        ),
+        (
+            Ask::Give(alexs_coins, None),
+            "Not saved. Wallet · Alex already has Coins · Joint. Pick another owner or name.",
+        ),
+    ] {
+        said(&mut tx, h.admin, ask, sentence).await;
+    }
+
+    let created = form_refusals(
+        create_from_form(
+            &mut tx,
+            h.admin,
+            later(),
+            Kind::Asset,
+            &sent("Coins", wallet, None),
+        )
+        .await,
+        "the create form",
+    );
+    assert_only(
+        &created,
+        BoxName::Name,
+        "Wallet · Alex already has Coins · Joint. Pick another name or owner.",
+        "the create form",
+    );
+    let moved = (
+        holiday,
+        sent("Holiday fund", h.assets, alex),
+        sent("Holiday fund", h.savings, alex),
+    );
+    let given = |account, name| {
+        (
+            account,
+            sent(name, h.assets, None),
+            sent(name, h.assets, sam),
+        )
+    };
+    let archived_first = "archived";
+    for (before, (account, shown, wanted), under, line) in [
+        (
+            "",
+            moved.clone(),
+            BoxName::Name,
+            "Savings already has Holiday fund · Alex. Pick another name, place or owner.",
+        ),
+        (
+            archived_first,
+            moved,
+            BoxName::Name,
+            "Savings already has Holiday fund · Alex, which is archived. Pick another name, place or owner, or unarchive that one.",
+        ),
+        (
+            "",
+            given(chequing, "Chequing"),
+            BoxName::Owner,
+            "Assets already has Chequing · Sam. Pick another owner or name.",
+        ),
+        (
+            "",
+            (
+                sams_chequing,
+                sent("Chequing", h.assets, sam),
+                sent("Chequing", h.assets, None),
+            ),
+            BoxName::Owner,
+            "Assets already has Chequing · Joint. Pick another owner or name.",
+        ),
+        (
+            "",
+            (
+                coins,
+                sent("Coins", wallet, None),
+                sent("Coins", wallet, alex),
+            ),
+            BoxName::Owner,
+            "Wallet · Alex already has Coins · Alex. Pick another owner or name.",
+        ),
+        (
+            "",
+            given(rent_jar, "Rent jar"),
+            BoxName::Owner,
+            "Assets already has rent jar · Sam. Capitals and extra spaces do not count. Pick another owner or name.",
+        ),
+        (
+            "",
+            given(old_jar, "Old jar"),
+            BoxName::Owner,
+            "Assets already has Old jar · Sam, which is archived. Pick another owner or name, or unarchive that one.",
+        ),
+    ] {
+        if before == archived_first {
+            archived(&mut tx, h.admin, saved_holiday).await;
+        }
+        let refusals = change_refusals(
+            change_account(&mut tx, h.admin, later(), account, &shown, &wanted).await,
+            line,
+        );
+        assert_only(&refusals, under, line, line);
+    }
+    assert_sound(&mut tx, "whose the other account is").await;
+    roll_back(tx, "whose the other account is").await;
+    storage.close().await;
+}
+
+/// `lines` of the accounts list or of an account's page, one text each: the level, the name and,
+/// where the line has one, the owner in brackets.
+fn written(lines: &[ChartLine]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| match line {
+            ChartLine::Account(row) => {
+                let owner = row
+                    .owner
+                    .as_ref()
+                    .map(|owner| format!(" ({})", owner.display_name))
+                    .unwrap_or_default();
+                format!("{} {}{owner}", row.level, row.name)
+            }
+            ChartLine::Other(other) => format!("{} <other>", other.level),
+        })
+        .collect()
+}
+
+/// Three accounts of one name apart by capitals, the household's, Alex's and Sam's, each holding
+/// one account, made in each of the six orders inside a place of their own, between an apple and a
+/// zebra: the list and the place's own page have the household's first, then Alex's, then Sam's,
+/// though Sam joined the book first and has the lower username, and each is followed in the list
+/// by what is inside it. Directly under Assets it is the same, and so is all of it once Alex is
+/// deactivated.
+///
+/// Proves: SPEC decision 288: in the accounts list and among an account's sub-accounts, accounts whose names fold alike stand joint first, then by their people's display names, whatever order they were made in, each followed by what is inside it
+#[tokio::test]
+async fn accounts_of_one_name_stand_joint_first_then_by_person() {
+    let (_dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "the order of one name").await;
+    let sam = person(&mut tx, admin, "amy", "Sam").await;
+    let alex = person(&mut tx, admin, "zed", "Alex").await;
+    let assets = account_named(&mut tx, "Assets").await;
+    let namesakes = [
+        ("coins", None, "Bits"),
+        ("Coins", Some(alex), "Notes"),
+        ("COINS", Some(sam), "Dimes"),
+    ];
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let mut listed = Vec::new();
+    let mut places = Vec::new();
+    for (number, order) in orders.into_iter().enumerate() {
+        let name = format!("Place {number}");
+        let place = create(&mut tx, admin, &name, assets).await.id;
+        create(&mut tx, admin, "zebra", place).await;
+        for index in order {
+            let (name, owner, inside) = namesakes[index];
+            let holder = taken(&mut tx, admin, Ask::Create(name, place, owner))
+                .await
+                .id;
+            create(&mut tx, admin, inside, holder).await;
+        }
+        create(&mut tx, admin, "Apple", place).await;
+        places.push(place);
+        listed.push(format!("1 {name}"));
+        listed.extend(
+            [
+                "2 Apple",
+                "2 coins",
+                "3 Bits",
+                "2 Coins (Alex)",
+                "3 Notes",
+                "2 COINS (Sam)",
+                "3 Dimes",
+                "2 zebra",
+            ]
+            .map(String::from),
+        );
+    }
+    for index in orders[5] {
+        let (name, owner, _) = namesakes[index];
+        taken(&mut tx, admin, Ask::Create(name, assets, owner)).await;
+    }
+    let mut expected: Vec<String> = ["1 coins", "1 Coins (Alex)", "1 COINS (Sam)"]
+        .map(String::from)
+        .to_vec();
+    expected.extend(listed);
+    for label in ["while both are active", "once Alex is deactivated"] {
+        if label == "once Alex is deactivated" {
+            test_support::deactivate_unchecked(&mut tx, alex, admin, later()).await;
+        }
+        let list = chart::chart(&mut tx, today(), false)
+            .await
+            .unwrap_or_else(|error| panic!("cannot read the list: {error}"));
+        assert_eq!(
+            written(&list.assets.rows),
+            expected,
+            "the accounts list {label}"
+        );
+        for place in &places {
+            let view = chart::account_view(&mut tx, today(), *place)
+                .await
+                .unwrap_or_else(|error| panic!("cannot read account {place}: {error}"))
+                .unwrap_or_else(|| panic!("account {place} has no page"));
+            assert_eq!(
+                written(&view.inside),
+                [
+                    "1 Apple",
+                    "1 coins",
+                    "1 Coins (Alex)",
+                    "1 COINS (Sam)",
+                    "1 zebra"
+                ],
+                "the page of {} {label}",
+                view.name
+            );
+        }
+    }
+    assert_sound(&mut tx, "the order of one name").await;
+    roll_back(tx, "the order of one name").await;
+    storage.close().await;
+}
+
+/// Plants `owner` as the owner of `account`, which may not have one, as a damaged book holds it: no
+/// operation gives a category, an account under Equity or a built-in account an owner, so the row
+/// is written with unchecked SQL, as [`plant_name`] writes its.
+async fn plant_owner(tx: &mut WriteTransaction, account: AccountId, owner: UserId) {
+    let changed = sqlx::query("UPDATE accounts SET owner_user_id = ?1 WHERE id = ?2")
+        .bind(owner)
+        .bind(account)
+        .execute(&mut **tx)
+        .await
+        .unwrap_or_else(|error| panic!("cannot give account {account} an owner: {error}"))
+        .rows_affected();
+    assert_eq!(changed, 1, "rows changed by giving account {account}");
+}
+
+/// Groceries, the built-in Uncategorized, Reserve under Equity and the built-in Opening Balances,
+/// each given to Sam by hand: another one of the name is refused when created, renamed and moved
+/// there, as though nobody owned the damaged one, and the damaged one itself, renamed or moved
+/// beside a sound account, is refused the name that has; the line names no person, and nothing is
+/// written.
+///
+/// Proves: SPEC decision 288, INV-10 (Core half): where a damaged book has given a category or an account under Equity an owner, planted through SQL, a second account of its name in its place is still refused at create, rename and move
+#[tokio::test]
+async fn an_owner_from_a_damaged_book_does_not_free_a_categorys_name() {
+    let (_dir, storage, initialized) = seeded(true).await;
+    let mut tx = begin(&storage, "an owner planted").await;
+    let h = two_people(&mut tx, initialized.admin.id).await;
+    let reserve = create(&mut tx, h.admin, "Reserve", h.equity).await.id;
+    let groceries = account_named(&mut tx, "Expenses:Groceries").await;
+    let uncategorized = account_named(&mut tx, "Expenses:Uncategorized").await;
+    let opening = account_named(&mut tx, "Equity:Opening Balances").await;
+    for (damaged, name, root, section, movable) in [
+        (groceries, "Groceries", h.expenses, "Expenses", true),
+        (
+            uncategorized,
+            "Uncategorized",
+            h.expenses,
+            "Expenses",
+            false,
+        ),
+        (reserve, "Reserve", h.equity, "Equity", true),
+        (opening, "Opening Balances", h.equity, "Equity", false),
+    ] {
+        let beside = format!("Beside {name}");
+        let holder = create(&mut tx, h.admin, &beside, root).await.id;
+        let inside = create(&mut tx, h.admin, name, holder).await.id;
+        plant_owner(&mut tx, damaged, h.sam).await;
+        let fact = format!("{section} already has {name}.");
+        for (ask, sentence) in [
+            (
+                Ask::Create(name, root, None),
+                format!("Not created. {fact} Pick another name."),
+            ),
+            (
+                Ask::Rename(holder, name),
+                format!("Not saved. {fact} Pick another name."),
+            ),
+            (
+                Ask::Move(inside, root),
+                format!("Not saved. {fact} Pick another name or another place."),
+            ),
+            (
+                Ask::Rename(damaged, &beside),
+                format!("Not saved. {section} already has {beside}. Pick another name."),
+            ),
+        ] {
+            said(&mut tx, h.admin, ask, &sentence).await;
+        }
+        if movable {
+            said(
+                &mut tx,
+                h.admin,
+                Ask::Move(damaged, holder),
+                &format!(
+                    "Not saved. {beside} already has {name}. Pick another name or another place."
+                ),
+            )
+            .await;
+        }
+    }
+    roll_back(tx, "an owner planted").await;
     storage.close().await;
 }
 

@@ -87,7 +87,7 @@ Enforcement: Core = nage-core refuses the operation; Schema = constraint or trig
 | INV-7 | Each write to a transaction or its postings bumps its version by one; edit forms name the expected version | Core |
 | INV-8 | Exactly five roots, one per kind, each system-keyed; no posting on a root | Core, Check |
 | INV-9 | A child's kind equals its parent's; no cycles; depth at most six segments including the root | Schema, Core, Check |
-| INV-10 | Sibling names unique ignoring case; root names unique; no colon in a name, and no angle or middle dot in a name typed or changed (the Check half is the colon's alone) | Schema, Core, Check |
+| INV-10 | Sibling names unique ignoring case for one owner in one place, having no owner counting as one; root names unique; no colon in a name, and no angle or middle dot in a name typed or changed (the Check half is the colon's alone) | Schema, Core, Check |
 | INV-11 | The eight system-keyed accounts exist and are never deleted, archived or re-parented; roots are never renamed | Core, Check |
 | INV-12 | An archived account under Assets or Liabilities has live postings that sum to zero; an archived account's children are archived; nothing touching it was created after archiving | Core, Check |
 | INV-13 | At most one live opening-balance transaction per account, only on Assets or Liabilities accounts: two postings, the account against Equity:Opening Balances | Core, Check |

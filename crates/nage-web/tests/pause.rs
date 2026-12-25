@@ -15,7 +15,7 @@ use nage_web::{AppState, Hashing, HealthProbe};
 use common::VERSION;
 use common::app::{
     ADMIN, App, Client, Gate, HOUR, OTHER, OTHER_PASSWORD, Options, PASSWORD, Reply,
-    WRONG_PASSWORD, assert_one_alert, attribute, control,
+    WRONG_PASSWORD, alone_at_a_gate, assert_one_alert, attribute, control,
 };
 
 /// One sign-in attempt for `username` with `password`.
@@ -393,6 +393,8 @@ async fn a_right_password_whose_check_ends_during_a_pause_signs_nobody_in() {
     })
     .await;
     app.set_up().await;
+    // The wrong passwords need a permit each while the right one holds one.
+    let alone = alone_at_a_gate().await;
     gate.arm();
     let (reply, ()) = tokio::join!(attempt(&app, ADMIN, PASSWORD), async {
         gate.wait_entered(1).await;
@@ -402,6 +404,7 @@ async fn a_right_password_whose_check_ends_during_a_pause_signs_nobody_in() {
         }
         gate.open();
     });
+    drop(alone);
     assert_paused(&reply, 60, "the right password checked before the pause");
     assert_eq!(app.session_rows().await, 0, "sessions during the pause");
     app.clock.advance(60);

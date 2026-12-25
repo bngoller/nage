@@ -1,8 +1,8 @@
-//! The account pages over HTTP (SPEC 6.2, W2, INV-27, INV-28, decisions 128 to 137), driving the
-//! router in process with a clock the tests set: the addresses behind the sign-in and the Origin
-//! check, the list, the create pages, an account's page and its one-time messages, the change
-//! form with its clash, the confirmations, and the refusals with their statuses, every write all
-//! or none. Every scenario is built through the core's operations.
+//! The account pages over HTTP (SPEC 6.2, W2, INV-27, INV-28, decisions 128 to 137, 288 and 290),
+//! driving the router in process with a clock the tests set: the addresses behind the sign-in and
+//! the Origin check, the list, the create pages, an account's page and its one-time messages, the
+//! change form with its clash, the confirmations, and the refusals with their statuses, every
+//! write all or none. Every scenario is built through the core's operations.
 
 mod common;
 
@@ -3187,8 +3187,8 @@ async fn a_name_with_either_new_sign_is_refused_under_the_name_box() {
 /// Names that hold markup are written as text: in the Not yet. line of an archive page, in the
 /// line after an archive, and, for a person whose display name holds markup, in a place line, in
 /// their pill on the list and in the list of what an account holds, in a pick list's line and in a
-/// sentence that names the holder, under Name on the create form and on the change form; no tag of
-/// them reaches a page.
+/// sentence that names the holder, and in one that names the account that has the name, under Name
+/// on the create form and on the change form; no tag of them reaches a page.
 ///
 /// Proves: Milestone 3 slice 0 web rule 4: an account holding a sub-account whose name holds markup shows that name escaped in the Not yet. line of its archive page, and an account whose name holds markup, archived through its page, is named escaped in the line after the change, and a person whose display name holds markup is written escaped in a place line, in a pick list's line and in a sentence that names a holder; no tag of any of these names reaches the page as markup
 #[tokio::test]
@@ -3266,31 +3266,40 @@ async fn a_name_with_markup_is_written_as_text_in_a_line_and_in_a_notice() {
     );
     no_tag(&form, "the create form");
 
-    let inside = purse.to_string();
-    let reply = sam
-        .post(
-            "/accounts/new?under=assets",
-            &[
-                ("name", "Coins"),
-                ("inside", inside.as_str()),
-                ("owner", ""),
-            ],
-        )
-        .await;
-    assert_eq!(
-        reply.status,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "status of the name in use:\n{}",
-        reply.body
-    );
-    assert_eq!(
-        problem_under(&reply, "name").as_deref(),
-        Some("Purse · <u>Kim</u> already has Coins. Pick another name."),
-        "the sentence that names the holder"
-    );
-    no_tag(&reply, "the refused create");
+    let (inside, kims) = (purse.to_string(), kim.id.to_string());
+    for (name, inside, line) in [
+        (
+            "Coins",
+            inside.as_str(),
+            "Purse · <u>Kim</u> already has Coins. Pick another name or owner.",
+        ),
+        (
+            "Purse",
+            "",
+            "Assets already has Purse · <u>Kim</u>. Pick another name or owner.",
+        ),
+    ] {
+        let reply = sam
+            .post(
+                "/accounts/new?under=assets",
+                &[("name", name), ("inside", inside), ("owner", kims.as_str())],
+            )
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of the name in use, {name}:\n{}",
+            reply.body
+        );
+        assert_eq!(
+            problem_under(&reply, "name").as_deref(),
+            Some(line),
+            "the sentence that names the holder and the account that has the name {name}"
+        );
+        no_tag(&reply, "the refused create");
+    }
 
-    let spare = app.add_account("Assets:Purse", "Spare", None).await;
+    let spare = app.add_account("Assets:Purse", "Spare", Some(kim.id)).await;
     let edit = format!("/accounts/{spare}/edit");
     let mut sent = fields(&sam.get(&edit).await);
     set(&mut sent, "name", "Coins");
@@ -3303,7 +3312,7 @@ async fn a_name_with_markup_is_written_as_text_in_a_line_and_in_a_notice() {
     );
     assert_eq!(
         problem_under(&reply, "name").as_deref(),
-        Some("Purse · <u>Kim</u> already has Coins. Pick another name."),
+        Some("Purse · <u>Kim</u> already has Coins. Pick another name or owner."),
         "the change form's line under Name that names the holder"
     );
     no_tag(&reply, "the refused change");
@@ -3404,6 +3413,585 @@ async fn a_name_with_markup_is_written_as_text_in_a_line_and_in_a_notice() {
         reply.body
     );
     no_tag(&reply, "the Remove page of Pouch");
+}
+
+/// The household's Checking and Sam's stand directly under Assets; the create form for Alex with
+/// the same name is one write and leads to the new account's page, which says that it was created
+/// as ever. The list then shows the three beside each other, the household's first, then Alex's,
+/// then Sam's, though Alex's was made last, each with its owner's pill.
+///
+/// Proves: SPEC decision 288: a create form for Alex with a name Sam's and the household's accounts have under Assets answers 303, the account stands beside them in the list, the household's first, then Alex's, then Sam's, and the line after it is as before
+#[tokio::test]
+async fn a_second_persons_account_takes_a_name_that_is_taken() {
+    let (app, mut sam) = household().await;
+    let sam_id = admin(&app).await;
+    let alex = app.add_named_user("alex", "Alex").await;
+    let joint = app.account("Assets:Checking").await;
+    let sams = app.add_account("Assets", "Checking", Some(sam_id)).await;
+    let before = rows(&app).await;
+    let reply = sam
+        .post(
+            "/accounts/new?under=assets",
+            &[
+                ("name", "Checking"),
+                ("inside", ""),
+                ("owner", &alex.id.to_string()),
+            ],
+        )
+        .await;
+    assert_eq!(
+        reply.status,
+        StatusCode::SEE_OTHER,
+        "status of the create for Alex:\n{}",
+        reply.body
+    );
+    let alexs = app.account("Assets:Checking · alex").await;
+    assert_see_other(&reply, &format!("/accounts/{alexs}"), "the create for Alex");
+    let after = rows(&app).await;
+    assert_eq!(after.len(), before.len() + 1, "rows after the create");
+    assert_eq!(
+        after
+            .iter()
+            .filter(|account| account.id != alexs)
+            .collect::<Vec<_>>(),
+        before.iter().collect::<Vec<_>>(),
+        "the other accounts after the create"
+    );
+    let shown = sam.get(&format!("/accounts/{alexs}")).await;
+    assert_eq!(
+        shown.notices(),
+        [(String::from("status"), String::from("Checking created."))],
+        "the line after the create"
+    );
+
+    let list = sam.get("/accounts").await;
+    let main = main_of(&list.body);
+    let lines: Vec<(String, Option<&str>)> = main
+        .split("<li ")
+        .skip(1)
+        .filter(|line| line.contains(r#"<span class="name">Checking</span>"#))
+        .map(|line| {
+            let link = start_tags(line, "<a ").first().copied().unwrap_or_default();
+            let pill = line
+                .split_once(r#"<small class="tag owner "#)
+                .and_then(|(_, rest)| rest.split_once('>'))
+                .and_then(|(_, rest)| rest.split("</small>").next());
+            (attribute(link, "href").unwrap_or_default(), pill)
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (format!("/accounts/{joint}"), None),
+            (format!("/accounts/{alexs}"), Some("Alex")),
+            (format!("/accounts/{sams}"), Some("Sam")),
+        ],
+        "the accounts named Checking on the list, in order:\n{main}"
+    );
+}
+
+/// Asserts that `reply`, the form `what` sent as `sent`, is refused in one box: 422, `not_done` and
+/// the count of one at the top, `line` under the box `refused` alone, which alone is marked, every
+/// box as it was sent and no message cookie.
+fn assert_one_box_refused(
+    reply: &Reply,
+    not_done: &str,
+    refused: &str,
+    line: &str,
+    sent: [(&str, &str); 3],
+    what: &str,
+) {
+    assert_eq!(
+        reply.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "status of {what}:\n{}",
+        reply.body
+    );
+    assert_eq!(
+        reply.notices(),
+        [(
+            String::from("alert"),
+            format!("{not_done} One box needs a change.")
+        )],
+        "the top of {what}"
+    );
+    assert_boxes(
+        reply,
+        ["name", "inside", "owner"].map(|name| (name, (name == refused).then_some(line))),
+        what,
+    );
+    for (name, typed) in sent {
+        assert_eq!(
+            sent_value(reply, name).as_deref(),
+            Some(typed),
+            "{what} keeps what was sent in {name}"
+        );
+    }
+    assert_no_message(reply, what);
+}
+
+/// A name its owner has in that place, refused under Name with whose the other account is: on the
+/// create form Alex's own Checking beside the household's, in other capitals; the household's own;
+/// Alex's own Coins inside Alex's Wallet, which stands bare, and the joint Kitty there, which
+/// carries Joint; and an archived one of Alex's. On the change form, Alex's Jar moved inside
+/// Savings, where Alex has a Jar, the household's Tin renamed to Cash, and Tin, given to Alex by
+/// another save after the form was opened, renamed to Jar: the new name is judged for the owner
+/// saved now. What was typed is kept and no row changes.
+///
+/// Proves: SPEC decisions 132 and 288: a create form for a name its owner has in that place, and a change form that moves an account beside its owner's namesake, answer 422 with the line under Name alone, whose the other account is in it, one box counted at the top, what was typed kept and no row changed
+#[tokio::test]
+async fn a_name_the_owner_has_is_refused_under_name_and_writes_nothing() {
+    let (app, mut sam) = household().await;
+    let assets = app.account("Assets").await.to_string();
+    let savings = app.account("Assets:Savings").await.to_string();
+    let alex_id = app.add_named_user("alex", "Alex").await.id;
+    app.add_account("Assets", "Checking", Some(alex_id)).await;
+    let wallet = app.add_account("Assets", "Wallet", Some(alex_id)).await;
+    app.add_account("Assets:Wallet", "Coins", Some(alex_id))
+        .await;
+    app.add_account("Assets:Wallet", "Kitty", None).await;
+    let old = app.add_account("Assets", "Old jar", Some(alex_id)).await;
+    archive(&app, old).await;
+    let jar = app.add_account("Assets", "Jar", Some(alex_id)).await;
+    app.add_account("Assets:Savings", "Jar", Some(alex_id))
+        .await;
+    let tin = app.add_account("Assets", "Tin", None).await;
+    let (alex, wallet) = (alex_id.to_string(), wallet.to_string());
+    let (assets, savings) = (assets.as_str(), savings.as_str());
+    let (alex, wallet) = (alex.as_str(), wallet.as_str());
+    let before = rows(&app).await;
+
+    for (name, inside, owner, line) in [
+        (
+            "checking",
+            assets,
+            alex,
+            "Assets already has Checking · Alex. Capitals and extra spaces do not count. Pick another name or owner.",
+        ),
+        (
+            "Checking",
+            assets,
+            "",
+            "Assets already has Checking. Pick another name or owner.",
+        ),
+        (
+            "Coins",
+            wallet,
+            alex,
+            "Wallet · Alex already has Coins. Pick another name or owner.",
+        ),
+        (
+            "Kitty",
+            wallet,
+            "",
+            "Wallet · Alex already has Kitty · Joint. Pick another name or owner.",
+        ),
+        (
+            "Old jar",
+            assets,
+            alex,
+            "Assets already has Old jar · Alex, which is archived. Pick another name or owner, or unarchive that one.",
+        ),
+    ] {
+        let sent = [("name", name), ("inside", inside), ("owner", owner)];
+        let reply = sam.post("/accounts/new?under=assets", &sent).await;
+        assert_one_box_refused(
+            &reply,
+            "Not created.",
+            "name",
+            line,
+            sent,
+            &format!("the create form refused with {line:?}"),
+        );
+    }
+
+    for (id, name, inside, owner, line) in [
+        (
+            jar,
+            "Jar",
+            savings,
+            alex,
+            "Savings already has Jar · Alex. Pick another name, place or owner.",
+        ),
+        (
+            tin,
+            "Cash",
+            assets,
+            "",
+            "Assets already has Cash. Pick another name or owner.",
+        ),
+    ] {
+        let edit = format!("/accounts/{id}/edit");
+        let mut form = fields(&sam.get(&edit).await);
+        let sent = [("name", name), ("inside", inside), ("owner", owner)];
+        for (field, value) in sent {
+            set(&mut form, field, value);
+        }
+        let reply = sam.post(&edit, &pairs(&form)).await;
+        assert_one_box_refused(
+            &reply,
+            "Not saved.",
+            "name",
+            line,
+            sent,
+            &format!("the change form refused with {line:?}"),
+        );
+    }
+    assert_eq!(rows(&app).await, before, "the accounts after the refusals");
+
+    let edit = format!("/accounts/{tin}/edit");
+    let mut form = fields(&sam.get(&edit).await);
+    give(&app, tin, Some(alex_id)).await;
+    let before = rows(&app).await;
+    set(&mut form, "name", "Jar");
+    let reply = sam.post(&edit, &pairs(&form)).await;
+    assert_one_box_refused(
+        &reply,
+        "Not saved.",
+        "name",
+        "Assets already has Jar · Alex. Pick another name or owner.",
+        [("name", "Jar"), ("inside", assets), ("owner", "")],
+        "the new name of an account given to Alex meanwhile",
+    );
+    assert_eq!(
+        rows(&app).await,
+        before,
+        "the accounts after the refusal beside an owner changed meanwhile"
+    );
+}
+
+/// The change form with the owner alone changed, to one who has an account of that name there: the
+/// household's Checking given to Sam and, where only capitals differ, to Alex, and Sam's made joint.
+/// The line stands under Owner, which alone is marked, says whose the other account is, Joint
+/// included, the owner picked is kept, and no row changes. So it is when another save renamed the
+/// account after the form was opened: the new owner is judged by the name saved now.
+///
+/// Proves: SPEC decisions 134 and 288: a change form that gives an account to a person who has one of that name there answers 422 with the line under Owner, marked, nothing under Name, one box counted at the top, the owner picked kept and no row changed
+#[tokio::test]
+async fn a_change_of_owner_alone_is_refused_under_owner_and_writes_nothing() {
+    let (app, mut sam) = household().await;
+    let assets = app.account("Assets").await.to_string();
+    let sam_id = admin(&app).await;
+    let alex_id = app.add_named_user("alex", "Alex").await.id;
+    let joint = app.account("Assets:Checking").await;
+    let sams = app.add_account("Assets", "Checking", Some(sam_id)).await;
+    app.add_account("Assets", "CHECKING", Some(alex_id)).await;
+    let (sam_id, alex) = (sam_id.to_string(), alex_id.to_string());
+    let before = rows(&app).await;
+    for (id, owner, line) in [
+        (
+            joint,
+            sam_id.as_str(),
+            "Assets already has Checking · Sam. Pick another owner or name.",
+        ),
+        (
+            joint,
+            alex.as_str(),
+            "Assets already has CHECKING · Alex. Capitals and extra spaces do not count. Pick another owner or name.",
+        ),
+        (
+            sams,
+            "",
+            "Assets already has Checking · Joint. Pick another owner or name.",
+        ),
+    ] {
+        let edit = format!("/accounts/{id}/edit");
+        let mut form = fields(&sam.get(&edit).await);
+        set(&mut form, "owner", owner);
+        let reply = sam.post(&edit, &pairs(&form)).await;
+        assert_one_box_refused(
+            &reply,
+            "Not saved.",
+            "owner",
+            line,
+            [
+                ("name", "Checking"),
+                ("inside", assets.as_str()),
+                ("owner", owner),
+            ],
+            &format!("the change of owner refused with {line:?}"),
+        );
+    }
+    assert_eq!(rows(&app).await, before, "the accounts after the refusals");
+
+    let tin = app.add_account("Assets", "Old tin", None).await;
+    let edit = format!("/accounts/{tin}/edit");
+    let mut form = fields(&sam.get(&edit).await);
+    rename(&app, tin, "Checking tin").await;
+    app.add_account("Assets", "Checking tin", Some(alex_id))
+        .await;
+    let before = rows(&app).await;
+    set(&mut form, "owner", &alex);
+    let reply = sam.post(&edit, &pairs(&form)).await;
+    assert_one_box_refused(
+        &reply,
+        "Not saved.",
+        "owner",
+        "Assets already has Checking tin · Alex. Pick another owner or name.",
+        [
+            ("name", "Old tin"),
+            ("inside", assets.as_str()),
+            ("owner", alex.as_str()),
+        ],
+        "the change of owner of an account renamed meanwhile",
+    );
+    assert_eq!(
+        rows(&app).await,
+        before,
+        "the accounts after the refusal beside a name changed meanwhile"
+    );
+}
+
+/// A name in use beside an owner the list does not offer: Lee, deactivated, who has a Checking
+/// directly under Assets as the household has, a number no user has and one Nage never prints. The
+/// create form and the change form each show one line, under Owner, and count one box: whose name it
+/// would be is not known, so nothing is said of it. No row changes.
+///
+/// Proves: SPEC decision 288: a create form and a change form with a name in use and an owner outside the list answer 422 with one line, under Owner, and one box counted at the top
+#[tokio::test]
+async fn a_refused_owner_leaves_the_name_line_out() {
+    let (app, mut sam) = household().await;
+    let assets = app.account("Assets").await.to_string();
+    let lee = app.add_named_user("lee", "Lee").await.id;
+    app.add_account("Assets", "Checking", Some(lee)).await;
+    app.deactivate(lee).await;
+    let spare = app.add_account("Assets", "Spare", None).await;
+    let edit = format!("/accounts/{spare}/edit");
+    let shown = fields(&sam.get(&edit).await);
+    let before = rows(&app).await;
+    for owner in [lee.to_string(), String::from("987654"), format!("+{lee}")] {
+        let sent = [
+            ("name", "Checking"),
+            ("inside", assets.as_str()),
+            ("owner", owner.as_str()),
+        ];
+        let created = sam.post("/accounts/new?under=assets", &sent).await;
+        let mut form = shown.clone();
+        for (field, value) in sent {
+            set(&mut form, field, value);
+        }
+        let changed = sam.post(&edit, &pairs(&form)).await;
+        for (reply, not_done, what) in [
+            (&created, "Not created.", "the create form"),
+            (&changed, "Not saved.", "the change form"),
+        ] {
+            let what = format!("{what} with the owner {owner}");
+            assert_eq!(
+                reply.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "status of {what}:\n{}",
+                reply.body
+            );
+            assert_eq!(
+                reply.notices(),
+                [(
+                    String::from("alert"),
+                    format!("{not_done} One box needs a change.")
+                )],
+                "the top of {what}"
+            );
+            assert_eq!(
+                reply.refused_boxes(),
+                [(String::from("owner"), String::from(OWNER_LINE))],
+                "the boxes of {what}"
+            );
+            assert_eq!(value_of(reply, "name"), "Checking", "the name of {what}");
+            assert_no_message(reply, &what);
+        }
+    }
+    assert_eq!(rows(&app).await, before, "the accounts after the refusals");
+}
+
+/// Sam's Purse is renamed Coins and given to Alex in one save, where Sam has a Coins and Alex a
+/// Purse: the new name alone would meet Sam's, the new owner alone would meet Alex's, and where the
+/// save ends nobody has the name. Both are saved at once, and the two others stay as they were.
+///
+/// Proves: SPEC decision 288, INV-28: a change form with a new name and a new owner, whose half-way states would each meet a namesake, answers 303 and both are saved
+#[tokio::test]
+async fn a_save_of_name_and_owner_together_ends_allowed() {
+    let (app, mut sam) = household().await;
+    let assets = app.account("Assets").await;
+    let sam_id = admin(&app).await;
+    let alex = app.add_named_user("alex", "Alex").await.id;
+    let purse = app.add_account("Assets", "Purse", Some(sam_id)).await;
+    app.add_account("Assets", "Coins", Some(sam_id)).await;
+    app.add_account("Assets", "Purse", Some(alex)).await;
+    let others = |all: Vec<Account>| -> Vec<Account> {
+        all.into_iter()
+            .filter(|account| account.id != purse)
+            .collect()
+    };
+    let before = others(rows(&app).await);
+    let edit = format!("/accounts/{purse}/edit");
+    let mut sent = fields(&sam.get(&edit).await);
+    set(&mut sent, "name", "Coins");
+    set(&mut sent, "owner", &alex.to_string());
+    app.clock.advance(60);
+    let reply = sam.post(&edit, &pairs(&sent)).await;
+    assert_see_other(
+        &reply,
+        &format!("/accounts/{purse}"),
+        "the save of the name and the owner",
+    );
+    assert_eq!(
+        reply.message_cookie().map(|(value, _)| value),
+        Some(format!("account-changed.{purse}")),
+        "the one-time message of the save"
+    );
+    let saved = row(&app, purse).await;
+    assert_eq!(
+        (saved.name.as_str(), saved.parent_id, saved.owner_user_id),
+        ("Coins", Some(assets), Some(alex)),
+        "the account after the save"
+    );
+    assert_eq!(saved.updated_at, app.clock.now(), "when it was changed");
+    assert_eq!(
+        others(rows(&app).await),
+        before,
+        "the other accounts after the save"
+    );
+}
+
+/// Two people displayed as Sam, sam and one whose username holds markup, each with a Purse directly
+/// under Assets, and Alex, whose display name nobody shares. The create form and the change form
+/// write each Sam with the username in brackets, in the lines under Inside and in the choices under
+/// Owner, and Alex as ever; so do the line of a create refused under Name and of a change refused
+/// under Owner, and the clash page's line Owner under Saved now. The username is text everywhere.
+///
+/// Proves: SPEC decision 290: in a book with two people displayed as Sam the create form and the change form write each with the username in brackets under Inside and Owner, escaped as text, a refused form's line too, and the clash page's line Owner
+#[tokio::test]
+async fn the_forms_tell_two_people_of_one_display_name_apart() {
+    const TWIN: &str = r#"<b>"sam"</b>"#;
+    const TWIN_AS_TEXT: &str = "&#60;b&#62;&#34;sam&#34;&#60;/b&#62;";
+    let (app, mut sam) = household().await;
+    let sam_id = admin(&app).await;
+    let twin = app.add_named_user(TWIN, "Sam").await.id;
+    let alex = app.add_named_user("alex", "Alex").await.id;
+    let sams = app.add_account("Assets", "Purse", Some(sam_id)).await;
+    let twins = app.add_account("Assets", "Purse", Some(twin)).await;
+    let alexs = app.add_account("Assets", "Purse", Some(alex)).await;
+    let joint = app.add_account("Assets", "Purse", None).await;
+    let no_tag = |reply: &Reply, what: &str| {
+        for tag in ["<b>", "</b>"] {
+            assert!(
+                !reply.body.contains(tag),
+                "{what} writes {tag} of the username as markup:\n{}",
+                reply.body
+            );
+        }
+    };
+
+    let edit = format!("/accounts/{joint}/edit");
+    for uri in ["/accounts/new?under=assets", edit.as_str()] {
+        let form = sam.get(uri).await;
+        assert_eq!(form.status, StatusCode::OK, "status of {uri}");
+        for (list, value, written) in [
+            (
+                "inside",
+                sams.to_string(),
+                String::from("Purse · Sam (sam)"),
+            ),
+            (
+                "inside",
+                twins.to_string(),
+                format!("Purse · Sam ({TWIN_AS_TEXT})"),
+            ),
+            ("inside", alexs.to_string(), String::from("Purse · Alex")),
+            ("owner", sam_id.to_string(), String::from("Sam (sam)")),
+            ("owner", twin.to_string(), format!("Sam ({TWIN_AS_TEXT})")),
+            ("owner", alex.to_string(), String::from("Alex")),
+        ] {
+            assert_eq!(
+                option(&form, list, &value)
+                    .as_deref()
+                    .and_then(|option| option.split_once('>'))
+                    .map(|(_, text)| text),
+                Some(written.as_str()),
+                "the choice {value} of the list {list} on {uri}:\n{}",
+                form.body
+            );
+        }
+        no_tag(&form, uri);
+    }
+
+    let before = rows(&app).await;
+    let created = sam
+        .post(
+            "/accounts/new?under=assets",
+            &[
+                ("name", "Purse"),
+                ("inside", ""),
+                ("owner", &twin.to_string()),
+            ],
+        )
+        .await;
+    let mut sent = fields(&sam.get(&edit).await);
+    set(&mut sent, "owner", &twin.to_string());
+    let changed = sam.post(&edit, &pairs(&sent)).await;
+    for (reply, name, ending, what) in [
+        (
+            &created,
+            "name",
+            "Pick another name or owner.",
+            "the refused create form",
+        ),
+        (
+            &changed,
+            "owner",
+            "Pick another owner or name.",
+            "the refused change form",
+        ),
+    ] {
+        assert_eq!(
+            reply.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "status of {what}:\n{}",
+            reply.body
+        );
+        assert_eq!(
+            reply.refused_boxes(),
+            [(
+                name.to_owned(),
+                format!("Assets already has Purse · Sam ({TWIN}). {ending}")
+            )],
+            "the boxes of {what}"
+        );
+        assert!(
+            reply.body.contains(&format!(
+                r#"<small class="problem">Assets already has Purse · Sam ({TWIN_AS_TEXT}). {ending}</small>"#
+            )),
+            "the line of {what} does not write the username as text:\n{}",
+            reply.body
+        );
+        no_tag(reply, what);
+    }
+    assert_eq!(rows(&app).await, before, "the accounts after the refusals");
+
+    let drawer = app.add_account("Assets", "Drawer", None).await;
+    let edit = format!("/accounts/{drawer}/edit");
+    for (theirs, mine, written) in [
+        (twin, alex, format!("Sam ({TWIN_AS_TEXT})")),
+        (sam_id, alex, String::from("Sam (sam)")),
+        (alex, twin, String::from("Alex")),
+    ] {
+        let mut sent = fields(&sam.get(&edit).await);
+        give(&app, drawer, Some(theirs)).await;
+        set(&mut sent, "owner", &mine.to_string());
+        let clash = sam.post(&edit, &pairs(&sent)).await;
+        assert_eq!(
+            clash.status,
+            StatusCode::CONFLICT,
+            "status of the change after another save gave the drawer away:\n{}",
+            clash.body
+        );
+        let line = format!("<dt>Owner</dt><dd>{written}</dd>");
+        assert!(
+            main_of(&clash.body).contains(&line),
+            "Saved now does not hold {line}:\n{}",
+            clash.body
+        );
+        no_tag(&clash, "the clash page of the drawer");
+    }
 }
 
 /// The name of an account that holds markup, quotes and an ampersand, and how a page writes it as

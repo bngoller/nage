@@ -11,17 +11,19 @@
 
 mod common;
 
-use nage_core::accounts::{NewAccount, create_account};
+use nage_core::accounts::{AccountError, AccountId, NewAccount, create_account, resolve};
 use nage_core::check::{self, Invariant, Outcome, Violation};
-use nage_core::storage::{Storage, StorageOptions};
+use nage_core::full_name;
+use nage_core::storage::{Storage, StorageOptions, WriteTransaction};
 use nage_core::test_support::{fixture_copy, migrate, open_migrated};
 use nage_core::transactions::{
     OpeningBalanceEdit, TransactionId, edit_opening_balance, remove_opening_balance,
 };
+use nage_core::users::UserId;
 
 use common::{
     LATER_TEXT, NOW_TEXT, account_named, begin, check_report, commit, corrupt, exec,
-    insert_transaction, insert_unlogged, labels, later, money, now, open_balance, post,
+    insert_transaction, insert_unlogged, labels, later, member, money, now, open_balance, post,
     raw_connection, reader, seeded, today,
 };
 
@@ -465,6 +467,298 @@ async fn inv10_finds_colons_stale_folds_and_colliding_names() {
         "the two roots folding alike have no collision line: {:?}",
         report.violations()
     );
+    storage.close().await;
+}
+
+/// Creates `name` under `parent` for `owner` (`None` is joint) by `by`.
+async fn create(
+    tx: &mut WriteTransaction,
+    by: UserId,
+    name: &str,
+    parent: AccountId,
+    owner: Option<UserId>,
+) -> AccountId {
+    let new = NewAccount {
+        name: String::from(name),
+        parent,
+        owner,
+    };
+    create_account(tx, by, now(), &new)
+        .await
+        .unwrap_or_else(|error| panic!("cannot create {name}: {error}"))
+        .id
+}
+
+/// INV-10 by owner: in books whose accounts are given one name by hand, two of sam's are reported in
+/// one line with sam in each member and so are three, two joint ones, one of them archived, in the
+/// line as it always was, and sam's beside alex's or beside a joint one not at all. Two accounts under Equity, one with an owner by hand, two
+/// categories, each with another person by hand, a built-in account with an owner by hand beside its
+/// namesake, and the section Assets with one beside a section renamed to it are judged as having
+/// none, their lines still writing the person stored.
+///
+/// Proves: INV-10 (Check half), SPEC decisions 288 and 289: of pairs planted in one place, two of one person are reported in one line with each member's person, two joint ones in the line as before, letter for letter, and two people's or a person's beside a joint one are not reported; a category and an account under Equity that a damaged book has given an owner are judged as having none and reported beside their namesakes
+#[tokio::test]
+async fn inv10_is_judged_by_owner_and_names_each_person() {
+    let (dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "accounts to be named alike").await;
+    let sam = member(&mut tx, admin, "sam").await;
+    let alex = member(&mut tx, admin, "alex").await;
+    let assets = account_named(&mut tx, "Assets").await;
+    let equity = account_named(&mut tx, "Equity").await;
+    let expenses = account_named(&mut tx, "Expenses").await;
+    let liabilities = account_named(&mut tx, "Liabilities").await;
+    let opening = account_named(&mut tx, "Equity:Opening Balances").await;
+    let sams = create(&mut tx, admin, "Chequing", assets, Some(sam)).await;
+    let sams_second = create(&mut tx, admin, "One", assets, Some(sam)).await;
+    let joint = create(&mut tx, admin, "Kitty", assets, None).await;
+    let joint_second = create(&mut tx, admin, "Two", assets, None).await;
+    // Beside the pairs, one of another owner each, and two people's of one name.
+    create(&mut tx, admin, "Chequing", assets, Some(alex)).await;
+    create(&mut tx, admin, "Chequing", assets, None).await;
+    create(&mut tx, admin, "Kitty", assets, Some(sam)).await;
+    let reserve = create(&mut tx, admin, "Reserve", equity, None).await;
+    let reserve_second = create(&mut tx, admin, "Three", equity, None).await;
+    let built_in_twin = create(&mut tx, admin, "Four", equity, None).await;
+    let food = create(&mut tx, admin, "Food", expenses, None).await;
+    let food_second = create(&mut tx, admin, "Five", expenses, None).await;
+    let jar = create(&mut tx, admin, "Jar", assets, Some(sam)).await;
+    let jar_second = create(&mut tx, admin, "Six", assets, Some(sam)).await;
+    let jar_third = create(&mut tx, admin, "Seven", assets, Some(sam)).await;
+    commit(tx, "accounts to be named alike").await;
+    assert_eq!(printed(&check_report(&storage).await), [""; 0], "as made");
+    let named = |id: AccountId, name: &str| {
+        format!(
+            "UPDATE accounts SET name = '{name}', name_folded = '{}' WHERE id = {id}",
+            name.to_lowercase()
+        )
+    };
+    let owned = |id: AccountId, owner: UserId| {
+        format!("UPDATE accounts SET owner_user_id = {owner} WHERE id = {id}")
+    };
+    let statements = [
+        String::from("DROP INDEX accounts_parent_owner_name_folded"),
+        String::from("DROP INDEX accounts_parent_name_folded_joint"),
+        named(sams_second, "chequing"),
+        named(jar_second, "jar"),
+        named(jar_third, "JAR"),
+        named(joint_second, "KITTY"),
+        format!("UPDATE accounts SET archived_at = '{LATER_TEXT}' WHERE id = {joint_second}"),
+        named(reserve_second, "reserve"),
+        owned(reserve_second, alex),
+        named(built_in_twin, "opening balances"),
+        owned(opening, sam),
+        named(food_second, "FOOD"),
+        owned(food, sam),
+        owned(food_second, alex),
+    ];
+    let statements: Vec<&str> = statements.iter().map(String::as_str).collect();
+    corrupt(&dir.db_path(), false, &statements).await;
+    let report = check_report(&storage).await;
+    assert_eq!(
+        printed(&report),
+        [
+            format!(
+                "INV-10 accounts {sams} (Chequing · sam) and {sams_second} (chequing · sam) fold alike as \"chequing\""
+            ),
+            format!(
+                "INV-10 accounts {jar} (Jar · sam) and {jar_second} (jar · sam) and {jar_third} (JAR · sam) fold alike as \"jar\""
+            ),
+            format!(
+                "INV-10 accounts {joint} (Kitty) and {joint_second} (KITTY) fold alike as \"kitty\""
+            ),
+            format!(
+                "INV-10 accounts {opening} (Opening Balances · sam) and {built_in_twin} (opening balances) fold alike as \"opening balances\""
+            ),
+            format!(
+                "INV-10 accounts {reserve} (Reserve) and {reserve_second} (reserve · alex) fold alike as \"reserve\""
+            ),
+            format!(
+                "INV-10 accounts {food} (Food · sam) and {food_second} (FOOD · alex) fold alike as \"food\""
+            ),
+        ]
+    );
+
+    // The two sections whose accounts may have an owner are built in and have none themselves. The
+    // stored fold, which the index of the roots compares, stays another.
+    corrupt(
+        &dir.db_path(),
+        false,
+        &[
+            &owned(assets, sam),
+            &format!(
+                "UPDATE accounts SET name = 'ASSETS', name_folded = 'assets-2' WHERE id = {liabilities}"
+            ),
+        ],
+    )
+    .await;
+    let alike = format!(
+        "INV-10 accounts {assets} (Assets · sam) and {liabilities} (ASSETS) fold alike as \"assets\""
+    );
+    let lines = printed(&check_report(&storage).await);
+    assert!(lines.contains(&alike), "no line `{alike}` in {lines:?}");
+    storage.close().await;
+}
+
+/// A fault of each rule that names an account by its full name, planted on sam's Coins inside
+/// alex's Wallet: a kind other than its parent's (INV-9), a stale fold and a colon (INV-10), an
+/// archive with a balance, before a later entry, and of the account that holds it (INV-12), a second
+/// opening balance (INV-13) and a last change by nobody (INV-26). Each line, whole, has both persons.
+///
+/// Proves: SPEC decision 289: a planted fault of INV-9, INV-10, INV-12, INV-13 and INV-26 on a person's account inside another person's each names it by its full name with both persons, letter for letter
+#[tokio::test]
+async fn a_line_that_names_an_account_writes_each_parts_person() {
+    let (dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "sam's Coins inside alex's Wallet").await;
+    let sam = member(&mut tx, admin, "sam").await;
+    let alex = member(&mut tx, admin, "alex").await;
+    let assets = account_named(&mut tx, "Assets").await;
+    let opening = account_named(&mut tx, "Equity:Opening Balances").await;
+    let wallet = create(&mut tx, admin, "Wallet", assets, Some(alex)).await;
+    let coins = create(&mut tx, admin, "Coins", wallet, Some(sam)).await;
+    let first = open_balance(&mut tx, admin, later(), coins, "2025-12-31", 500).await;
+    assert_eq!(first.id, TransactionId(1), "the entry's number");
+    commit(tx, "sam's Coins inside alex's Wallet").await;
+    assert_eq!(printed(&check_report(&storage).await), [""; 0], "as made");
+
+    let full = "Assets:Wallet · alex:Coins · sam";
+    let set = |id: AccountId, what: &str| format!("UPDATE accounts SET {what} WHERE id = {id}");
+    for (plant, mend, lines) in [
+        (
+            set(coins, "kind = 'liability'"),
+            set(coins, "kind = 'asset'"),
+            vec![format!(
+                "INV-9 account {coins} ({full}): kind liability differs from its parent's asset"
+            )],
+        ),
+        (
+            set(coins, "name_folded = 'stale'"),
+            set(coins, "name_folded = 'coins'"),
+            vec![format!(
+                "INV-10 account {coins} ({full}): the stored fold \"stale\" differs from \"coins\""
+            )],
+        ),
+        (
+            set(coins, "name = 'Co:ins', name_folded = 'co:ins'"),
+            set(coins, "name = 'Coins', name_folded = 'coins'"),
+            vec![format!(
+                "INV-10 account {coins} (Assets:Wallet · alex:Co:ins · sam) has a colon in its name"
+            )],
+        ),
+        (
+            set(coins, &format!("archived_at = '{NOW_TEXT}'")),
+            set(coins, "archived_at = NULL"),
+            vec![
+                format!("INV-12 account {coins} ({full}) is archived with a live balance of 500"),
+                format!(
+                    "INV-12 transaction 1 touches account {coins} ({full}) and was created at {LATER_TEXT}, after its archive at {NOW_TEXT}"
+                ),
+            ],
+        ),
+        (
+            set(wallet, &format!("archived_at = '{NOW_TEXT}'")),
+            set(wallet, "archived_at = NULL"),
+            vec![format!(
+                "INV-12 account {coins} ({full}) is live under an archived parent"
+            )],
+        ),
+        (
+            set(coins, "updated_by = 99"),
+            set(coins, "updated_by = 1"),
+            vec![
+                format!(
+                    "INV-26 account {coins} ({full}): created_by 1 or updated_by 99 names no user"
+                ),
+                format!("FK accounts row {coins} references a missing users row"),
+            ],
+        ),
+    ] {
+        let mut statements = vec!["DROP TRIGGER IF EXISTS accounts_kind_never_changes"];
+        statements.push(&plant);
+        corrupt(&dir.db_path(), true, &statements).await;
+        assert_eq!(printed(&check_report(&storage).await), lines, "`{plant}`");
+        corrupt(&dir.db_path(), true, &[&mend]).await;
+    }
+
+    let mut tx = begin(&storage, "a second opening balance").await;
+    let second = insert_transaction(
+        &mut tx,
+        "2025-12-30",
+        "opening_balance",
+        false,
+        NOW_TEXT,
+        &[(coins, 1), (opening, -1)],
+    )
+    .await;
+    commit(tx, "a second opening balance").await;
+    assert_eq!(
+        printed(&check_report(&storage).await),
+        [format!(
+            "INV-13 transaction {second}: a second opening balance for account {coins} ({full})"
+        )]
+    );
+    storage.close().await;
+}
+
+/// An owner whose row was deleted by hand: the line that names the account writes the word user and
+/// the number after the dot, INV-10's line for two of them too, which leaves out the joint one of
+/// the same name, and the check goes on to SQLite's foreign-key lines. The full name read from the
+/// chart has the same words, and the two stand after the joint one, though it was made last.
+///
+/// Proves: SPEC decision 289: in a damaged book a line names an account whose owner's row is gone with user and the number after the dot, and the check still runs to its foreign-key lines
+#[tokio::test]
+async fn an_owner_whose_row_is_missing_is_written_by_number() {
+    let (dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "an owner to delete").await;
+    let sam = member(&mut tx, admin, "sam").await;
+    let assets = account_named(&mut tx, "Assets").await;
+    let first = create(&mut tx, admin, "Chequing", assets, Some(sam)).await;
+    let second = create(&mut tx, admin, "Savings", assets, Some(sam)).await;
+    create(&mut tx, admin, "Chequing", assets, None).await;
+    commit(tx, "an owner to delete").await;
+    corrupt(
+        &dir.db_path(),
+        true,
+        &[
+            &format!("DELETE FROM users WHERE id = {sam}"),
+            &format!("UPDATE accounts SET name = 'chequing' WHERE id = {second}"),
+        ],
+    )
+    .await;
+    let report = check_report(&storage).await;
+    assert_eq!(
+        printed(&report),
+        [
+            format!(
+                "INV-10 account {second} (Assets:chequing · user {sam}): the stored fold \"savings\" differs from \"chequing\""
+            ),
+            format!(
+                "INV-10 accounts {first} (Chequing · user {sam}) and {second} (chequing · user {sam}) fold alike as \"chequing\""
+            ),
+            format!("FK accounts row {first} references a missing users row"),
+            format!("FK accounts row {second} references a missing users row"),
+        ]
+    );
+    let mut conn = reader(&storage).await;
+    let written = full_name::of(&mut conn, first)
+        .await
+        .unwrap_or_else(|error| panic!("cannot name account {first}: {error}"));
+    assert_eq!(written, format!("Assets:Chequing · user {sam}"));
+    match resolve(&mut conn, "Assets:Chequing").await {
+        Err(AccountError::NameShared { candidates, .. }) => assert_eq!(
+            candidates,
+            [
+                String::from("Assets:Chequing · Joint"),
+                format!("Assets:Chequing · user {sam}"),
+                format!("Assets:chequing · user {sam}"),
+            ],
+            "the joint one first, though it was made last"
+        ),
+        other => panic!("Assets:Chequing was not refused as shared: {other:?}"),
+    }
+    drop(conn);
     storage.close().await;
 }
 

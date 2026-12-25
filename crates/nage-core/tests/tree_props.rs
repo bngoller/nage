@@ -186,8 +186,9 @@ async fn apply(
 /// `check`'s queries and of the fold (ASCII case-insensitivity is a necessary condition of
 /// "ignoring case"): five roots, one per kind, each with its key and its name; every child's
 /// kind equals its parent's and every parent chain reaches a root within six segments; no
-/// colon in a name; no two siblings or roots whose names are equal ignoring ASCII case; the
-/// eight keys present once each, no system account archived, the three non-roots under their
+/// colon in a name; no two siblings of one owner, and no two roots, whose names are equal ignoring
+/// ASCII case, nobody being one owner and an account that may not have an owner counting as having
+/// none (SPEC decision 288); the eight keys present once each, no system account archived, the three non-roots under their
 /// root; no live child of an archived parent; every name stored normalized.
 fn oracle(accounts: &[Account]) -> Result<(), TestCaseError> {
     let by_id: BTreeMap<AccountId, &Account> = accounts
@@ -246,12 +247,14 @@ fn oracle(accounts: &[Account]) -> Result<(), TestCaseError> {
             account
         );
     }
-    let mut seen: BTreeSet<(Option<AccountId>, String)> = BTreeSet::new();
+    let mut seen: BTreeSet<(Option<AccountId>, Option<UserId>, String)> = BTreeSet::new();
     for account in accounts {
-        let key = (account.parent_id, account.name.to_ascii_lowercase());
+        let may_have_owner = account.kind.allows_owner() && account.system_key.is_none();
+        let owner = account.owner_user_id.filter(|_| may_have_owner);
+        let key = (account.parent_id, owner, account.name.to_ascii_lowercase());
         prop_assert!(
             seen.insert(key),
-            "{:?} shares its name with a sibling ignoring ASCII case",
+            "{:?} shares its name with a sibling of the same owner ignoring ASCII case",
             account
         );
     }

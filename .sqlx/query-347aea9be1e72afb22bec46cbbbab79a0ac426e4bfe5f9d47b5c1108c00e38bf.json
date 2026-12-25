@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: AccountId\", name, name_folded, parent_id AS \"parent_id?: AccountId\", kind AS \"kind!: Kind\", system_key AS \"system_key?: SystemKey\", archived_at AS \"archived_at?: Timestamp\" FROM accounts ORDER BY id",
+  "query": "SELECT a.id AS \"id!: AccountId\", a.name, a.name_folded, a.parent_id AS \"parent_id?: AccountId\", a.kind AS \"kind!: Kind\", a.system_key AS \"system_key?: SystemKey\", a.archived_at AS \"archived_at?: Timestamp\", a.owner_user_id AS \"owner_user_id?: UserId\", u.username AS \"owner_username?: String\" FROM accounts a LEFT JOIN users u ON u.id = a.owner_user_id ORDER BY a.id",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,28 @@
             "name": "archived_at"
           }
         }
+      },
+      {
+        "name": "owner_user_id?: UserId",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "owner_user_id"
+          }
+        }
+      },
+      {
+        "name": "owner_username?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +113,10 @@
       true,
       false,
       true,
+      true,
+      true,
       true
     ]
   },
-  "hash": "b48088280f76cc24cd8226dcb456304e13fbf58d47cbf96a2ec6f795244934ee"
+  "hash": "347aea9be1e72afb22bec46cbbbab79a0ac426e4bfe5f9d47b5c1108c00e38bf"
 }

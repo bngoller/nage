@@ -1,8 +1,8 @@
 //! Balances (SPEC 6.2's roll-up, 6.3's signs, INV-25, decision 96): every account's own live
 //! postings dated on or before a date and the roll-up over its descendants, and the five kinds'
 //! totals in stored and natural sign. A balance "as of" a day is the balance at the end of that
-//! day. One aggregate query, then the roll-up in Rust over the loaded tree; an overflow is
-//! refused, never wrapped.
+//! day. One aggregate query beside the accounts and the people, whose usernames the full names
+//! hold, then the roll-up in Rust over the loaded tree; an overflow is refused, never wrapped.
 
 use std::fmt;
 
@@ -15,7 +15,8 @@ use crate::money::Money;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountBalance {
     pub account: Account,
-    /// The full name of SPEC 6.2, such as `Expenses:Food:Groceries`.
+    /// The full name of SPEC 6.2, each part with its person ([`crate::full_name`]), such as
+    /// `Expenses:Food:Groceries` or `Assets:Chequing · sam`.
     pub full_name: String,
     /// The account's own live postings dated on or before the date.
     pub own: Money,
@@ -48,6 +49,8 @@ pub async fn balances_as_of(
     as_of: Date,
 ) -> Result<Balances, BalanceError> {
     let all = accounts::accounts(&mut *conn).await?;
+    let people = users::users(&mut *conn).await?;
+    let tree = Tree::from_accounts(all.iter().cloned(), people);
     let sums = sqlx::query!(
         r#"SELECT p.account_id AS "account_id!: AccountId", COALESCE(SUM(p.amount), 0) AS "total!: Money" FROM postings p JOIN transactions t ON t.id = p.transaction_id WHERE t.deleted_at IS NULL AND t.date <= ?1 GROUP BY p.account_id"#,
         as_of
@@ -59,11 +62,7 @@ pub async fn balances_as_of(
         .map(|row| (row.account_id, row.total))
         .collect();
     let mut children: BTreeMap<AccountId, Vec<AccountId>> = BTreeMap::new();
-    let mut names: BTreeMap<AccountId, &str> = BTreeMap::new();
-    let mut parents: BTreeMap<AccountId, Option<AccountId>> = BTreeMap::new();
     for account in &all {
-        names.insert(account.id, account.name.as_str());
-        parents.insert(account.id, account.parent_id);
         if let Some(parent) = account.parent_id {
             children.entry(parent).or_default().push(account.id);
         }
@@ -75,7 +74,7 @@ pub async fn balances_as_of(
         let total = roll_up(account.id, &own, &children, &mut totals)?;
         balances.push(AccountBalance {
             account: account.clone(),
-            full_name: path(account.id, &names, &parents),
+            full_name: tree.full(account.id),
             own: own_amount,
             total,
         });
@@ -170,7 +169,8 @@ impl From<sqlx::Error> for BalanceError {
 
 use std::collections::BTreeMap;
 
-use crate::accounts;
+use crate::accounts::{self, Tree};
+use crate::users;
 
 /// `id`'s own amount plus every descendant's, memoized in `totals`; `Overflow` when a sum does
 /// not fit. The recursion is as deep as the tree, at most six under INV-9; a corrupt cycle,
@@ -191,24 +191,4 @@ fn roll_up(
     }
     totals.insert(id, total);
     Ok(total)
-}
-
-/// The full name of `id` from the loaded names and parents: the names from the root down joined
-/// with a colon, at most [`accounts::MAX_DEPTH`] plus one steps up (a corrupt cycle stops there).
-fn path(
-    id: AccountId,
-    names: &BTreeMap<AccountId, &str>,
-    parents: &BTreeMap<AccountId, Option<AccountId>>,
-) -> String {
-    let mut segments = Vec::new();
-    let mut cursor = Some(id);
-    while let Some(current) = cursor {
-        if segments.len() > accounts::MAX_DEPTH {
-            break;
-        }
-        segments.push(names.get(&current).copied().unwrap_or("?"));
-        cursor = parents.get(&current).copied().flatten();
-    }
-    segments.reverse();
-    segments.join(":")
 }

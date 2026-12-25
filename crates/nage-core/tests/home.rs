@@ -453,6 +453,55 @@ async fn accounts_stand_in_the_order_of_their_names_at_every_level() {
     );
 }
 
+/// Three accounts of one name apart by capitals, the household's, Alex's and Sam's, made in each of
+/// the six orders inside a Wallet of Alex's: the household's stands first and carries no mark, then
+/// Alex's, whose group it is, then Sam's with Sam, as the groups of Alex and Sam stand, though Sam
+/// joined the book first and has the lower username.
+///
+/// Proves: SPEC decisions 119 and 288: on Home, accounts of one name inside one account stand joint first, then by person in the order of the groups, whatever order they were made in, a joint one inside a person's carrying no mark
+#[tokio::test]
+async fn accounts_of_one_name_stand_in_the_same_order_on_home() {
+    let (_dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "one name in every order").await;
+    let sam = user(&mut tx, admin, "amy", "Sam").await;
+    let alex = user(&mut tx, admin, "zed", "Alex").await;
+    let assets = account_named(&mut tx, "Assets").await;
+    let namesakes = [("coins", None), ("Coins", Some(alex)), ("COINS", Some(sam))];
+    let mut expected = vec![String::from("[Alex]")];
+    for (number, order) in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("Wallet {number}");
+        let wallet = account(&mut tx, admin, assets, &name, Some(alex)).await;
+        for index in order {
+            let (name, owner) = namesakes[index];
+            account(&mut tx, admin, wallet, name, owner).await;
+        }
+        expected.push(format!("1 {name} 0"));
+        expected.extend(["2 coins 0", "2 Coins 0", "2 COINS 0 (Sam)"].map(String::from));
+    }
+    account(&mut tx, admin, assets, "Bike", Some(sam)).await;
+    expected.extend(["[Sam]", "1 Bike 0"].map(String::from));
+    assert_sound(&mut tx, "one name in every order").await;
+    commit(tx, "one name in every order").await;
+
+    let home = home_as_of(&storage, TODAY_TEXT).await;
+    assert_eq!(
+        written(&figures(&home).assets),
+        expected,
+        "the Assets section"
+    );
+}
+
 /// A parent's figure is its own entries and everything inside it, and the section's total is
 /// its root's roll-up; the parent's own entries show on its Other line, last under it. An
 /// archived account has no line, and neither has an account inside it, but its parent's figure

@@ -803,7 +803,7 @@ impl AccountConfirmPage {
 /// What the clash page's block "Saved now" shows (decision 134): for each clashing box, its
 /// label (Name, Inside, Owner) and what is saved in it now, in words: the name; the place that
 /// holds it as a line of the pick list writes it, the section's own name for directly under it
-/// (`EditForm::parent_line`); the owner's display name or Joint.
+/// (`EditForm::parent_line`); the owner as the Owner box writes the person, or Joint.
 pub(crate) fn saved_lines(form: &EditForm, clash: &Clash) -> Vec<(&'static str, String)> {
     let saved = &clash.saved;
     clash
@@ -817,8 +817,8 @@ pub(crate) fn saved_lines(form: &EditForm, clash: &Clash) -> Vec<(&'static str, 
         .collect()
 }
 
-/// Who owns the account now, in words: Joint, or the owner's display name as the form's list
-/// writes it.
+/// Who owns the account now, in words: Joint, or the person as the form's list writes them, the
+/// username in brackets where two people share a display name (decision 290).
 fn saved_owner(form: &EditForm, owner: Option<UserId>) -> String {
     match owner {
         None => String::from("Joint"),

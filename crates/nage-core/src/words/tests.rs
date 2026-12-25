@@ -243,11 +243,11 @@ fn holds_a_colon_place(sentence: &str) -> bool {
 
 /// Every sentence of the account, name and opening balance refusals, each with its label: every
 /// variant of each in every wording it has (an account's and a category's, each action, a name in
-/// use archived or not, with capitals or not, on a move or not, each way a balance stands), the
+/// use archived or not, with capitals or not, with each ending, each way a balance stands), the
 /// lines and the sentences joined, the form's top in each count, the opening balance's boxes in
 /// books of none, two and three decimals.
 fn core_sentences() -> Vec<(String, String)> {
-    use crate::accounts::{AccountError, Action, FormRefusals, Kind, Refused, Word};
+    use crate::accounts::{AccountError, Action, FormRefusals, Kind, Offers, Refused, Word};
     use crate::date::DateError;
     use crate::money::{MinorDigits, Money, ParseMoneyError};
     use crate::transactions::{
@@ -291,14 +291,20 @@ fn core_sentences() -> Vec<(String, String)> {
             }
             for archived in [false, true] {
                 for capitals in [false, true] {
-                    for moves in [false, true] {
+                    for offers in [
+                        Offers::Name,
+                        Offers::NameOrPlace,
+                        Offers::NameOrOwner,
+                        Offers::NamePlaceOrOwner,
+                        Offers::OwnerOrName,
+                    ] {
                         accounts.push(AccountError::NameTaken {
                             refused: named(),
                             holder: String::from("Wallet · Alex"),
-                            name: String::from("Coins"),
+                            name: String::from("Coins · Joint"),
                             archived,
                             capitals,
-                            moves,
+                            offers,
                         });
                     }
                 }

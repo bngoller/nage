@@ -584,10 +584,11 @@ async fn assert_index_columns(tx: &mut WriteTransaction, index: &str, expected: 
 /// the mark of the two AUTOINCREMENT tables; `users`, `sessions`, `accounts` and `transactions`
 /// have exactly the recorded columns with their type, NOT NULL and primary key and no default;
 /// each of their foreign keys names its target column with `ON DELETE RESTRICT`; each of their
-/// indexes has its recorded columns, uniqueness and partiality, and the three partial indexes keep
-/// their WHERE clauses (pinned as text, since no pragma shows them). `postings`, which migration
-/// 0003 gave columns and indexes, and the exact objects of the whole database are held by
-/// `schema_0003.rs`.
+/// indexes has its recorded columns, uniqueness and partiality, and the five partial indexes keep
+/// their WHERE clauses (pinned as text, since no pragma shows them). The index of 0002 on a place
+/// and a folded name is not among them: migration 0003 put two partial ones in its place (decision
+/// 288). `postings`, which 0003 gave columns and indexes, and the exact objects of the whole
+/// database are held by `schema_0003.rs`.
 ///
 /// Proves: decision 92, INV-26 (schema half).
 #[tokio::test]
@@ -714,7 +715,8 @@ async fn migration_0002_has_the_recorded_shape() {
         &mut tx,
         "accounts",
         &[
-            "accounts_parent_name_folded 1 c 0",
+            "accounts_parent_name_folded_joint 1 c 1",
+            "accounts_parent_owner_name_folded 1 c 1",
             "accounts_root_name_folded 1 c 1",
             "accounts_system_key 1 c 1",
         ],
@@ -733,8 +735,14 @@ async fn migration_0002_has_the_recorded_shape() {
     assert_index_columns(&mut tx, "sessions_token_hash", &["token_hash"]).await;
     assert_index_columns(
         &mut tx,
-        "accounts_parent_name_folded",
+        "accounts_parent_name_folded_joint",
         &["parent_id", "name_folded"],
+    )
+    .await;
+    assert_index_columns(
+        &mut tx,
+        "accounts_parent_owner_name_folded",
+        &["parent_id", "owner_user_id", "name_folded"],
     )
     .await;
     assert_index_columns(&mut tx, "accounts_root_name_folded", &["name_folded"]).await;
@@ -750,6 +758,8 @@ async fn migration_0002_has_the_recorded_shape() {
     assert_eq!(
         partial,
         [
+            "accounts_parent_name_folded_joint: CREATE UNIQUE INDEX accounts_parent_name_folded_joint ON accounts (parent_id, name_folded) WHERE owner_user_id IS NULL",
+            "accounts_parent_owner_name_folded: CREATE UNIQUE INDEX accounts_parent_owner_name_folded ON accounts (parent_id, owner_user_id, name_folded) WHERE owner_user_id IS NOT NULL",
             "accounts_root_name_folded: CREATE UNIQUE INDEX accounts_root_name_folded ON accounts (name_folded) WHERE parent_id IS NULL",
             "accounts_system_key: CREATE UNIQUE INDEX accounts_system_key ON accounts (system_key) WHERE system_key IS NOT NULL",
             "transactions_live_date_id: CREATE INDEX transactions_live_date_id ON transactions (date, id) WHERE deleted_at IS NULL",
@@ -1224,7 +1234,7 @@ async fn sessions_accept_valid_rows_and_refuse_the_rest() {
 /// system key the schema does not know (the eight keys are core's) and a balance-only asset, and
 /// lets a child become a root (the count of roots is core's); it refuses with the named code: a
 /// kind outside the five, or one of them in capitals (CHECK); the seeded root's system key again
-/// (UNIQUE, naming `accounts.system_key`); a second `checking` under Assets (UNIQUE, naming
+/// (UNIQUE, naming `accounts.system_key`); a second joint `checking` under Assets (UNIQUE, naming
 /// `accounts.parent_id, accounts.name_folded`); a second root folded `assets` (UNIQUE, naming
 /// `accounts.name_folded`, the partial index's work); `is_balance_only` outside 0 and 1 and an
 /// `archived_at`, `created_at` or `updated_at` of no real instant (CHECK); an owner or a creator

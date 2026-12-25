@@ -7,8 +7,10 @@
 //!
 //! - **The list** groups the five sections as the pages word them (decision 129): Assets and
 //!   Liabilities (Accounts), Income and Expenses (Categories), Equity (Built in). Each section
-//!   lists its accounts as a tree, by the fold of their names at every level (decision 95), the
-//!   id settling a tie; an account inside another is one level deeper. Archived accounts are
+//!   lists its accounts as a tree, by the fold of their names at every level (decision 95),
+//!   accounts of one name joint first, then by their people in the Owner box's order, the id
+//!   settling what is still equal (decision 288); an account inside another is one level
+//!   deeper. Archived accounts are
 //!   hidden with everything inside them unless the list is asked to show them, and are counted
 //!   either way. Every account under Assets and Liabilities shows its balance at the end of the
 //!   day in natural sign (SPEC 6.3), an account that holds others the roll-up with what is
@@ -38,7 +40,8 @@
 //!   the sixth level; the change form also leaves out the account itself, everything inside
 //!   it, and every place where it, with what is inside it, would pass six levels. The owners
 //!   are Joint, then every active user by the fold of the display name, and a deactivated user
-//!   only on an account already theirs, marked. A place or an owner a returned form holds but
+//!   only on an account already theirs, marked; two people of one display name are told apart by
+//!   their usernames, in the lines and in the box alike (decision 290). A place or an owner a returned form holds but
 //!   the list no longer offers ([`Kept`]) stays in its list as one extra choice, marked
 //!   archived or deactivated; the create form leaves a built-in account out even then; the
 //!   change form keeps its place whatever the reason its list leaves it out (an archived place,
@@ -288,7 +291,7 @@ pub async fn opening_balance_account(
 ) -> Result<Option<OpeningBalanceAccount>, ChartError> {
     let minor_digits = book_digits(conn).await?;
     let tree = Tree::load(conn).await?;
-    let users = users::users(conn).await?;
+    let users = tree.people();
     let Some(account) = tree.get(id).filter(|account| !account.is_root()) else {
         return Ok(None);
     };
@@ -304,7 +307,7 @@ pub async fn opening_balance_account(
         id,
         name: account.name.clone(),
         place: tree.full(id),
-        place_line: place_line(&tree, &users, id),
+        place_line: place_line(&tree, users, id),
         trail: trail(&tree, id),
         kind: account.kind,
         minor_digits,
@@ -324,9 +327,26 @@ pub enum PartOwner {
     /// from the part before it, bare when it is the first part.
     Joint,
     /// An account under Assets or Liabilities owned by a user: who the person is (`id`), by
-    /// which two owners are compared, and the display name a page writes. Two people with one
-    /// display name are two owners.
+    /// which two owners are compared, and the person as a page writes them ([`person`]): the
+    /// display name, the username in brackets after it where another user shares it. Two people
+    /// with one display name are two owners.
     Person { id: UserId, display_name: String },
+}
+
+/// A person as a page writes them after a part of a place and in the Owner box (SPEC decision
+/// 290): the display name, and where another user of `users`, active or deactivated, has one that
+/// folds alike, the username in round brackets after one space (`Sam (samuel)`). The pills, Home's
+/// headings and Home's word for an owner keep the display name alone.
+pub(crate) fn person(users: &[User], user: &User) -> String {
+    let folded = fold(&user.display_name);
+    let shared = users
+        .iter()
+        .any(|other| other.id != user.id && fold(&other.display_name) == folded);
+    if shared {
+        format!("{} ({})", user.display_name, user.username)
+    } else {
+        user.display_name.clone()
+    }
 }
 
 /// One part of a place as a page writes it: an account's name as stored and its owner.
@@ -349,7 +369,8 @@ pub struct PlacePart {
 /// space on each side only where the owner differs from the part before it: a person's display
 /// name, or Joint; a first part that is joint and every unowned part stand bare. Whether an owner
 /// differs is judged by who the person is (`PartOwner::Person`'s `id`), never by the display
-/// name: two people with one display name are two owners, and each is written. No colon is
+/// name: two people with one display name are two owners, and each is written, told apart by the
+/// username, which the part's person already carries ([`person`]). No colon is
 /// written. Two different places of one list never get the same line, the section's own line
 /// included, and a line does not change because another account was made. The terminal,
 /// `nage check` and every file keep the full name with its colons.
@@ -361,7 +382,15 @@ pub fn write_place(section: &str, section_leads: bool, parts: &[PlacePart]) -> S
     if section_leads || named_like_section {
         written.push(section.to_owned());
     }
+    written.extend(written_parts(parts));
+    written.join(BETWEEN)
+}
+
+/// Each of `parts` as a place writes it: its name, with its owner after a middle dot where the
+/// owner differs from the part before it ([`write_place`]).
+fn written_parts(parts: &[PlacePart]) -> Vec<String> {
     let mut before = &PartOwner::Joint;
+    let mut written = Vec::with_capacity(parts.len());
     for part in parts {
         let shown = match &part.owner {
             PartOwner::Unowned => None,
@@ -380,25 +409,48 @@ pub fn write_place(section: &str, section_leads: bool, parts: &[PlacePart]) -> S
             before = &part.owner;
         }
     }
-    written.join(BETWEEN)
+    written
+}
+
+/// The last of `parts` as the place writes it, which is how the line for a name in use, where it
+/// stands under Name, names the account that has the name beside the place that holds it (SPEC
+/// decision 288): `Chequing · Sam`, `Coins` for Alex's own inside Alex's Wallet, `Coins · Joint` for
+/// a joint one there; an empty text without a part.
+pub(crate) fn last_part(parts: &[PlacePart]) -> String {
+    written_parts(parts).pop().unwrap_or_default()
 }
 
 /// What a page writes between two parts of a place: the angle with a space on each side.
 const BETWEEN: &str = " \u{203A} ";
 
-/// What a page writes before a person: the middle dot with a space on each side.
-const PERSON: &str = " \u{00B7} ";
+/// What a page and a full name ([`crate::full_name`]) write before a person: the middle dot with a
+/// space on each side.
+pub(crate) const PERSON: &str = " \u{00B7} ";
 
-/// The word a page writes for a joint part inside a person's.
-const JOINT: &str = "Joint";
+/// The word a page writes for a joint part inside a person's, and for a joint account in the line
+/// under Owner ([`name_with_owner`]), and by which a full name asks for the joint account of a name.
+pub(crate) const JOINT: &str = "Joint";
 
-/// An account named in a sentence (milestone 3 slice 0): its own name, then its person after a
-/// middle dot with a space on each side when it has one (`Emergency fund · Sam`); a joint or
-/// an unowned one stands bare.
+/// An account named in a sentence that does not name its place (milestone 3 slice 0): its own name,
+/// then its person after a middle dot with a space on each side when it has one (`Emergency fund ·
+/// Sam`); a joint or an unowned one stands bare. The line for a name in use, which names the place
+/// first, writes the account that has the name by [`last_part`] under Name and by
+/// [`name_with_owner`] under Owner (SPEC decision 288).
 pub fn name_with_person(part: &PlacePart) -> String {
     match &part.owner {
         PartOwner::Person { display_name, .. } => format!("{}{PERSON}{display_name}", part.name),
         PartOwner::Joint | PartOwner::Unowned => part.name.clone(),
+    }
+}
+
+/// `part` with whose it is in every case, as the line for a name in use writes the account that has
+/// the name where the line is about the owner (SPEC decision 288): with its person
+/// ([`name_with_person`]: `Coins · Alex`, also inside Alex's own Wallet), and a joint one with Joint
+/// (`Chequing · Joint`, also directly under Assets).
+pub(crate) fn name_with_owner(part: &PlacePart) -> String {
+    match &part.owner {
+        PartOwner::Joint => format!("{}{PERSON}{JOINT}", part.name),
+        PartOwner::Person { .. } | PartOwner::Unowned => name_with_person(part),
     }
 }
 
@@ -421,7 +473,7 @@ pub(crate) fn place_parts(tree: &Tree, users: &[User], id: AccountId) -> Vec<Pla
                     .and_then(|owner| users.iter().find(|user| user.id == owner))
                     .map_or(PartOwner::Joint, |user| PartOwner::Person {
                         id: user.id,
-                        display_name: user.display_name.clone(),
+                        display_name: person(users, user),
                     })
             } else {
                 PartOwner::Unowned
@@ -474,6 +526,8 @@ pub struct Kept {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnerChoice {
     pub id: UserId,
+    /// The person as the box writes them ([`person`]): the display name, the username in brackets
+    /// after it where another user shares it.
     pub display_name: String,
     /// Offered only on an account already theirs, or kept by a returned form, and marked
     /// "(deactivated)".
@@ -616,7 +670,7 @@ pub async fn account_view(
         id,
         name: account.name.clone(),
         place: read.tree.full(id),
-        place_line: place_line(&read.tree, &read.users, id),
+        place_line: place_line(&read.tree, read.tree.people(), id),
         kind,
         word: Word::of(kind),
         trail: trail(&read.tree, id),
@@ -643,7 +697,7 @@ pub async fn new_form(
     kept: Kept,
 ) -> Result<NewForm, ChartError> {
     let tree = Tree::load(conn).await?;
-    let users = users::users(conn).await?;
+    let users = tree.people();
     let root = root_of(&tree, kind)?;
     let refused = Refused {
         word: Word::of(kind),
@@ -654,19 +708,19 @@ pub async fn new_form(
         .walk(root.id)
         .into_iter()
         .filter(|(account, _)| {
-            accounts::create_place_refusal(&tree, &users, kind, account.id, &refused).is_none()
+            accounts::create_place_refusal(&tree, users, kind, account.id, &refused).is_none()
                 || (kept.place == Some(account.id) && !account.is_system())
         })
-        .map(|(account, _)| place(&tree, &users, account))
+        .map(|(account, _)| place(&tree, users, account))
         .collect();
     Ok(NewForm {
         kind,
         word: Word::of(kind),
-        section: place(&tree, &users, root),
+        section: place(&tree, users, root),
         places,
         owners: kind
             .allows_owner()
-            .then(|| owner_choices(&users, None, kept.owner)),
+            .then(|| owner_choices(users, None, kept.owner)),
     })
 }
 
@@ -705,7 +759,7 @@ async fn change_form(
     full: bool,
 ) -> Result<Option<EditForm>, ChartError> {
     let tree = Tree::load(conn).await?;
-    let users = users::users(conn).await?;
+    let users = tree.people();
     let Some(account) = tree.get(id).filter(|account| !account.is_root()) else {
         return Ok(None);
     };
@@ -720,26 +774,26 @@ async fn change_form(
             .filter(|(place, _)| {
                 // The kept place stays whatever the reason the list leaves it out (decision 148,
                 // leftover N6): archived, the account itself or inside it, built in, too deep now.
-                accounts::move_place_refusal(&tree, &users, account, place.id, &refused).is_none()
+                accounts::move_place_refusal(&tree, users, account, place.id, &refused).is_none()
                     || kept.place == Some(place.id)
             })
-            .map(|(place_account, _)| place(&tree, &users, place_account))
+            .map(|(place_account, _)| place(&tree, users, place_account))
             .collect()
     });
     Ok(Some(EditForm {
         id,
         name: account.name.clone(),
         place: tree.full(id),
-        place_line: place_line(&tree, &users, id),
+        place_line: place_line(&tree, users, id),
         kind,
         word: Word::of(kind),
         trail: trail(&tree, id),
         built_in: account.system_key,
         archived: account.is_archived(),
-        section: place(&tree, &users, root),
+        section: place(&tree, users, root),
         places,
         owners: (kind.allows_owner() && !name_only)
-            .then(|| owner_choices(&users, account.owner_user_id, kept.owner)),
+            .then(|| owner_choices(users, account.owner_user_id, kept.owner)),
         saved: AccountBoxes {
             name: account.name.clone(),
             parent: account.parent_id,
@@ -748,17 +802,16 @@ async fn change_form(
         parent_line: account
             .parent_id
             .and_then(|parent| tree.get(parent))
-            .map(|parent| place(&tree, &users, parent).line)
+            .map(|parent| place(&tree, users, parent).line)
             .unwrap_or_default(),
     }))
 }
 
 /// What the list and an account's page read in the caller's transaction: the tree, each
-/// account's balances as of the day, and the users in the order they were created.
+/// account's balances as of the day, and in the tree the users in the order they were created.
 struct Read {
     tree: Tree,
     balances: BTreeMap<AccountId, AccountBalance>,
-    users: Vec<User>,
 }
 
 impl Read {
@@ -766,17 +819,14 @@ impl Read {
     async fn new(conn: &mut sqlx::SqliteConnection, today: Date) -> Result<Read, ChartError> {
         let all = balances::balances_as_of(&mut *conn, today).await?;
         let users = users::users(&mut *conn).await?;
-        let tree = Tree::from_accounts(all.accounts.iter().map(|balance| balance.account.clone()));
+        let accounts = all.accounts.iter().map(|balance| balance.account.clone());
+        let tree = Tree::from_accounts(accounts, users);
         let balances = all
             .accounts
             .into_iter()
             .map(|balance| (balance.account.id, balance))
             .collect();
-        Ok(Read {
-            tree,
-            balances,
-            users,
-        })
+        Ok(Read { tree, balances })
     }
 
     /// The balances of `id`, which the read holds for every account.
@@ -789,10 +839,11 @@ impl Read {
     /// The tag of the owner `user`; a database failure if the read does not hold the user,
     /// which the foreign key on `accounts.owner_user_id` rules out.
     fn owner_tag(&self, user: UserId) -> Result<OwnerTag, ChartError> {
-        self.users
+        let users = self.tree.people();
+        users
             .iter()
             .find(|candidate| candidate.id == user)
-            .zip(user_colour(&self.users, user))
+            .zip(user_colour(users, user))
             .map(|(owner, colour)| OwnerTag {
                 display_name: owner.display_name.clone(),
                 colour,
@@ -927,7 +978,8 @@ fn colour(place: usize) -> u8 {
 
 /// The owners a list offers (the pause's P5): every user [`accounts::owner_offered`] offers on
 /// an account whose saved owner is `saved_owner`, and `kept` when a returned form holds it, each
-/// marked when deactivated, by the fold of the display name, then of the username.
+/// written by [`person`] and marked when deactivated, by the fold of the display name, then of the
+/// username.
 fn owner_choices(
     users: &[User],
     saved_owner: Option<UserId>,
@@ -939,12 +991,12 @@ fn owner_choices(
             accounts::owner_offered(users, user.id, saved_owner) || kept == Some(user.id)
         })
         .collect();
-    offered.sort_by_cached_key(|user| (fold(&user.display_name), fold(&user.username), user.id));
+    offered.sort_by_cached_key(|user| users::name_order(user));
     offered
         .into_iter()
         .map(|user| OwnerChoice {
             id: user.id,
-            display_name: user.display_name.clone(),
+            display_name: person(users, user),
             deactivated: !user.is_enabled(),
         })
         .collect()

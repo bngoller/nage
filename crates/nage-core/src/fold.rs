@@ -104,8 +104,8 @@ pub fn refused_sign(name: &str) -> Option<NameError> {
 /// The angle a page writes between the parts of a place (U+203A).
 const ANGLE: char = '\u{203A}';
 
-/// The middle dot a page writes before a person (U+00B7).
-const MIDDLE_DOT: char = '\u{00B7}';
+/// The middle dot a page and a full name write before a person (U+00B7).
+pub(crate) const MIDDLE_DOT: char = '\u{00B7}';
 
 /// Why a name was refused (SPEC 6.2, decision 95). Each message is a predicate that completes
 /// "its name ...", "the username ..." or "the book name ...", so every caller's message names its

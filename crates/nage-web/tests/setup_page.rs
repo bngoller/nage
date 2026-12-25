@@ -19,8 +19,8 @@ use nage_web::Hashing;
 use nage_web::messages::Refusal;
 
 use common::app::{
-    ADMIN, App, Gate, Options, PASSWORD, Reply, Req, assert_one_alert, attribute, control,
-    form_body, unescape,
+    ADMIN, App, Gate, Options, PASSWORD, Reply, Req, alone_at_a_gate, assert_one_alert, attribute,
+    control, form_body, unescape,
 };
 use common::start_tags;
 
@@ -791,6 +791,8 @@ async fn the_second_of_two_set_ups_gets_the_closed_page_and_no_session() {
     let mut second = app.client();
     let first_form = good_form();
     let second_form = with(good_form(), "username", "alex");
+    // The second set-up needs a permit while the first holds one.
+    let alone = alone_at_a_gate().await;
     let (first_reply, second_reply, ()) = tokio::join!(
         first.post("/setup", &first_form),
         second.post("/setup", &second_form),
@@ -799,6 +801,7 @@ async fn the_second_of_two_set_ups_gets_the_closed_page_and_no_session() {
             gate.open();
         }
     );
+    drop(alone);
 
     let (won, lost, winner) = if first_reply.status == StatusCode::SEE_OTHER {
         (first_reply, second_reply, ADMIN)

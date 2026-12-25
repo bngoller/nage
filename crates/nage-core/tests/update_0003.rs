@@ -1,15 +1,17 @@
 //! The history's first lines as migration 0003 writes them (decisions 155, 261 and 283): one line
 //! for the current version of every entry already in the book, who last set it and when, the
-//! document letter for letter, a damaged book that still updates, and every other new table and
-//! column left empty. A 0.2.0 database is prepared with unchecked SQL assembled from test
-//! constants, as decision 57 allows for schema and corruption tests.
+//! document letter for letter, a damaged book that still updates, one that does not and is left
+//! whole (decision 291), and every other new table and column left empty. A 0.2.0 database is
+//! prepared with unchecked SQL assembled from test constants, as decision 57 allows for schema and
+//! corruption tests.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 
-use nage_core::storage::{MIGRATOR, MigrationReport, Storage, StorageOptions};
+use nage_core::storage::{self, MIGRATOR, MigrationReport, Storage, StorageOptions};
 use nage_core::test_support::{TestDir, fixture_copy, migrate};
+use sqlx::migrate::MigrateError;
 use sqlx::{AssertSqlSafe, Connection as _};
 
 use common::{corrupt, exec, raw_connection};
@@ -320,7 +322,8 @@ async fn a_removed_entrys_first_line_names_who_removed_it() {
 /// accounts made one inside the other under it, the last of which now holds entry 2's side, all but
 /// Savings archived since: six parts from the root down, the most a place may have (INV-9), each by
 /// its name as it is, never its folded name, an archived account's place like any other's; the other
-/// side's place has its own two parts.
+/// side's place has its own two parts. In a damaged book a seventh account inside the last, which the
+/// rules of 0002 admit, holds entry 3's side: it is joined to its root, so its place is there whole.
 ///
 /// Proves: SPEC decision 283: account_place is an array of parts from the root down, each part's name as it is at the update, on a nested account that was renamed before it
 #[tokio::test]
@@ -339,7 +342,11 @@ async fn a_first_line_holds_the_accounts_place_from_the_root_down() {
             &format!(
                 "INSERT INTO accounts (id, name, name_folded, parent_id, kind, is_balance_only, created_by, created_at, updated_by, updated_at) SELECT 92, 'Seats', 'seats', id, kind, 0, 1, '{SEEDED}', 1, '{SEEDED}' FROM accounts WHERE id = 91"
             ),
+            &format!(
+                "INSERT INTO accounts (id, name, name_folded, parent_id, kind, is_balance_only, created_by, created_at, updated_by, updated_at) SELECT 93, 'Window', 'window', id, kind, 0, 1, '{SEEDED}', 1, '{SEEDED}' FROM accounts WHERE id = 92"
+            ),
             "UPDATE postings SET account_id = 92 WHERE id = (SELECT MAX(id) FROM postings WHERE transaction_id = 2)",
+            "UPDATE postings SET account_id = 93 WHERE id = (SELECT MAX(id) FROM postings WHERE transaction_id = 3)",
             &format!(
                 "UPDATE accounts SET archived_at = '{REMOVED}' WHERE name IN ('Summer Trip', 'Flights', 'Outbound', 'Seats')"
             ),
@@ -358,6 +365,11 @@ async fn a_first_line_holds_the_accounts_place_from_the_root_down() {
         "the place of the nested account"
     );
     assert_eq!(
+        text(&storage, 3, "$.postings[1].account_place").await,
+        r#"[{"name":"Assets","owner":null},{"name":"Rainy Days","owner":null},{"name":"Summer Trip","owner":null},{"name":"Flights","owner":null},{"name":"Outbound","owner":null},{"name":"Seats","owner":null},{"name":"Window","owner":null}]"#,
+        "the place of an account deeper than the rules allow"
+    );
+    assert_eq!(
         text(&storage, 2, "$.postings[0].account_place").await,
         OPENING_BALANCES,
         "the place of the other side"
@@ -373,7 +385,8 @@ async fn a_first_line_holds_the_accounts_place_from_the_root_down() {
 /// Sam's Emergency fund in the joint Savings, and Alex's Credit card: the person's part alone holds
 /// the person's number, every other part null. And with Savings and the root given to Alex, which
 /// the rules of 0002 admit, the first two parts hold Alex's number while the one below them stays
-/// Sam's, and the joint Holiday fund in the same Savings stays nobody's.
+/// Sam's, and the joint Holiday fund in the same Savings stays nobody's; the person that this
+/// damaged book stores for Opening Balances, which may have none, stands in its place too.
 ///
 /// Proves: SPEC decision 283: on a person's account inside a joint one, the person's part of account_place holds that person's number and every other part null
 #[tokio::test]
@@ -405,10 +418,18 @@ async fn a_first_line_keeps_whose_each_part_of_a_place_is() {
 
     let (_dir, path) = book_with(
         false,
-        &["UPDATE accounts SET owner_user_id = 2 WHERE name IN ('Assets', 'Savings')"],
+        &[
+            "UPDATE accounts SET owner_user_id = 2 WHERE name IN ('Assets', 'Savings')",
+            "UPDATE accounts SET owner_user_id = 1 WHERE name = 'Opening Balances'",
+        ],
     )
     .await;
     let storage = update(&path).await;
+    assert_eq!(
+        text(&storage, 3, "$.postings[0].account_place").await,
+        r#"[{"name":"Equity","owner":null},{"name":"Opening Balances","owner":1}]"#,
+        "an account under Equity to which a damaged book gives an owner"
+    );
     assert_eq!(
         text(&storage, 3, "$.postings[1].account_place").await,
         r#"[{"name":"Assets","owner":2},{"name":"Savings","owner":2},{"name":"Emergency fund","owner":1}]"#,
@@ -887,7 +908,9 @@ async fn rows_of(path: &Path, tables: &[(String, Vec<String>)]) -> Vec<String> {
     found
 }
 
-/// The 0.2.0 book, with a session, an edited entry and a removed one besides: every value of every
+/// The 0.2.0 book, with a session, an edited entry and a removed one besides, Alex deactivated, an
+/// account whose name SQLite's own small letters would fold otherwise (Épargne), and an owner that
+/// a damaged book stores for a category and for an account under Equity: every value of every
 /// column of every table it had, SQLite's own counters and the records of changes 1 and 2 among
 /// them, is the same after the update as before it.
 ///
@@ -907,6 +930,9 @@ async fn the_update_changes_no_row_that_was_in_the_book() {
             &format!(
                 "UPDATE transactions SET version = 2, deleted_by = 2, deleted_at = '{REMOVED}' WHERE id = 6"
             ),
+            &format!("UPDATE users SET disabled_by = 1, disabled_at = '{REMOVED}' WHERE id = 2"),
+            "UPDATE accounts SET name = 'Épargne', name_folded = 'épargne' WHERE name = 'Savings'",
+            "UPDATE accounts SET owner_user_id = 2 WHERE name IN ('Pets', 'Opening Balances')",
         ],
     )
     .await;
@@ -935,10 +961,138 @@ async fn the_update_changes_no_row_that_was_in_the_book() {
             "no row of {table} to compare"
         );
     }
+    for (table, planted) in [
+        ("accounts ", " name='Épargne' name_folded='épargne'"),
+        ("accounts ", " name='Pets'"),
+        ("accounts ", " name='Opening Balances'"),
+        ("users ", " disabled_by=1"),
+    ] {
+        assert!(
+            before
+                .iter()
+                .any(|row| row.starts_with(table) && row.contains(planted)),
+            "no row of {table}holds{planted}"
+        );
+    }
     update(&path).await.close().await;
     assert_eq!(
         rows_of(&path, &tables).await,
         before,
         "the rows after the update"
     );
+}
+
+/// Every table, index and trigger of the database at `path` with its SQL, and the numbers of the
+/// changes its bookkeeping records: a schema question and migration bookkeeping in unchecked SQL
+/// (decision 57).
+async fn objects_and_versions(path: &Path) -> (Vec<String>, Vec<i64>) {
+    let mut conn = raw_connection(path, true).await;
+    let objects = sqlx::query_scalar(
+        "SELECT type || ' ' || name || ' ' || tbl_name || ': ' || coalesce(sql, '') FROM sqlite_schema ORDER BY type, name",
+    )
+    .fetch_all(&mut conn)
+    .await
+    .unwrap_or_else(|error| panic!("cannot read the schema of {}: {error}", path.display()));
+    let versions = sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+        .fetch_all(&mut conn)
+        .await
+        .unwrap_or_else(|error| {
+            panic!("cannot read the bookkeeping of {}: {error}", path.display())
+        });
+    conn.close()
+        .await
+        .unwrap_or_else(|error| panic!("cannot close {}: {error}", path.display()));
+    (objects, versions)
+}
+
+/// Four 0.2.0 books, each with one row that breaks a CHECK of its own table, planted with SQLite's
+/// checks switched off, since no version of Nage writes one: a side with the amount 0 and a book of
+/// 9 minor digits, which SQLite finds when 0003 adds a column to their STRICT tables, and an entry
+/// of version 0 and one last set on a day that does not exist, whose first lines the history's own
+/// rules refuse, the time neither mended nor replaced by another. Each update fails at the change
+/// 0003; afterwards the database holds the tables, columns and indexes it held, letter for letter,
+/// so nothing of 0003, every row it held, the broken one among them, and the records of changes 1
+/// and 2 alone.
+///
+/// Proves: SPEC decisions 155, 283 and 291: a 0.2.0 book with a side of 0, one whose book row has 9 minor digits, one with an entry of version 0 and one with an entry last changed on a day that does not exist are each refused as a failed change 0003, and afterwards hold every table, column, index and row they held, at version 2, with nothing of 0003
+#[tokio::test]
+async fn a_row_that_breaks_a_check_stops_the_update_whole() {
+    let books = [
+        (
+            "a side of 0",
+            "UPDATE postings SET amount = 0 WHERE id = 1",
+            ("postings ", " amount=0"),
+            "CHECK constraint failed",
+        ),
+        (
+            "a book of 9 minor digits",
+            "UPDATE book SET minor_digits = 9",
+            ("book ", " minor_digits=9"),
+            "CHECK constraint failed",
+        ),
+        (
+            "an entry of version 0",
+            "UPDATE transactions SET version = 0 WHERE id = 1",
+            ("transactions ", " version=0"),
+            "CHECK constraint failed: change_log_version_is_positive",
+        ),
+        (
+            "an entry last set on 30 February",
+            "UPDATE transactions SET updated_at = '2026-02-30T09:15:00Z' WHERE id = 1",
+            ("transactions ", " updated_at='2026-02-30T09:15:00Z'"),
+            "CHECK constraint failed: change_log_changed_at_is_a_timestamp",
+        ),
+    ];
+    for (label, damage, (table, broken), words) in books {
+        let (_dir, path) =
+            book_with(false, &["PRAGMA ignore_check_constraints = ON", damage]).await;
+        let tables = columns_of_every_table(&path).await;
+        let rows = rows_of(&path, &tables).await;
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.starts_with(table) && row.contains(broken))
+                .count(),
+            1,
+            "the rows of the book with {label} that break a rule"
+        );
+        let (objects, versions) = objects_and_versions(&path).await;
+        assert_eq!(versions, [1, 2], "the version of the book with {label}");
+
+        let storage = Storage::open(&path, &StorageOptions::default())
+            .await
+            .unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+        let result = storage.migrate().await;
+        storage.close().await;
+        match result {
+            Err(storage::Error::Migrate(MigrateError::ExecuteMigration(source, version))) => {
+                assert_eq!(version, 3, "the change that failed on {label}: {source}");
+                assert_eq!(
+                    source
+                        .as_database_error()
+                        .map(|database| database.message().to_owned())
+                        .as_deref(),
+                    Some(words),
+                    "SQLite's words for {label}"
+                );
+            }
+            Err(other) => panic!("the update of {label} failed with {other:?}, not at a change"),
+            Ok(report) => panic!("the update of {label} was accepted: {report:?}"),
+        }
+
+        assert_eq!(
+            objects_and_versions(&path).await,
+            (objects, versions),
+            "the schema and the version of the book with {label} after the refusal"
+        );
+        assert_eq!(
+            columns_of_every_table(&path).await,
+            tables,
+            "the columns of the book with {label} after the refusal"
+        );
+        assert_eq!(
+            rows_of(&path, &tables).await,
+            rows,
+            "the rows of the book with {label} after the refusal"
+        );
+    }
 }

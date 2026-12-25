@@ -988,21 +988,6 @@ fn broken_book() -> TestDir {
     let (dir, initialized) = commands::set_up();
     block_on(async {
         let storage = commands::open(dir.path()).await;
-        let mut read = storage
-            .begin_read()
-            .await
-            .unwrap_or_else(|error| panic!("cannot begin a read: {error}"));
-        let chart = accounts::accounts(&mut read)
-            .await
-            .unwrap_or_else(|error| panic!("cannot list the accounts: {error}"));
-        drop(read);
-        let id = |name: &str| {
-            chart
-                .iter()
-                .find(|account| account.name == name)
-                .map(|account| account.id)
-                .unwrap_or_else(|| panic!("no account {name} in the starter accounts"))
-        };
         let date = "2026-11-09"
             .parse()
             .unwrap_or_else(|error| panic!("the test date: {error:?}"));
@@ -1010,6 +995,8 @@ fn broken_book() -> TestDir {
             .begin_write()
             .await
             .unwrap_or_else(|error| panic!("cannot begin a write: {error}"));
+        let checking = commands::account_named(&mut tx, "Assets:Checking").await;
+        let groceries = commands::account_named(&mut tx, "Expenses:Groceries").await;
         transactions::create_transaction(
             &mut tx,
             initialized.admin.id,
@@ -1018,11 +1005,11 @@ fn broken_book() -> TestDir {
                 date,
                 postings: vec![
                     NewPosting {
-                        account: id("Checking"),
+                        account: checking,
                         amount: Money::from_minor(-4500),
                     },
                     NewPosting {
-                        account: id("Groceries"),
+                        account: groceries,
                         amount: Money::from_minor(4500),
                     },
                 ],
@@ -1152,6 +1139,60 @@ fn check_reports_a_missing_history_line() {
     assert_exit(&out, 1);
     assert_streams(&out);
     insta::assert_snapshot!("check_no_history_line", transcript);
+}
+
+/// `nage check` on a book where two of sam's accounts in one place are named alike and one of them
+/// has two opening balances: two problems, exit 1, both lines with sam after the middle dot. Checking
+/// and Savings are renamed and given to sam through the core; the second name and the two opening
+/// balances are planted, each entry with its history line.
+///
+/// Proves: INV-10, SPEC decision 289: nage check on a book with two accounts of sam's alike in one place and a second opening balance on one of them reads as the snapshot check_names_the_person and exits 1
+#[test]
+fn check_names_the_person_of_an_account() {
+    let (dir, initialized) = commands::set_up();
+    let sam = initialized.admin.id;
+    block_on(async {
+        let storage = commands::open(dir.path()).await;
+        let mut tx = storage
+            .begin_write()
+            .await
+            .unwrap_or_else(|error| panic!("cannot begin a write: {error}"));
+        for (full_name, name) in [
+            ("Assets:Checking", "Chequing"),
+            ("Assets:Savings", "Savings"),
+        ] {
+            let account = commands::account_named(&mut tx, full_name).await;
+            accounts::rename_account(&mut tx, sam, commands::earlier(), account, name)
+                .await
+                .unwrap_or_else(|error| panic!("cannot rename {full_name}: {error}"));
+            accounts::set_owner(&mut tx, sam, commands::earlier(), account, Some(sam))
+                .await
+                .unwrap_or_else(|error| panic!("cannot give {full_name} to sam: {error}"));
+        }
+        tx.commit()
+            .await
+            .unwrap_or_else(|error| panic!("cannot commit the accounts: {error}"));
+        storage.close().await;
+    });
+    let opening = [
+        "INSERT INTO transactions (date, payee, memo, origin, version, created_by, created_at, updated_by, updated_at) VALUES ('2026-01-01', '', '', 'opening_balance', 1, 1, '2026-11-09T12:00:00Z', 1, '2026-11-09T12:00:00Z')",
+        "INSERT INTO postings (transaction_id, account_id, amount) VALUES ((SELECT max(id) FROM transactions), (SELECT id FROM accounts WHERE name = 'Chequing'), 100000)",
+        "INSERT INTO postings (transaction_id, account_id, amount) VALUES ((SELECT max(id) FROM transactions), (SELECT id FROM accounts WHERE name = 'Opening Balances'), -100000)",
+    ];
+    let mut statements = vec![
+        "DROP INDEX accounts_parent_owner_name_folded",
+        "UPDATE accounts SET name = 'chequing', name_folded = 'chequing' WHERE name = 'Savings'",
+    ];
+    statements.extend_from_slice(&opening);
+    statements.extend_from_slice(&opening);
+    let database = commands::database(dir.path());
+    plant(&database, &statements);
+    commands::record_planted(&database, &[1, 2]);
+    let args = ["check", "--data-dir", "DATA"];
+    let (out, transcript) = transcribed(&dir, &words(&dir, &args), Input::Nothing);
+    assert_exit(&out, 1);
+    assert_streams(&out);
+    insta::assert_snapshot!("check_names_the_person", transcript);
 }
 
 /// Leaves a database of one page and no table at `path`, as a set-up cut off after the open

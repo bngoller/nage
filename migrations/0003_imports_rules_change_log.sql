@@ -1,8 +1,8 @@
--- Milestone 3 slice 1: the import tables (formats, imports and their rows), the rules, each
--- person's Whose pick, the history of every entry, the import columns of postings and the time
--- Start here was done (SPEC 7, decisions 243, 260, 261, 264 and 283 to 285). The columns of later
--- milestones are not here: the tags, the review queue and the statements bring their own tables
--- and columns with milestones 6, 5 and 9.
+-- Milestone 3 slices 1 and 1a: the import tables (formats, imports and their rows), the rules,
+-- each person's Whose pick, the history of every entry, the import columns of postings, the time
+-- Start here was done, and one name for one owner in one place (SPEC 7, decisions 243, 260, 261,
+-- 263, 264, 283 to 285 and 288). The columns of later milestones are not here: the tags, the
+-- review queue and the statements bring their own tables and columns with milestones 6, 5 and 9.
 --
 -- sqlx checksums this file's exact bytes, comments included, and refuses to start against a
 -- database whose record of migration 3 differs, so the file is frozen once v0.3.0 is tagged
@@ -218,6 +218,18 @@ ALTER TABLE book ADD COLUMN start_here_done_at TEXT CONSTRAINT book_start_here_d
     )
 );
 
+-- One name for one owner in one place (decisions 251, 263 and 288). 0002's index on a place and
+-- a folded name let a name stand once in a place, whoever owned the account. Two partial indexes
+-- take its place: where an account has an owner, its name is unique for that owner in that place;
+-- where it has none (a joint account, a category, an account under Equity), it is unique among
+-- the accounts without one. One index over place, owner and name would not do: SQLite counts two
+-- NULL owners as different and would let two joint accounts of one name stand. The new rule is
+-- the looser one, so no row of an older book can break it, and no table is rebuilt. The roots
+-- keep accounts_root_name_folded.
+DROP INDEX accounts_parent_name_folded;
+CREATE UNIQUE INDEX accounts_parent_owner_name_folded ON accounts (parent_id, owner_user_id, name_folded) WHERE owner_user_id IS NOT NULL;
+CREATE UNIQUE INDEX accounts_parent_name_folded_joint ON accounts (parent_id, name_folded) WHERE owner_user_id IS NULL;
+
 -- The first lines of the history (decisions 261 and 283): one line for the current version of
 -- every entry already in the book, live or removed, by whoever last set it and at that time; for a
 -- removed entry that is its remover, since a removal leaves the updated pair as it was (decision
@@ -228,9 +240,14 @@ ALTER TABLE book ADD COLUMN start_here_done_at TEXT CONSTRAINT book_start_here_d
 -- json(...) makes JSON of a value that came through a table or a subquery, which hands it on as
 -- plain text.
 --
--- A damaged book still updates (decision 283): the LEFT JOIN keeps a side whose account is missing
--- or cut off from its root, its account_place null; and an entry whose last change names nobody in
--- the book gets no line, since a line names a person, and nage check then reports that entry.
+-- What a damaged book meets here (decision 283). A side whose account is missing or cut off from
+-- its root stays in its line, its account_place null: the LEFT JOIN keeps it. An entry whose last
+-- change names nobody in the book gets no line, since a line names a person, and nage check then
+-- reports that entry. A row that already breaks a CHECK, which no version of Nage writes, can
+-- stop the update, which then fails whole, with nothing lost: a first line carries the entry's
+-- own rules for a version and a time, and SQLite tests a table's rows against its CHECKs when
+-- ALTER TABLE adds a column to a STRICT table, as to postings and book above, whether or not the
+-- new column carries a CHECK of its own.
 INSERT INTO change_log (transaction_id, version, how, changed_by, changed_at, document)
 WITH RECURSIVE account_place (id, place) AS (
     SELECT id, json_array(json_object('name', name, 'owner', owner_user_id))

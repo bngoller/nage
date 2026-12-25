@@ -13,7 +13,8 @@
 
 use askama::Template;
 use nage_core::accounts::{
-    AccountBoxes, AccountError, AccountId, Action, BoxName, Clash, Kind, Refused, SystemKey, Word,
+    AccountBoxes, AccountError, AccountId, Action, BoxName, Clash, Kind, Offers, Refused,
+    SystemKey, Word,
 };
 use nage_core::book::BookError;
 use nage_core::chart::{
@@ -2660,10 +2661,10 @@ fn the_create_pages_in_each_state() {
         name: AccountError::NameTaken {
             refused: created(Word::Account),
             holder: String::from("Assets"),
-            name: String::from("Checking"),
+            name: String::from("Checking · Sam"),
             archived: false,
             capitals: true,
-            moves: false,
+            offers: Offers::NameOrOwner,
         }
         .line(),
         ..AccountProblems::default()
@@ -3296,6 +3297,18 @@ fn every_account_page() -> Vec<(&'static str, String)> {
             "the create form whose pick list names persons",
             html_of(&new_page_with_persons()),
         ),
+        (
+            "the list with one name for three owners",
+            html_of(&accounts_page(one_name_for_three_owners_chart())),
+        ),
+        (
+            "the change form refused under Owner for a name in use",
+            html_of(&edit_page_name_taken_owner()),
+        ),
+        (
+            "the create form with two people of one display name",
+            html_of(&new_page_two_people_of_one_name()),
+        ),
         ("the clash page on the name", html_of(&clash_on_the_name())),
     ]
 }
@@ -3416,7 +3429,7 @@ fn new_page_name_taken_archived() -> AccountNewPage {
             name: String::from("Old savings"),
             archived: true,
             capitals: false,
-            moves: false,
+            offers: Offers::NameOrOwner,
         }
         .line(),
         ..AccountProblems::default()
@@ -3432,10 +3445,11 @@ fn new_page_name_taken_archived() -> AccountNewPage {
     )
 }
 
-/// The change form of a joint Holiday fund directly under Assets, refused when it is moved
-/// inside Savings, which has a Holiday fund already.
+/// The change form of a Holiday fund of Alex's directly under Assets, refused when it is moved
+/// inside Savings, where Alex has a Holiday fund already.
 fn edit_page_name_taken_moved() -> AccountEditPage {
-    let form = EditForm {
+    let mut form = EditForm {
+        place_line: String::from("Assets › Holiday fund · Alex"),
         places: Some(vec![
             cash_place(),
             checking_place(),
@@ -3445,6 +3459,7 @@ fn edit_page_name_taken_moved() -> AccountEditPage {
         ]),
         ..edit_form(19, "Holiday fund", "Assets:Holiday fund", Kind::Asset)
     };
+    form.saved.owner = Some(UserId(2));
     let typed = AccountTyped {
         inside: String::from("12"),
         ..typed_from(&form)
@@ -3453,10 +3468,10 @@ fn edit_page_name_taken_moved() -> AccountEditPage {
         name: AccountError::NameTaken {
             refused: refused_on("Holiday fund", Action::Moved),
             holder: String::from("Savings"),
-            name: String::from("Holiday fund"),
+            name: String::from("Holiday fund · Alex"),
             archived: false,
             capitals: false,
-            moves: true,
+            offers: Offers::NamePlaceOrOwner,
         }
         .line(),
         ..AccountProblems::default()
@@ -3469,6 +3484,108 @@ fn edit_page_name_taken_moved() -> AccountEditPage {
             boxes: 1,
         }),
         problems,
+    )
+}
+
+/// A list with three accounts named Chequing directly under Assets, in the order the core hands
+/// them: the household's, Alex's and Sam's.
+fn one_name_for_three_owners_chart() -> Chart {
+    chart_of(
+        true,
+        false,
+        0,
+        [
+            chart_section(
+                Kind::Asset,
+                1,
+                Some(1_347_015),
+                vec![
+                    row_line(11, "Chequing", 1, Some(248_015)),
+                    owned_line(61, "Chequing", Some(64_000), alex()),
+                    owned_line(60, "Chequing", Some(135_000), sam()),
+                    row_line(12, "Savings", 1, Some(900_000)),
+                ],
+                false,
+            ),
+            chart_section(
+                Kind::Liability,
+                2,
+                Some(120_480),
+                vec![owned_line(15, "Credit Card", Some(120_480), sam())],
+                false,
+            ),
+            chart_section(
+                Kind::Income,
+                4,
+                None,
+                vec![row_line(26, "Salary", 1, None)],
+                false,
+            ),
+            chart_section(
+                Kind::Expense,
+                5,
+                None,
+                vec![
+                    row_line(21, "Groceries", 1, None),
+                    built_in_line(8, "Uncategorized"),
+                ],
+                false,
+            ),
+        ],
+    )
+}
+
+/// The change form of the household's Chequing, refused when it is given to Sam, who has a
+/// Chequing directly under Assets already: the owner is the one box the save changes.
+fn edit_page_name_taken_owner() -> AccountEditPage {
+    let form = EditForm {
+        places: Some(vec![
+            place_as(61, "Assets:Chequing · alex", "Chequing · Alex"),
+            place_as(60, "Assets:Chequing · sam", "Chequing · Sam"),
+            place(12, "Assets:Savings"),
+        ]),
+        ..edit_form(11, "Chequing", "Assets:Chequing", Kind::Asset)
+    };
+    let typed = AccountTyped {
+        owner: String::from("1"),
+        ..typed_from(&form)
+    };
+    let problems = AccountProblems {
+        owner: AccountError::NameTaken {
+            refused: refused_on("Chequing", Action::Changed),
+            holder: String::from("Assets"),
+            name: String::from("Chequing · Sam"),
+            archived: false,
+            capitals: false,
+            offers: Offers::OwnerOrName,
+        }
+        .line(),
+        ..AccountProblems::default()
+    };
+    edit_page(form, typed, counted(NotDone::Saved, 1), problems)
+}
+
+/// The create form under Assets in a book with two people displayed as Sam, sam and samuel, each
+/// with a Chequing there, and Alex, whose display name nobody shares.
+fn new_page_two_people_of_one_name() -> AccountNewPage {
+    let form = NewForm {
+        places: vec![
+            place_as(60, "Assets:Chequing · sam", "Chequing · Sam (sam)"),
+            place_as(62, "Assets:Chequing · samuel", "Chequing · Sam (samuel)"),
+            place(12, "Assets:Savings"),
+        ],
+        owners: Some(vec![
+            owner_choice(2, "Alex", false),
+            owner_choice(1, "Sam (sam)", false),
+            owner_choice(3, "Sam (samuel)", false),
+        ]),
+        ..assets_form()
+    };
+    new_page(
+        form,
+        AccountTyped::default(),
+        None,
+        AccountProblems::default(),
     )
 }
 
@@ -4897,50 +5014,113 @@ fn the_opening_balance_form_counts_the_refused_boxes_at_the_top() {
     }
 }
 
-/// Under Name, the line for a name in use: on the create form, Assets already has Checking with
-/// the capitals sentence where only capitals differ, and Assets already has Old savings, which
-/// is archived, with or unarchive that one; on the change form that moves Holiday fund inside
-/// Savings, Savings already has Holiday fund with Pick another name or another place. The
-/// core's other forms of the line read as words.md has them.
+/// Under Name, the line for a name in use, which says whose the other account is: on the create
+/// form, Assets already has Checking · Sam with the capitals sentence where only capitals differ,
+/// and Assets already has Old savings, which is archived, with or unarchive that one, each ending
+/// with or owner; on the change form that moves Alex's Holiday fund inside Savings, Savings already
+/// has Holiday fund · Alex with Pick another name, place or owner. The line's other endings, a
+/// category's and the one under Owner among them, read as the core writes them.
 ///
-/// Proves: Words.md sections 4 and 5: under Name, the line for a name in use with the capitals sentence, its archived form with or unarchive that one, and the change form's moved form with Pick another name or another place, as page-text snapshots
+/// Proves: SPEC decisions 276 and 288: under Name, the line for a name in use with the other account's person and the capitals sentence, its archived form with or unarchive that one, the change form's moved form with place or owner, as page-text snapshots, and every ending of the line
 #[test]
 fn the_name_in_use_line_in_each_form() {
-    let taken = |holder: &str, name: &str, archived: bool, capitals: bool, moves: bool| {
+    let taken = |holder: &str, name: &str, archived: bool, capitals: bool, offers: Offers| {
         AccountError::NameTaken {
             refused: created(Word::Account),
             holder: holder.to_owned(),
             name: name.to_owned(),
             archived,
             capitals,
-            moves,
+            offers,
         }
         .line()
     };
     for (line, expected) in [
         (
-            taken("Assets", "Chequing", false, false, false),
-            "Assets already has Chequing. Pick another name.",
+            taken(
+                "Assets",
+                "Chequing · Sam",
+                false,
+                false,
+                Offers::NameOrOwner,
+            ),
+            "Assets already has Chequing · Sam. Pick another name or owner.",
         ),
         (
-            taken("Assets", "Chequing", false, true, false),
-            "Assets already has Chequing. Capitals and extra spaces do not count. Pick another name.",
+            taken("Assets", "Chequing", false, false, Offers::NameOrOwner),
+            "Assets already has Chequing. Pick another name or owner.",
         ),
         (
-            taken("Assets", "Old savings", true, false, false),
-            "Assets already has Old savings, which is archived. Pick another name, or unarchive that one.",
+            taken("Assets", "Checking · Sam", false, true, Offers::NameOrOwner),
+            "Assets already has Checking · Sam. Capitals and extra spaces do not count. Pick another name or owner.",
         ),
         (
-            taken("Wallet · Alex", "Coins", false, false, false),
-            "Wallet · Alex already has Coins. Pick another name.",
+            taken("Assets", "Old savings", true, false, Offers::NameOrOwner),
+            "Assets already has Old savings, which is archived. Pick another name or owner, or unarchive that one.",
         ),
         (
-            taken("Savings", "Holiday fund", false, false, true),
-            "Savings already has Holiday fund. Pick another name or another place.",
+            taken("Wallet · Alex", "Coins", false, false, Offers::NameOrOwner),
+            "Wallet · Alex already has Coins. Pick another name or owner.",
         ),
         (
-            taken("Savings", "Holiday fund", true, false, true),
-            "Savings already has Holiday fund, which is archived. Pick another name or another place, or unarchive that one.",
+            taken(
+                "Wallet · Alex",
+                "Coins · Joint",
+                false,
+                false,
+                Offers::NameOrOwner,
+            ),
+            "Wallet · Alex already has Coins · Joint. Pick another name or owner.",
+        ),
+        (
+            taken(
+                "Savings",
+                "Holiday fund · Alex",
+                false,
+                false,
+                Offers::NamePlaceOrOwner,
+            ),
+            "Savings already has Holiday fund · Alex. Pick another name, place or owner.",
+        ),
+        (
+            taken(
+                "Savings",
+                "Holiday fund",
+                true,
+                false,
+                Offers::NamePlaceOrOwner,
+            ),
+            "Savings already has Holiday fund, which is archived. Pick another name, place or owner, or unarchive that one.",
+        ),
+        (
+            taken("Expenses", "Groceries", false, false, Offers::Name),
+            "Expenses already has Groceries. Pick another name.",
+        ),
+        (
+            taken("Expenses", "Old gym", true, false, Offers::Name),
+            "Expenses already has Old gym, which is archived. Pick another name, or unarchive that one.",
+        ),
+        (
+            taken("Food", "Groceries", false, false, Offers::NameOrPlace),
+            "Food already has Groceries. Pick another name or another place.",
+        ),
+        (
+            taken("Food", "Groceries", true, false, Offers::NameOrPlace),
+            "Food already has Groceries, which is archived. Pick another name or another place, or unarchive that one.",
+        ),
+        (
+            taken(
+                "Assets",
+                "Chequing · Sam",
+                false,
+                false,
+                Offers::OwnerOrName,
+            ),
+            "Assets already has Chequing · Sam. Pick another owner or name.",
+        ),
+        (
+            taken("Assets", "chequing · Sam", true, true, Offers::OwnerOrName),
+            "Assets already has chequing · Sam, which is archived. Capitals and extra spaces do not count. Pick another owner or name, or unarchive that one.",
         ),
     ] {
         assert_eq!(line.as_deref(), Some(expected), "a name-in-use line");
@@ -4952,7 +5132,7 @@ fn the_name_in_use_line_in_each_form() {
         owner: String::from("1"),
     };
     let problems = AccountProblems {
-        name: taken("Assets", "Checking", false, true, false),
+        name: taken("Assets", "Checking · Sam", false, true, Offers::NameOrOwner),
         ..AccountProblems::default()
     };
     let text = rendered(&new_page(
@@ -4967,7 +5147,7 @@ fn the_name_in_use_line_in_each_form() {
     assert_eq!(
         box_lines(&text),
         [
-            "  ! Assets already has Checking. Capitals and extra spaces do not count. Pick another name."
+            "  ! Assets already has Checking · Sam. Capitals and extra spaces do not count. Pick another name or owner."
         ],
         "the create form refused for a name in use but for its capitals"
     );
@@ -4976,7 +5156,7 @@ fn the_name_in_use_line_in_each_form() {
     assert_eq!(
         box_lines(&text),
         [
-            "  ! Assets already has Old savings, which is archived. Pick another name, or unarchive that one."
+            "  ! Assets already has Old savings, which is archived. Pick another name or owner, or unarchive that one."
         ],
         "the create form refused for an archived account's name"
     );
@@ -4985,7 +5165,7 @@ fn the_name_in_use_line_in_each_form() {
     let text = rendered(&edit_page_name_taken_moved());
     assert_eq!(
         box_lines(&text),
-        ["  ! Savings already has Holiday fund. Pick another name or another place."],
+        ["  ! Savings already has Holiday fund · Alex. Pick another name, place or owner."],
         "the change form refused for the new place's name"
     );
     assert!(
@@ -5027,6 +5207,70 @@ fn a_pick_list_names_a_person_only_where_it_changes() {
         );
     }
     insta::assert_snapshot!("account_new_9_places_with_persons", text);
+}
+
+/// The accounts list with three accounts named Chequing directly under Assets: the household's
+/// stands bare, Alex's and Sam's each with the owner's pill, in the order the core hands them, and
+/// each line leads to its own account.
+///
+/// Proves: SPEC decision 288: the accounts list with the household's, Alex's and Sam's Chequing under Assets reads as the page text accounts_6_one_name_three_owners, told apart by their pills
+#[test]
+fn the_list_with_one_name_for_three_owners() {
+    let page = accounts_page(one_name_for_three_owners_chart());
+    let html = html_of(&page);
+    for (id, after_the_name) in [
+        (11, "</span>"),
+        (61, r#"<small class="tag owner owner-2">Alex</small>"#),
+        (60, r#"<small class="tag owner owner-1">Sam</small>"#),
+    ] {
+        let line = format!(
+            r#"<a href="/accounts/{id}"><span class="what"><span class="name">Chequing</span>{after_the_name}"#
+        );
+        assert_eq!(
+            html.matches(&line).count(),
+            1,
+            "the line {line} of the list:\n{html}"
+        );
+    }
+    insta::assert_snapshot!("accounts_6_one_name_three_owners", rendered(&page));
+}
+
+/// The change form of the household's Chequing, given to Sam, who has one there: the line for the
+/// name in use stands under Owner, which alone is marked, Sam stays picked, nothing stands under
+/// Name, and the top counts one box.
+///
+/// Proves: SPEC decision 288: the change form refused for the owner alone reads as the page text account_edit_10_name_taken_owner, the core's line under Owner, nothing under Name and one box counted at the top
+#[test]
+fn the_change_form_refused_under_owner() {
+    let page = edit_page_name_taken_owner();
+    let html = html_of(&page);
+    assert_eq!(
+        marked_invalid(&html, &ACCOUNT_BOXES),
+        ["owner"],
+        "the boxes marked on the change form refused for the owner alone"
+    );
+    assert_fields(
+        &html,
+        "the change form refused for the owner alone",
+        &[
+            ("name", false, false),
+            ("inside", true, false),
+            ("owner", false, true),
+        ],
+    );
+    insta::assert_snapshot!("account_edit_10_name_taken_owner", rendered(&page));
+}
+
+/// The create form in a book with two people displayed as Sam: each is written with the username in
+/// brackets, in the lines under Inside and in the choices under Owner, and Alex as before.
+///
+/// Proves: SPEC decision 290: the create form in a book with two people displayed as Sam reads as the page text account_new_10_two_people_of_one_name, each with the username in brackets under Inside and Owner, Alex as before
+#[test]
+fn the_create_form_with_two_people_of_one_display_name() {
+    insta::assert_snapshot!(
+        "account_new_10_two_people_of_one_name",
+        rendered(&new_page_two_people_of_one_name())
+    );
 }
 
 /// The opening-balance form under Liabilities, Amount owed and It was in credit, refused in

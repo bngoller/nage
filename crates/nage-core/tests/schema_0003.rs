@@ -1,10 +1,11 @@
-//! The schema of migration 0003 (decisions 243, 260, 264, 283 and 285): the exact objects of the
-//! updated database, what the import tables, the rules, the Whose pick, the history and the new
-//! columns of `postings` and `book` accept and refuse, the named CHECKs and the ids that are never
-//! given out twice. Every row is written with unchecked SQL assembled from test constants, as
-//! decision 57 allows for schema tests, inside transactions that are rolled back. A refusal is
-//! held to SQLite's extended code (decision 94) and to its whole message, which names the CHECK,
-//! the column or the columns of the unique index that refused.
+//! The schema of migration 0003 (decisions 243, 260, 264, 283, 285 and 288): the exact objects of
+//! the updated database, what the import tables, the rules, the Whose pick, the history and the new
+//! columns of `postings` and `book` accept and refuse, the one name for one owner in one place, the
+//! named CHECKs and the ids that are never given out twice. Every row is written with
+//! unchecked SQL assembled from test constants, as decision 57 allows for schema tests, inside
+//! transactions that are rolled back. A refusal is held to SQLite's extended code (decision 94)
+//! and to its whole message, which names the CHECK, the column or the columns of the unique index
+//! that refused.
 
 mod common;
 
@@ -558,11 +559,11 @@ async fn assert_indexes(tx: &mut WriteTransaction, table: &str, expected: &[&str
 }
 
 /// The updated database holds exactly the recorded tables, indexes and triggers beside SQLite's
-/// own `sqlite_*` entries and sqlx's bookkeeping table: the six tables and ten indexes of 0003
-/// are there and no trigger more than 0002's three, and the statement of each index 0002 made is
-/// still the one 0002 wrote.
+/// own `sqlite_*` entries and sqlx's bookkeeping table: the six tables and twelve indexes of 0003
+/// are there and no trigger more than 0002's three; of the indexes 0002 made, the one on a place
+/// and a folded name is gone, and the statement of each other is still the one 0002 wrote.
 ///
-/// Proves: SPEC decision 285: the updated database holds exactly the recorded tables, indexes and triggers, and 0003 adds no trigger and changes no index of 0002
+/// Proves: SPEC decisions 285 and 288: the updated database holds exactly the recorded tables, indexes and triggers, and 0003 adds no trigger and changes no index of 0002 but the one on a place and a folded name, which it drops
 #[tokio::test]
 async fn the_updated_database_holds_exactly_the_recorded_objects() {
     let (_dir, storage) = open_migrated().await;
@@ -578,7 +579,8 @@ async fn the_updated_database_holds_exactly_the_recorded_objects() {
     assert_eq!(
         objects,
         [
-            "index accounts_parent_name_folded accounts",
+            "index accounts_parent_name_folded_joint accounts",
+            "index accounts_parent_owner_name_folded accounts",
             "index accounts_root_name_folded accounts",
             "index accounts_system_key accounts",
             "index change_log_transaction_version change_log",
@@ -623,7 +625,6 @@ async fn the_updated_database_holds_exactly_the_recorded_objects() {
     assert_eq!(
         released,
         [
-            "CREATE UNIQUE INDEX accounts_parent_name_folded ON accounts (parent_id, name_folded)",
             "CREATE UNIQUE INDEX accounts_root_name_folded ON accounts (name_folded) WHERE parent_id IS NULL",
             "CREATE UNIQUE INDEX accounts_system_key ON accounts (system_key) WHERE system_key IS NOT NULL",
             "CREATE INDEX postings_account_transaction ON postings (account_id, transaction_id)",
@@ -632,7 +633,7 @@ async fn the_updated_database_holds_exactly_the_recorded_objects() {
             "CREATE INDEX transactions_live_date_id ON transactions (date, id) WHERE deleted_at IS NULL",
             "CREATE UNIQUE INDEX users_username_folded ON users (username_folded)",
         ],
-        "the statements of the indexes of 0002"
+        "the statements of the indexes of 0002 that 0003 leaves"
     );
 
     roll_back(tx, label).await;
@@ -879,7 +880,7 @@ async fn the_foreign_keys_of_0003_restrict_and_the_history_has_none_to_the_entri
 /// Each index of the six new tables and of `postings` covers its recorded columns in order, is
 /// unique or not and partial or not as recorded, and was made by a statement of its own, never by
 /// a `UNIQUE` inside a table; the four partial ones keep their WHERE clauses, pinned as text, since
-/// no pragma shows them.
+/// no pragma shows them. The two 0003 gave `accounts` have the test after this one.
 ///
 /// Proves: SPEC decisions 99 and 285: each index of 0003 covers the recorded columns, is unique or not and partial or not as recorded, its WHERE clause pinned as text
 #[tokio::test]
@@ -938,6 +939,51 @@ async fn the_indexes_of_0003_have_their_columns_uniqueness_and_where() {
             "CREATE UNIQUE INDEX whose_picks_user_person ON whose_picks (user_id, picked_user_id) WHERE picked_user_id IS NOT NULL",
         ],
         "the statements of the partial indexes of 0003"
+    );
+
+    roll_back(tx, label).await;
+    storage.close().await;
+}
+
+/// The indexes of `accounts` are four, each unique and partial: the two of 0003, on a place, an
+/// owner and a folded name where the account has an owner and on a place and a folded name where it
+/// has none, and the two of 0002 it leaves, the roots' and the system key's. The statement of each
+/// is pinned as text, its WHERE clause with it, since no pragma shows one; 0002's index on a place
+/// and a folded name, whoever the owner, is not there under its name or any other.
+///
+/// Proves: SPEC decision 288, INV-10 (schema half): after 0003 the index accounts_parent_name_folded is gone, accounts_parent_owner_name_folded and accounts_parent_name_folded_joint stand unique with their columns and WHERE clauses pinned as text, and accounts_root_name_folded and accounts_system_key are as 0002 made them
+#[tokio::test]
+async fn the_name_indexes_of_accounts_are_by_owner_after_0003() {
+    let (_dir, storage) = open_migrated().await;
+    let label = "the indexes of accounts";
+    let mut tx = begin(&storage, label).await;
+
+    assert_indexes(
+        &mut tx,
+        "accounts",
+        &[
+            "accounts_parent_name_folded_joint 1 c 1: parent_id, name_folded",
+            "accounts_parent_owner_name_folded 1 c 1: parent_id, owner_user_id, name_folded",
+            "accounts_root_name_folded 1 c 1: name_folded",
+            "accounts_system_key 1 c 1: system_key",
+        ],
+    )
+    .await;
+
+    let statements = texts(
+        &mut tx,
+        "SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'accounts' ORDER BY name",
+    )
+    .await;
+    assert_eq!(
+        statements,
+        [
+            "CREATE UNIQUE INDEX accounts_parent_name_folded_joint ON accounts (parent_id, name_folded) WHERE owner_user_id IS NULL",
+            "CREATE UNIQUE INDEX accounts_parent_owner_name_folded ON accounts (parent_id, owner_user_id, name_folded) WHERE owner_user_id IS NOT NULL",
+            "CREATE UNIQUE INDEX accounts_root_name_folded ON accounts (name_folded) WHERE parent_id IS NULL",
+            "CREATE UNIQUE INDEX accounts_system_key ON accounts (system_key) WHERE system_key IS NOT NULL",
+        ],
+        "the statements of the indexes of accounts"
     );
 
     roll_back(tx, label).await;
@@ -1759,6 +1805,159 @@ async fn an_import_row_is_linked_to_one_posting() {
         ),
     ];
     refuse_all(&mut tx, POSTING, cases.into_iter().flatten().collect()).await;
+
+    roll_back(tx, label).await;
+    storage.close().await;
+}
+
+/// The columns SQLite names when `accounts_parent_owner_name_folded` refuses a row: the message
+/// names an index by its columns alone, which tell the three name indexes of `accounts` apart.
+const OWNERS_INDEX: &str = "accounts.parent_id, accounts.owner_user_id, accounts.name_folded";
+/// The columns it names when `accounts_parent_name_folded_joint` does.
+const JOINT_INDEX: &str = "accounts.parent_id, accounts.name_folded";
+/// The column it names when `accounts_root_name_folded` does.
+const ROOTS_INDEX: &str = "accounts.name_folded";
+
+/// Beside the joint Checking under Assets, Sam's CHECKING and Alex's Checking, archived since, are
+/// taken, and the same three inside Savings. A further account of that folded name is refused in
+/// either place: for Sam and for Alex, whose own is archived, by the owner's index, and without an
+/// owner by the joint one, as a second Groceries among the categories is. A second root of a
+/// root's folded name is refused by the roots' index, with an owner or without. No refusal leaves
+/// a row behind.
+///
+/// Proves: SPEC decision 288, INV-10 (schema half): pairs planted through SQL, a joint account and two people's of one folded name stand together in one place and the same names stand in another; a second one for one owner is refused by the owner's index, a second joint one by the joint index, and two roots of one name by the roots' index
+#[tokio::test]
+async fn one_owner_has_a_name_once_in_a_place_and_two_owners_may_share_it() {
+    let (_dir, storage) = open_migrated().await;
+    let label = "one name for one owner in one place";
+    let mut tx = seeded(&storage, label).await;
+
+    let checking: [Value; 2] = [("name", "'Checking'"), ("name_folded", "'checking'")];
+    let capitals: [Value; 2] = [("name", "'CHECKING'"), ("name_folded", "'checking'")];
+    let accepted: [(&[Value], &[Value]); 5] = [
+        (&capitals, &[("id", "6"), ("owner_user_id", "1")]),
+        (
+            &checking,
+            &[
+                ("id", "7"),
+                ("owner_user_id", "2"),
+                ("archived_at", LATER),
+                ("updated_at", LATER),
+            ],
+        ),
+        (&checking, &[("id", "8"), ("parent_id", "5")]),
+        (
+            &checking,
+            &[("id", "9"), ("parent_id", "5"), ("owner_user_id", "1")],
+        ),
+        (
+            &checking,
+            &[("id", "10"), ("parent_id", "5"), ("owner_user_id", "2")],
+        ),
+    ];
+    for (name, rest) in accepted {
+        accept(&mut tx, &ACCOUNT.insert(&[name, rest].concat())).await;
+    }
+
+    let mut cases = Vec::new();
+    for parent in ["1", "5"] {
+        for (owner, index) in [
+            ("1", OWNERS_INDEX),
+            ("2", OWNERS_INDEX),
+            ("NULL", JOINT_INDEX),
+        ] {
+            for name in [checking, capitals] {
+                let place = [("parent_id", parent), ("owner_user_id", owner)];
+                cases.extend(by_unique(&[name, place].concat(), index));
+            }
+        }
+    }
+    cases.extend(by_unique(
+        &[
+            ("name", "'GROCERIES'"),
+            ("name_folded", "'groceries'"),
+            ("parent_id", "2"),
+            ("kind", "'expense'"),
+        ],
+        JOINT_INDEX,
+    ));
+    for owner in ["NULL", "1"] {
+        cases.extend(by_unique(
+            &[
+                ("name", "'ASSETS'"),
+                ("name_folded", "'assets'"),
+                ("parent_id", "NULL"),
+                ("owner_user_id", owner),
+            ],
+            ROOTS_INDEX,
+        ));
+    }
+    refuse_all(&mut tx, ACCOUNT, cases).await;
+
+    roll_back(tx, label).await;
+    storage.close().await;
+}
+
+/// The joint Checking (3), Sam's (6) and Alex's (7) under Assets. Giving Alex's or the joint one to
+/// Sam is refused by the owner's index and making Alex's or Sam's joint by the joint one, and all
+/// three stay whose they were. Alex's is then given to a third person, Guest, who has none there;
+/// that frees the name for Alex, who takes the joint one, and that in turn frees it for a joint
+/// one, which Sam's becomes.
+///
+/// Proves: SPEC decision 288, INV-10 (schema half): an UPDATE that gives an account to a person who has that name in that place, and one that makes it joint beside a joint one, are each refused by the index of the owner it would have, and one that gives it to a third person is taken
+#[tokio::test]
+async fn an_owner_changed_to_one_who_has_the_name_there_is_refused() {
+    let (_dir, storage) = open_migrated().await;
+    let label = "a change of owner";
+    let mut tx = seeded(&storage, label).await;
+    accept(&mut tx, &USER.insert(&[])).await;
+    for (id, owner) in [("6", "1"), ("7", "2")] {
+        accept(
+            &mut tx,
+            &ACCOUNT.insert(&[
+                ("id", id),
+                ("name", "'Checking'"),
+                ("name_folded", "'checking'"),
+                ("owner_user_id", owner),
+            ]),
+        )
+        .await;
+    }
+
+    let give = |id: &str, owner: &str| {
+        format!("UPDATE accounts SET owner_user_id = {owner} WHERE id = {id}")
+    };
+    let owners = "SELECT id || ' ' || coalesce(owner_user_id, 'joint') FROM accounts WHERE name_folded = 'checking' ORDER BY id";
+    for (id, owner, index) in [
+        ("7", "1", OWNERS_INDEX),
+        ("3", "1", OWNERS_INDEX),
+        ("7", "NULL", JOINT_INDEX),
+        ("6", "NULL", JOINT_INDEX),
+    ] {
+        refuse(
+            &mut tx,
+            &give(id, owner),
+            UNIQUE,
+            &format!("UNIQUE constraint failed: {index}"),
+        )
+        .await;
+    }
+    let kept = texts(&mut tx, owners).await;
+    assert_eq!(
+        kept,
+        ["3 joint", "6 1", "7 2"],
+        "the owners after the refusals"
+    );
+
+    for (id, owner) in [("7", "20"), ("3", "2"), ("6", "NULL")] {
+        accept(&mut tx, &give(id, owner)).await;
+    }
+    let given = texts(&mut tx, owners).await;
+    assert_eq!(
+        given,
+        ["3 2", "6 joint", "7 20"],
+        "the owners after the changes"
+    );
 
     roll_back(tx, label).await;
     storage.close().await;

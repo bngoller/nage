@@ -8,7 +8,7 @@ Some(
             29,
         ),
         name: "Holiday fund",
-        place: "Assets:Savings:Holiday fund",
+        place: "Assets:Savings:Holiday fund · alex",
         place_line: "Assets › Savings › Holiday fund · Alex",
         kind: Asset,
         word: Account,
@@ -44,7 +44,7 @@ Some(
                     id: AccountId(
                         9,
                     ),
-                    full_name: "Assets:Checking",
+                    full_name: "Assets:Checking · alex",
                     line: "Checking · Alex",
                     archived: false,
                 },

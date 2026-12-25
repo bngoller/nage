@@ -7,15 +7,17 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use nage_core::accounts::{
-    AccountBoxes, AccountId, Kind, NewAccount, SystemKey, Word, archive_account, create_account,
-    move_account, set_owner,
+    AccountBoxes, AccountId, Kind, NewAccount, SystemKey, Word, archive_account, archive_refusal,
+    create_account, move_account, set_owner,
 };
 use nage_core::chart::{
     self, AccountView, ChartLine, Kept, OWNER_COLOURS, OpeningBalanceAccount, OpeningFact, Owner,
-    OwnerTag, PartOwner, Place, PlacePart, TrailStep, name_with_person, write_place,
+    OwnerChoice, OwnerTag, PartOwner, Place, PlacePart, TrailStep, name_with_person, write_place,
 };
-use nage_core::home;
+use nage_core::home::{self, GroupHeading, Line};
 use nage_core::money::{MinorDigits, Money};
 use nage_core::storage::{Storage, WriteTransaction};
 use nage_core::test_support;
@@ -24,7 +26,7 @@ use nage_core::users::{self, NewUser, UserId};
 
 use common::{
     account_named, begin, check_report, commit, date, labels, later, open_balance, post, reader,
-    seeded, today,
+    refusal, roll_back, seeded, today,
 };
 
 /// Creates `name` under `parent` for `owner` (`None` is joint) by `by` at [`later`], panicking on
@@ -643,7 +645,7 @@ async fn an_accounts_page_holds_its_trail_owner_balance_and_inside() {
             name: String::from("Savings"),
         }]
     );
-    assert_eq!(holiday.place, "Assets:Savings:Holiday fund");
+    assert_eq!(holiday.place, "Assets:Savings:Holiday fund · alex");
     assert_eq!(
         holiday.owner,
         Some(Owner::User(OwnerTag {
@@ -780,7 +782,8 @@ async fn an_account_at_the_sixth_level_can_hold_nothing() {
 /// The create form's lists: the places of one section in the order of the list page, each in
 /// full, without archived places, built-in accounts or places at the sixth level; the owners
 /// under Assets and Liabilities only, every active user by the fold of the display name, then of
-/// the username.
+/// the username, which stands in brackets after a display name two of them share (SPEC decision
+/// 290).
 ///
 /// Proves: Decision 132 with P5: places of one section in the list page's order, in full, archived places, built-in accounts and sixth-level places left out; Joint then active users by the fold.
 #[tokio::test]
@@ -848,10 +851,10 @@ async fn the_pick_lists_offer_the_places_and_the_owners() {
         named(&assets.places),
         [
             "Assets:Cash",
-            "Assets:Checking",
+            "Assets:Checking · alex",
             "Assets:Savings",
             "Assets:Savings:Emergency fund",
-            "Assets:Savings:Holiday fund",
+            "Assets:Savings:Holiday fund · alex",
         ]
     );
     let owners = assets
@@ -867,8 +870,8 @@ async fn the_pick_lists_offer_the_places_and_the_owners() {
             ("Admin", false),
             ("Alex", false),
             ("bea", false),
-            ("Robin", false),
-            ("Robin", false),
+            ("Robin (rob)", false),
+            ("Robin (zoe)", false),
             ("Sam", false)
         ]
     );
@@ -920,9 +923,9 @@ async fn the_change_form_leaves_out_the_account_and_what_is_inside_it() {
         named(savings.places.as_deref().unwrap_or_default()),
         [
             "Assets:Cash",
-            "Assets:Checking",
-            "Assets:Checking:Level three",
-            "Assets:Checking:Level three:Level four",
+            "Assets:Checking · alex",
+            "Assets:Checking · alex:Level three",
+            "Assets:Checking · alex:Level three:Level four",
         ]
     );
     assert_eq!(savings.section.full_name, "Assets");
@@ -971,12 +974,12 @@ async fn the_change_form_leaves_out_the_account_and_what_is_inside_it() {
         named(emergency.places.as_deref().unwrap_or_default()),
         [
             "Assets:Cash",
-            "Assets:Checking",
-            "Assets:Checking:Level three",
-            "Assets:Checking:Level three:Level four",
-            "Assets:Checking:Level three:Level four:Level five",
-            "Assets:Savings",
-            "Assets:Savings:Holiday fund",
+            "Assets:Checking · alex",
+            "Assets:Checking · alex:Level three",
+            "Assets:Checking · alex:Level three:Level four",
+            "Assets:Checking · alex:Level three:Level four:Level five",
+            "Assets:Savings · zed",
+            "Assets:Savings · zed:Holiday fund · alex",
         ]
     );
     assert_eq!(
@@ -1066,11 +1069,11 @@ async fn a_returned_form_keeps_a_choice_the_lists_no_longer_offer() {
         named(&form.places),
         [
             "Assets:Cash",
-            "Assets:Checking",
+            "Assets:Checking · alex",
             "Assets:Old savings (archived)",
             "Assets:Savings",
             "Assets:Savings:Emergency fund",
-            "Assets:Savings:Holiday fund",
+            "Assets:Savings:Holiday fund · alex",
         ]
     );
     let owners: Vec<(&str, bool)> = form
@@ -1409,7 +1412,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
         OpeningBalanceAccount {
             id: h.checking,
             name: String::from("Checking"),
-            place: String::from("Assets:Checking"),
+            place: String::from("Assets:Checking · alex"),
             place_line: String::from("Assets › Checking · Alex"),
             trail: Vec::new(),
             kind: Kind::Asset,
@@ -1433,7 +1436,7 @@ async fn the_opening_balance_pages_read_the_account_and_its_opening_balance() {
         OpeningBalanceAccount {
             id: h.holiday,
             name: String::from("Holiday fund"),
-            place: String::from("Assets:Savings:Holiday fund"),
+            place: String::from("Assets:Savings:Holiday fund · alex"),
             place_line: String::from("Assets › Savings › Holiday fund · Alex"),
             trail: vec![savings.clone()],
             kind: Kind::Asset,
@@ -1813,6 +1816,16 @@ fn write_place_writes_every_case_of_a_place_and_a_person() {
             vec![part("ASSETS", sam())],
             "Assets \u{203A} ASSETS \u{00B7} Sam",
         ),
+        // The section's name in full-width letters.
+        (
+            "Assets",
+            false,
+            vec![part(
+                "\u{FF21}\u{FF53}\u{FF53}\u{FF45}\u{FF54}\u{FF53}",
+                joint(),
+            )],
+            "Assets \u{203A} \u{FF21}\u{FF53}\u{FF53}\u{FF45}\u{FF54}\u{FF53}",
+        ),
         (
             "Expenses",
             false,
@@ -2068,5 +2081,532 @@ async fn account_pages_carry_the_place_line_with_the_section() {
     );
     drop(conn);
     assert_checked(&storage, "the places").await;
+    storage.close().await;
+}
+
+/// A made-up book, committed, of people who share display names: Samuel and Sam, both shown as
+/// Sam, Samuel first in the book; Robin, and the deactivated Rob shown as ROBIN; Alex and the
+/// admin, whose names nobody shares. Chequing directly under Assets four times (Samuel's, Alex's,
+/// joint, Sam's, made in that order); Sam's Wallet holding Coins three times (Samuel's, Sam's,
+/// joint, in that order); Robin's Purse holding Notes (Samuel's); Rob's Vault.
+struct Namesakes {
+    samuel: UserId,
+    sam: UserId,
+    alex: UserId,
+    robin: UserId,
+    rob: UserId,
+    admin: UserId,
+    assets: AccountId,
+    chequing_samuel: AccountId,
+    chequing_alex: AccountId,
+    chequing_joint: AccountId,
+    chequing_sam: AccountId,
+    wallet: AccountId,
+    coins_samuel: AccountId,
+    coins_sam: AccountId,
+    coins_joint: AccountId,
+    purse: AccountId,
+    notes: AccountId,
+    vault: AccountId,
+}
+
+/// Builds and commits the [`Namesakes`] on the standard setup of `storage` without the starter
+/// chart, `admin` acting.
+async fn namesakes(storage: &Storage, admin: UserId) -> Namesakes {
+    let mut tx = begin(storage, "the namesakes").await;
+    let samuel = user(&mut tx, admin, "samuel", "Sam").await;
+    let sam = user(&mut tx, admin, "sam", "Sam").await;
+    let alex = user(&mut tx, admin, "alex", "Alex").await;
+    let robin = user(&mut tx, admin, "robin", "Robin").await;
+    let rob = user(&mut tx, admin, "rob", "ROBIN").await;
+    let assets = account_named(&mut tx, "Assets").await;
+    let chequing_samuel = create(&mut tx, admin, "Chequing", assets, Some(samuel)).await;
+    let chequing_alex = create(&mut tx, admin, "Chequing", assets, Some(alex)).await;
+    let chequing_joint = create(&mut tx, admin, "Chequing", assets, None).await;
+    let chequing_sam = create(&mut tx, admin, "Chequing", assets, Some(sam)).await;
+    let wallet = create(&mut tx, admin, "Wallet", assets, Some(sam)).await;
+    let coins_samuel = create(&mut tx, admin, "Coins", wallet, Some(samuel)).await;
+    let coins_sam = create(&mut tx, admin, "Coins", wallet, Some(sam)).await;
+    let coins_joint = create(&mut tx, admin, "Coins", wallet, None).await;
+    let purse = create(&mut tx, admin, "Purse", assets, Some(robin)).await;
+    let notes = create(&mut tx, admin, "Notes", purse, Some(samuel)).await;
+    let vault = create(&mut tx, admin, "Vault", assets, Some(rob)).await;
+    test_support::deactivate_unchecked(&mut tx, rob, admin, later()).await;
+    commit(tx, "the namesakes").await;
+    Namesakes {
+        samuel,
+        sam,
+        alex,
+        robin,
+        rob,
+        admin,
+        assets,
+        chequing_samuel,
+        chequing_alex,
+        chequing_joint,
+        chequing_sam,
+        wallet,
+        coins_samuel,
+        coins_sam,
+        coins_joint,
+        purse,
+        notes,
+        vault,
+    }
+}
+
+/// The create form for Assets, with what a returned form `kept`.
+async fn assets_form(conn: &mut sqlx::SqliteConnection, kept: Kept) -> chart::NewForm {
+    chart::new_form(conn, Kind::Asset, kept)
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the Assets form: {error}"))
+}
+
+/// The fresh change form of `id`, which must exist.
+async fn change_form(
+    conn: &mut sqlx::SqliteConnection,
+    id: AccountId,
+    label: &str,
+) -> chart::EditForm {
+    chart::edit_form(conn, id, Kept::default())
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the form of {label}: {error}"))
+        .unwrap_or_else(|| panic!("{label} has no form"))
+}
+
+/// Where another user has a display name that folds alike, in other capitals or deactivated
+/// included, a pick list's line, a place line and a sentence write the username in brackets after
+/// the person; a person nobody shares a name with stands as before, and gains the brackets once a
+/// second person of that name joins; no two lines of a list read alike.
+///
+/// Proves: SPEC decisions 265 and 290: where another user, active or deactivated, has a display name that folds alike, a pick list's line, a place line and a sentence write the username in brackets after the person, a person nobody shares a name with stands as before, and no two lines of the list read alike
+#[tokio::test]
+async fn two_people_of_one_display_name_are_told_apart_wherever_a_person_follows_a_part() {
+    let (_dir, storage, initialized) = seeded(false).await;
+    let h = namesakes(&storage, initialized.admin.id).await;
+    let mut conn = reader(&storage).await;
+    let form = assets_form(&mut conn, Kept::default()).await;
+    let new_lines = lines(&form.section, &form.places);
+    assert_eq!(
+        new_lines,
+        [
+            "Assets",
+            "Chequing",
+            "Chequing \u{00B7} Alex",
+            "Chequing \u{00B7} Sam (sam)",
+            "Chequing \u{00B7} Sam (samuel)",
+            "Purse \u{00B7} Robin (robin)",
+            "Purse \u{00B7} Robin (robin) \u{203A} Notes \u{00B7} Sam (samuel)",
+            "Vault \u{00B7} ROBIN (rob)",
+            "Wallet \u{00B7} Sam (sam)",
+            "Wallet \u{00B7} Sam (sam) \u{203A} Coins \u{00B7} Joint",
+            "Wallet \u{00B7} Sam (sam) \u{203A} Coins",
+            "Wallet \u{00B7} Sam (sam) \u{203A} Coins \u{00B7} Sam (samuel)",
+        ]
+    );
+    let distinct: BTreeSet<&String> = new_lines.iter().collect();
+    assert_eq!(distinct.len(), new_lines.len(), "two lines read alike");
+    let form = change_form(&mut conn, h.coins_sam, "Sam's Coins").await;
+    assert_eq!(form.parent_line, "Wallet \u{00B7} Sam (sam)");
+    let without_itself: Vec<String> = new_lines
+        .iter()
+        .filter(|line| *line != "Wallet \u{00B7} Sam (sam) \u{203A} Coins")
+        .cloned()
+        .collect();
+    assert_eq!(
+        lines(&form.section, form.places.as_deref().unwrap_or_default()),
+        without_itself,
+        "the change form's list"
+    );
+    for (id, expected) in [
+        (h.chequing_joint, "Assets \u{203A} Chequing"),
+        (h.chequing_alex, "Assets \u{203A} Chequing \u{00B7} Alex"),
+        (
+            h.chequing_samuel,
+            "Assets \u{203A} Chequing \u{00B7} Sam (samuel)",
+        ),
+        (
+            h.coins_samuel,
+            "Assets \u{203A} Wallet \u{00B7} Sam (sam) \u{203A} Coins \u{00B7} Sam (samuel)",
+        ),
+        (
+            h.coins_sam,
+            "Assets \u{203A} Wallet \u{00B7} Sam (sam) \u{203A} Coins",
+        ),
+        (
+            h.notes,
+            "Assets \u{203A} Purse \u{00B7} Robin (robin) \u{203A} Notes \u{00B7} Sam (samuel)",
+        ),
+        (h.vault, "Assets \u{203A} Vault \u{00B7} ROBIN (rob)"),
+    ] {
+        assert_eq!(
+            view(&mut conn, id, expected).await.place_line,
+            expected,
+            "the account's page"
+        );
+        assert_eq!(
+            change_form(&mut conn, id, expected).await.place_line,
+            expected,
+            "the change form"
+        );
+        assert_eq!(
+            read(&mut conn, id).await.map(|account| account.place_line),
+            Some(expected.to_owned()),
+            "the opening balance pages"
+        );
+    }
+    drop(conn);
+    let mut tx = begin(&storage, "the refusals").await;
+    for (name, parent, owner, expected) in [
+        (
+            "Chequing",
+            h.assets,
+            h.samuel,
+            "Assets already has Chequing \u{00B7} Sam (samuel). Pick another name or owner.",
+        ),
+        (
+            "Chequing",
+            h.assets,
+            h.alex,
+            "Assets already has Chequing \u{00B7} Alex. Pick another name or owner.",
+        ),
+        (
+            "Coins",
+            h.wallet,
+            h.sam,
+            "Wallet \u{00B7} Sam (sam) already has Coins. Pick another name or owner.",
+        ),
+        (
+            "Coins",
+            h.wallet,
+            h.samuel,
+            "Wallet \u{00B7} Sam (sam) already has Coins \u{00B7} Sam (samuel). Pick another name or owner.",
+        ),
+    ] {
+        let new = NewAccount {
+            name: name.to_owned(),
+            parent,
+            owner: Some(owner),
+        };
+        let refused = refusal(
+            create_account(&mut tx, h.admin, later(), &new).await,
+            expected,
+        );
+        assert_eq!(refused.line().as_deref(), Some(expected));
+    }
+    let refused = archive_refusal(&mut tx, h.purse)
+        .await
+        .unwrap_or_else(|error| panic!("cannot look at the archive of Purse: {error}"))
+        .unwrap_or_else(|| panic!("Purse can be archived"));
+    assert_eq!(
+        refused.line().as_deref(),
+        Some("Notes \u{00B7} Sam (samuel) inside it is not archived. Archive that one first.")
+    );
+    roll_back(tx, "the refusals").await;
+    assert_checked(&storage, "the namesakes").await;
+    storage.close().await;
+
+    let (_dir, storage, initialized) = seeded(false).await;
+    let admin = initialized.admin.id;
+    let mut tx = begin(&storage, "one Sam").await;
+    let sam = user(&mut tx, admin, "sam", "Sam").await;
+    let assets = account_named(&mut tx, "Assets").await;
+    let chequing = create(&mut tx, admin, "Chequing", assets, Some(sam)).await;
+    commit(tx, "one Sam").await;
+    let mut conn = reader(&storage).await;
+    assert_eq!(
+        view(&mut conn, chequing, "Chequing").await.place_line,
+        "Assets \u{203A} Chequing \u{00B7} Sam",
+        "while nobody shares the name"
+    );
+    drop(conn);
+    let mut tx = begin(&storage, "a second Sam").await;
+    // Typed with a full-width S, which the fold makes equal and small letters alone do not.
+    user(&mut tx, admin, "samuel", "\u{FF33}am").await;
+    commit(tx, "a second Sam").await;
+    let mut conn = reader(&storage).await;
+    assert_eq!(
+        view(&mut conn, chequing, "Chequing").await.place_line,
+        "Assets \u{203A} Chequing \u{00B7} Sam (sam)",
+        "once a second person of that name has joined"
+    );
+    drop(conn);
+    storage.close().await;
+}
+
+/// `owners` as the Owner box offers them: who, the text and whether it is marked deactivated.
+fn offered(owners: Option<&[OwnerChoice]>) -> Vec<(UserId, &str, bool)> {
+    owners
+        .unwrap_or_default()
+        .iter()
+        .map(|owner| (owner.id, owner.display_name.as_str(), owner.deactivated))
+        .collect()
+}
+
+/// The Owner box of the create form and of the change form writes two people of one display name
+/// with their usernames, in the order of the usernames; Robin carries hers though the other of that
+/// name is deactivated and not offered; a deactivated one, on the account already theirs or kept by
+/// a returned form, stays marked; the others stand by the display name alone. A card's change form,
+/// under Liabilities, offers the same people.
+///
+/// Proves: SPEC decisions 132 and 290: the owners both forms offer write two people of one display name with their usernames in brackets, in the order of the usernames, a deactivated one still marked, and everyone else by the display name alone
+#[tokio::test]
+async fn the_owner_box_tells_two_people_of_one_display_name_apart() {
+    let (_dir, storage, initialized) = seeded(false).await;
+    let h = namesakes(&storage, initialized.admin.id).await;
+    let active = [
+        (h.admin, "Admin", false),
+        (h.alex, "Alex", false),
+        (h.robin, "Robin (robin)", false),
+        (h.sam, "Sam (sam)", false),
+        (h.samuel, "Sam (samuel)", false),
+    ];
+    let with_rob = [
+        (h.admin, "Admin", false),
+        (h.alex, "Alex", false),
+        (h.rob, "ROBIN (rob)", true),
+        (h.robin, "Robin (robin)", false),
+        (h.sam, "Sam (sam)", false),
+        (h.samuel, "Sam (samuel)", false),
+    ];
+    let mut tx = begin(&storage, "a card").await;
+    let liabilities = account_named(&mut tx, "Liabilities").await;
+    let card = create(&mut tx, h.admin, "Card", liabilities, None).await;
+    commit(tx, "a card").await;
+    let mut conn = reader(&storage).await;
+    let fresh = assets_form(&mut conn, Kept::default()).await;
+    assert_eq!(offered(fresh.owners.as_deref()), active, "the create form");
+    let kept = Kept {
+        place: None,
+        owner: Some(h.rob),
+    };
+    let returned = assets_form(&mut conn, kept).await;
+    assert_eq!(
+        offered(returned.owners.as_deref()),
+        with_rob,
+        "a returned create form that keeps the deactivated owner"
+    );
+    let chequing = change_form(&mut conn, h.chequing_sam, "Sam's Chequing").await;
+    assert_eq!(
+        offered(chequing.owners.as_deref()),
+        active,
+        "the change form"
+    );
+    let card = change_form(&mut conn, card, "the card").await;
+    assert_eq!(
+        offered(card.owners.as_deref()),
+        active,
+        "the change form of a card"
+    );
+    let vault = change_form(&mut conn, h.vault, "Vault").await;
+    assert_eq!(
+        offered(vault.owners.as_deref()),
+        with_rob,
+        "the change form of the deactivated owner's account"
+    );
+    drop(conn);
+    assert_checked(&storage, "the namesakes").await;
+    storage.close().await;
+}
+
+/// Each account's line in a section of Home, by its name, with the owner it names.
+fn home_owners(section: &home::Section) -> Vec<(&str, Option<&str>)> {
+    section
+        .groups
+        .iter()
+        .flat_map(|group| &group.lines)
+        .filter_map(|line| match line {
+            Line::Account(account) => Some((account.name.as_str(), account.owner.as_deref())),
+            Line::Other(_) => None,
+        })
+        .collect()
+}
+
+/// In a book whose create form tells the two Sams apart, the pills of the list and of an account's
+/// page, Home's group headings and Home's word for an owner write the display name alone.
+///
+/// Proves: SPEC decision 290: in a book where the create form tells two people of one display name apart, the list's and the account page's pills, Home's group headings and Home's word for an owner write the display name alone
+#[tokio::test]
+async fn pills_and_home_keep_the_display_name_alone() {
+    let (_dir, storage, initialized) = seeded(false).await;
+    let h = namesakes(&storage, initialized.admin.id).await;
+    let mut conn = reader(&storage).await;
+    let form = assets_form(&mut conn, Kept::default()).await;
+    let box_lines: Vec<&str> = offered(form.owners.as_deref())
+        .into_iter()
+        .map(|(_, text, _)| text)
+        .collect();
+    assert!(
+        box_lines.contains(&"Sam (sam)") && box_lines.contains(&"Sam (samuel)"),
+        "the create form tells them apart: {box_lines:?}"
+    );
+    let list = chart::chart(&mut conn, today(), false)
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the list: {error}"));
+    assert_eq!(
+        written(&list.assets.rows),
+        [
+            "1 Chequing 0",
+            "1 Chequing 0 (Alex/4)",
+            "1 Chequing 0 (Sam/3)",
+            "1 Chequing 0 (Sam/2)",
+            "1 Purse 0 (Robin/5)",
+            "2 Notes 0 (Sam/2)",
+            "1 Vault 0 (ROBIN/6)",
+            "1 Wallet 0 (Sam/3)",
+            "2 Coins 0",
+            "2 Coins 0 (Sam/3)",
+            "2 Coins 0 (Sam/2)",
+        ]
+    );
+    let wallet = view(&mut conn, h.wallet, "Wallet").await;
+    assert_eq!(
+        wallet.owner,
+        Some(Owner::User(OwnerTag {
+            display_name: String::from("Sam"),
+            colour: 3,
+        }))
+    );
+    assert_eq!(
+        written(&wallet.inside),
+        ["1 Coins 0", "1 Coins 0 (Sam/3)", "1 Coins 0 (Sam/2)"]
+    );
+    let figures = home::home_page(&mut conn, today())
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the home page: {error}"))
+        .balances
+        .unwrap_or_else(|| panic!("the home page shows no figure"));
+    let headings: Vec<Option<GroupHeading>> = figures
+        .assets
+        .groups
+        .iter()
+        .map(|group| group.heading.clone())
+        .collect();
+    let owner = |name: &str| Some(GroupHeading::Owner(name.to_owned()));
+    assert_eq!(
+        headings,
+        [
+            Some(GroupHeading::Joint),
+            owner("Alex"),
+            owner("ROBIN"),
+            owner("Robin"),
+            owner("Sam"),
+            owner("Sam"),
+        ]
+    );
+    assert_eq!(
+        home_owners(&figures.assets),
+        [
+            ("Chequing", None),
+            ("Chequing", None),
+            ("Vault", None),
+            ("Purse", None),
+            ("Notes", Some("Sam")),
+            ("Chequing", None),
+            ("Wallet", None),
+            ("Coins", None),
+            ("Coins", None),
+            ("Coins", Some("Sam")),
+            ("Chequing", None),
+        ]
+    );
+    drop(conn);
+    assert_checked(&storage, "the namesakes").await;
+    storage.close().await;
+}
+
+/// The accounts of one name stand joint first, then by person, two people of one display name by
+/// their usernames, in the create form's list, the change form's and the accounts list, though they
+/// were made in another order and Samuel is before Sam in the book. Four people named Sam, one typed
+/// with a full-width letter and one whose username has a capital, stand in that order too, in the
+/// list and in the Owner box, each told apart by the username as it is stored.
+///
+/// Proves: SPEC decisions 288 and 290: in both forms' pick lists accounts of one name stand joint first, then by person, whatever order they were made in, and in the pick lists and the accounts list alike two people of one display name stand in the order of their usernames
+#[tokio::test]
+async fn two_people_of_one_display_name_stand_in_the_order_of_their_usernames() {
+    let (_dir, storage, initialized) = seeded(false).await;
+    let h = namesakes(&storage, initialized.admin.id).await;
+    let order = [
+        h.chequing_joint,
+        h.chequing_alex,
+        h.chequing_sam,
+        h.chequing_samuel,
+        h.purse,
+        h.notes,
+        h.vault,
+        h.wallet,
+        h.coins_joint,
+        h.coins_sam,
+        h.coins_samuel,
+    ];
+    let ids = |places: &[Place]| places.iter().map(|place| place.id).collect::<Vec<_>>();
+    let mut conn = reader(&storage).await;
+    let new = assets_form(&mut conn, Kept::default()).await;
+    assert_eq!(ids(&new.places), order, "the create form's list");
+    let vault = change_form(&mut conn, h.vault, "Vault").await;
+    let without_vault: Vec<AccountId> = order.into_iter().filter(|id| *id != h.vault).collect();
+    assert_eq!(
+        ids(vault.places.as_deref().unwrap_or_default()),
+        without_vault,
+        "the change form's list"
+    );
+    let list = chart::chart(&mut conn, today(), false)
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the list: {error}"));
+    let rows: Vec<AccountId> = list
+        .assets
+        .rows
+        .iter()
+        .filter_map(|line| match line {
+            ChartLine::Account(row) => Some(row.id),
+            ChartLine::Other(_) => None,
+        })
+        .collect();
+    assert_eq!(rows, order, "the accounts list");
+    drop(conn);
+
+    // A capital in a username does not count: Samson stands between sam and samuel. A display name
+    // typed with a full-width S is the same name: sally stands before sam.
+    let mut tx = begin(&storage, "four people named Sam").await;
+    let samson = user(&mut tx, h.admin, "Samson", "Sam").await;
+    let sally = user(&mut tx, h.admin, "sally", "\u{FF33}am").await;
+    let chequing_samson = create(&mut tx, h.admin, "Chequing", h.assets, Some(samson)).await;
+    let chequing_sally = create(&mut tx, h.admin, "Chequing", h.assets, Some(sally)).await;
+    commit(tx, "four people named Sam").await;
+    let mut conn = reader(&storage).await;
+    let new = assets_form(&mut conn, Kept::default()).await;
+    let first: Vec<(AccountId, &str)> = new
+        .places
+        .iter()
+        .take(6)
+        .map(|place| (place.id, place.line.as_str()))
+        .collect();
+    assert_eq!(
+        first,
+        [
+            (h.chequing_joint, "Chequing"),
+            (h.chequing_alex, "Chequing \u{00B7} Alex"),
+            (chequing_sally, "Chequing \u{00B7} \u{FF33}am (sally)"),
+            (h.chequing_sam, "Chequing \u{00B7} Sam (sam)"),
+            (chequing_samson, "Chequing \u{00B7} Sam (Samson)"),
+            (h.chequing_samuel, "Chequing \u{00B7} Sam (samuel)"),
+        ],
+        "the create form's list with four people named Sam"
+    );
+    assert_eq!(
+        offered(new.owners.as_deref()),
+        [
+            (h.admin, "Admin", false),
+            (h.alex, "Alex", false),
+            (h.robin, "Robin (robin)", false),
+            (sally, "\u{FF33}am (sally)", false),
+            (h.sam, "Sam (sam)", false),
+            (samson, "Sam (Samson)", false),
+            (h.samuel, "Sam (samuel)", false),
+        ],
+        "the Owner box with four people named Sam"
+    );
+    drop(conn);
+    assert_checked(&storage, "the namesakes").await;
     storage.close().await;
 }

@@ -18,7 +18,7 @@ A new account named with an escape character in it, under Assets:
 Not created. This name holds a sign that cannot be shown, such as a tab. Type it again.
 
 A new account named checking, under Assets:
-Not created. Assets already has Checking. Capitals and extra spaces do not count. Pick another name.
+Not created. Assets already has Checking. Capitals and extra spaces do not count. Pick another name or owner.
 
 Assets:Holiday fund moved inside Savings, which holds a Holiday fund:
 Not saved. Savings already has Holiday fund. Pick another name or another place.
@@ -114,7 +114,7 @@ A change of Cash's place and owner after another save changed both:
 Not saved. Its place and its owner were changed while you were working.
 
 A new account named Old savings, under Assets, which holds the archived Old savings:
-Not created. Assets already has Old savings, which is archived. Pick another name, or unarchive that one.
+Not created. Assets already has Old savings, which is archived. Pick another name or owner, or unarchive that one.
 
 An Old gym moved from Groceries under Expenses, which holds the archived Old gym:
 Not saved. Expenses already has Old gym, which is archived. Pick another name or another place, or unarchive that one.
@@ -134,8 +134,23 @@ Not archived. It is overdrawn by 35.20, and only an account at zero can be archi
 Loan archived while it is in credit by 30.00:
 Not archived. It is in credit by 30.00, and only an account at zero can be archived.
 
-A new account named coins inside Wallet, which is sam's and holds Coins:
-Not created. Wallet · sam already has Coins. Capitals and extra spaces do not count. Pick another name.
+A new account of sam's named coins inside Wallet, which is sam's and holds sam's Coins:
+Not created. Wallet · sam already has Coins. Capitals and extra spaces do not count. Pick another name or owner.
+
+A new joint account named coins inside Wallet, which is sam's and holds a joint Coins too:
+Not created. Wallet · sam already has Coins · Joint. Capitals and extra spaces do not count. Pick another name or owner.
+
+The joint Coins inside Wallet, which is sam's, given to sam, who has a Coins there:
+Not saved. Wallet · sam already has Coins · sam. Pick another owner or name.
+
+A new account of sam's named Rainy day, under Assets, which holds sam's Rainy day:
+Not created. Assets already has Rainy day · sam. Pick another name or owner.
+
+The joint Rainy day under Assets given to sam, who has a Rainy day there:
+Not saved. Assets already has Rainy day · sam. Pick another owner or name.
+
+The Rainy day of sam's under Assets made joint, where a joint Rainy day stands:
+Not saved. Assets already has Rainy day · Joint. Pick another owner or name.
 
 Wallet archived while Coins, which is sam's, inside it is not:
 Not archived. Coins · sam inside it is not archived. Archive that one first.

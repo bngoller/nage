@@ -14,6 +14,7 @@ pub mod column;
 pub mod currency;
 pub mod date;
 pub mod fold;
+pub mod full_name;
 pub mod home;
 pub mod money;
 pub mod password;

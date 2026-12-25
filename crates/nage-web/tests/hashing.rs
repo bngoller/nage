@@ -12,7 +12,7 @@ use nage_core::test_support::{self, CHEAP_HASH_PARAMS};
 use nage_web::{AppState, Hashing, HealthProbe, MAX_CONCURRENT_HASHES};
 
 use common::VERSION;
-use common::app::{ADMIN, App, Gate, Options, PASSWORD, Work};
+use common::app::{ADMIN, App, Gate, Options, PASSWORD, Work, alone_at_a_gate};
 
 /// `prepare` makes the dummy hash with the hash function it was handed, once: a second call
 /// makes no further hash. A sign-in for an unknown username is then verified against it
@@ -199,6 +199,8 @@ async fn only_four_verifications_run_at_once() {
                 .status
         }
     };
+    // The fourth attempt needs a permit while three hold one each, and so does the fourth set-up.
+    let alone = alone_at_a_gate().await;
     let (a, b, c, d, e, f, inside) = tokio::join!(
         attempt("one"),
         attempt("two"),
@@ -279,6 +281,7 @@ async fn only_four_verifications_run_at_once() {
             inside
         }
     );
+    drop(alone);
     assert_eq!(
         inside, MAX_CONCURRENT_HASHES,
         "hashes inside the hashing while the first four were held"

@@ -9,14 +9,14 @@ use std::sync::Arc;
 use axum::http::StatusCode;
 use nage_core::password::{self, PasswordError, Verification};
 use nage_core::test_support::{CHEAP_HASH_PARAMS, cheap_hash};
-use nage_core::users::{self, NewUser, PasswordChangeError};
+use nage_core::users::{self, Credentials, NewUser, PasswordChangeError};
 use nage_core::words::NotDone;
 use nage_web::Hashing;
 use nage_web::messages::{Notice, Refusal};
 
 use common::app::{
     ADMIN, App, Client, Gate, OTHER, OTHER_PASSWORD, Options, PASSWORD, Reply, Req, WRONG_PASSWORD,
-    assert_one_alert, attribute, control, main_of,
+    alone_at_a_gate, assert_one_alert, attribute, control, main_of,
 };
 use common::start_tags;
 
@@ -680,7 +680,10 @@ async fn a_change_the_core_refuses_says_why_at_the_top_alone() {
 /// current passwords sent together after that get no more checked answers than twelve sent
 /// one after another, since the pause is decided again when each verification ends: five are
 /// answered 422, and seven 429 with a `Retry-After` of 60 seconds and the form saying how
-/// long to wait.
+/// long to wait. A minute later a sixth wrong one starts the pause of two minutes: a change
+/// sent during it, also one whose new password is too short and one whose two new passwords
+/// differ, is refused unchecked with 429 and a `Retry-After` of 120 seconds, Wait 2 minutes.
+/// at the top alone and no box marked.
 ///
 /// Proves: decision 111 (a wrong current password on the change-password page counts for
 /// the signed-in user's username; a paused attempt is refused unchecked with 429; attempts
@@ -812,6 +815,52 @@ async fn a_wrong_current_password_counts_toward_the_pause() {
         (5, 7),
         "answers 422 and 429 to twelve wrong current passwords sent together"
     );
+
+    app.clock.advance(60);
+    let sixth = change(&mut client, WRONG_PASSWORD, NEW_PASSWORD, NEW_PASSWORD).await;
+    assert_eq!(
+        sixth.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "status of the sixth wrong current password, a minute later"
+    );
+    let verifications_before = app.work.verifications();
+    for (new, again, what) in [
+        (
+            "tulip window 98",
+            "tulip window 98",
+            "a change during the pause of two minutes",
+        ),
+        (
+            "123456789",
+            "123456789",
+            "a change to a short password during the pause of two minutes",
+        ),
+        (
+            "tulip window 98",
+            "tulip window 97",
+            "a change to two passwords that differ during the pause of two minutes",
+        ),
+    ] {
+        let reply = change(&mut client, NEW_PASSWORD, new, again).await;
+        assert_eq!(
+            (reply.status, reply.header("retry-after")),
+            (StatusCode::TOO_MANY_REQUESTS, Some("120")),
+            "status and Retry-After of {what}:\n{}",
+            reply.body
+        );
+        assert_one_alert(
+            &reply,
+            "Not saved. Too many wrong passwords. Wait 2 minutes.",
+            what,
+        );
+        assert_eq!(reply.refused_boxes(), [], "the boxes of {what}");
+        assert_no_password_written_back(&reply, &[NEW_PASSWORD, new, again], what);
+    }
+    assert_eq!(
+        app.work.verifications(),
+        verifications_before,
+        "verifications of the changes during the pause of two minutes"
+    );
 }
 
 /// The right current password of a change that was let through before the pause for the username
@@ -844,6 +893,8 @@ async fn a_right_current_password_whose_check_ends_during_a_pause_changes_nothin
     app.set_up().await;
     let mut client = app.signed_in(ADMIN, PASSWORD).await;
     let before = app.credentials(ADMIN).await;
+    // The wrong sign-ins need a permit each while the change holds one.
+    let alone = alone_at_a_gate().await;
     gate.arm();
     let (reply, ()) = tokio::join!(
         change(&mut client, PASSWORD, NEW_PASSWORD, NEW_PASSWORD),
@@ -866,6 +917,7 @@ async fn a_right_current_password_whose_check_ends_during_a_pause_changes_nothin
             gate.open();
         }
     );
+    drop(alone);
     let what = "a change whose right current password was checked before the pause";
     assert_eq!(
         reply.status,
@@ -902,6 +954,191 @@ async fn a_right_current_password_whose_check_ends_during_a_pause_changes_nothin
         "status of the change a minute later:\n{}",
         reply.body
     );
+}
+
+/// What a change of password left behind whose check of the current password ended in a pause
+/// begun meanwhile ([`change_checked_into_a_pause`]).
+struct CheckedIntoAPause {
+    app: App,
+    reply: Reply,
+    /// The admin with the stored hash, as they were before the change was sent.
+    before: Credentials,
+}
+
+/// Sends the change of `current` into `new`, with `again` in the box New password again, as the
+/// admin, and holds its check of `current` inside the hashing double until wrong sign-ins, whose own
+/// checks pass freely, have started a pause for the username: `failures` of them, five or six, the
+/// first five in the instant the change was sent, which start the pause of one minute, and the sixth
+/// once that minute has passed, which starts one of two. `current` is not [`WRONG_PASSWORD`], which
+/// the sign-ins type.
+async fn change_checked_into_a_pause(
+    current: &'static str,
+    (new, again): (&str, &str),
+    failures: usize,
+) -> CheckedIntoAPause {
+    let gate = Gate::unarmed();
+    let held = Arc::clone(&gate);
+    let hashing = Hashing::new(
+        |password| password::hash(CHEAP_HASH_PARAMS, password),
+        move |password, stored_hash| {
+            if password == current {
+                held.pass();
+            }
+            password::verify(password, stored_hash)
+        },
+    );
+    let app = App::start_with(Options {
+        hashing: Some(hashing),
+        ..Options::default()
+    })
+    .await;
+    app.set_up().await;
+    let mut client = app.signed_in(ADMIN, PASSWORD).await;
+    let before = app.credentials(ADMIN).await;
+    // The wrong sign-ins need a permit each while the change holds one.
+    let alone = alone_at_a_gate().await;
+    gate.arm();
+    let (reply, ()) = tokio::join!(change(&mut client, current, new, again), async {
+        gate.wait_entered(1).await;
+        for number in 1..=failures {
+            if number > 5 {
+                app.clock.advance(60);
+            }
+            let wrong = app
+                .client()
+                .post(
+                    "/login",
+                    &[("username", ADMIN), ("password", WRONG_PASSWORD)],
+                )
+                .await;
+            assert_eq!(
+                wrong.status,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "status of wrong sign-in {number}"
+            );
+        }
+        gate.open();
+    });
+    drop(alone);
+    CheckedIntoAPause { app, reply, before }
+}
+
+/// Asserts that the change `what` was answered as one during a pause of `seconds`, which the page
+/// writes as `wait`: 429 with that `Retry-After`, the pause as the one alert at the top, no box
+/// marked, no cookie, no password written back, and the user as they were stored.
+async fn assert_the_pause_alone(
+    checked: &CheckedIntoAPause,
+    seconds: &str,
+    wait: &str,
+    typed: &[&str],
+    what: &str,
+) {
+    let reply = &checked.reply;
+    assert_eq!(
+        reply.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "status of {what}:\n{}",
+        reply.body
+    );
+    assert_eq!(
+        reply.header("retry-after"),
+        Some(seconds),
+        "Retry-After of {what}"
+    );
+    assert_one_alert(
+        reply,
+        &format!("Not saved. Too many wrong passwords. {wait}"),
+        what,
+    );
+    assert_eq!(reply.refused_boxes(), [], "the boxes of {what}");
+    assert!(
+        reply.set_cookies().is_empty(),
+        "{what} sets a cookie: {:?}",
+        reply.set_cookies()
+    );
+    assert_no_password_written_back(reply, typed, what);
+    assert_eq!(
+        checked.app.credentials(ADMIN).await,
+        checked.before,
+        "the user after {what}"
+    );
+}
+
+/// A right current password with a new one of nine characters and another one typed again, its check
+/// ended by a pause that five wrong sign-ins began meanwhile: the pause stands at the top alone, and
+/// nothing says that the new password is too short or that the two differ. The right password does
+/// not lift the pause: a sign-in right after it is made to wait the same minute, unchecked.
+///
+/// Proves: SPEC decisions 111, 112 and 291: a right current password with a new one that is too short, whose check ends during a pause begun meanwhile, answers 429 with the pause at the top alone, no box marked, no cookie and nothing saved
+#[tokio::test]
+async fn a_right_current_password_checked_into_a_pause_shows_the_pause_alone() {
+    let new = ("123456789", "987654321");
+    let checked = change_checked_into_a_pause(PASSWORD, new, 5).await;
+    assert_the_pause_alone(
+        &checked,
+        "60",
+        "Wait 1 minute.",
+        &[PASSWORD, new.0, new.1],
+        "a right current password with two short new ones, checked into a pause",
+    )
+    .await;
+
+    let verifications = checked.app.work.verifications();
+    let next = checked
+        .app
+        .client()
+        .post("/login", &[("username", ADMIN), ("password", PASSWORD)])
+        .await;
+    assert_eq!(
+        (next.status, next.header("retry-after")),
+        (StatusCode::TOO_MANY_REQUESTS, Some("60")),
+        "a sign-in right after the right password was checked into the pause"
+    );
+    assert_eq!(
+        checked.app.work.verifications(),
+        verifications,
+        "the passwords checked during the pause"
+    );
+}
+
+/// A wrong current password with a new one of nine characters and another one typed again, its
+/// check ended by the pause of two minutes that the sixth wrong sign-in began meanwhile: that pause
+/// stands at the top alone with its own wait, and nothing says that the current password is wrong,
+/// the new one too short or that the two differ.
+///
+/// Proves: SPEC decisions 111, 112 and 291: a wrong current password with a new one that is too short, whose check ends during a pause of two minutes begun meanwhile, answers 429 with Retry-After 120 and Wait 2 minutes., the pause at the top alone, no box marked, no cookie and nothing saved
+#[tokio::test]
+async fn a_wrong_current_password_checked_into_a_pause_shows_the_pause_alone() {
+    const WRONG_CURRENT: &str = "nobody has this one";
+    let new = ("123456789", "987654321");
+    let checked = change_checked_into_a_pause(WRONG_CURRENT, new, 6).await;
+    assert_the_pause_alone(
+        &checked,
+        "120",
+        "Wait 2 minutes.",
+        &[WRONG_CURRENT, new.0, new.1],
+        "a wrong current password with two short new ones, checked into a pause",
+    )
+    .await;
+}
+
+/// A change with every box right, its check ended by the pause of two minutes that the sixth wrong
+/// sign-in began meanwhile: it says to wait those two minutes, not the one minute of the first
+/// pause.
+///
+/// Proves: SPEC decisions 111, 112 and 291: a right current password whose check ends during a pause of two minutes answers 429 with Retry-After 120 and Wait 2 minutes., the wait of the pause in force and never a fixed one
+#[tokio::test]
+async fn a_check_that_ends_in_a_longer_pause_shows_that_pauses_wait() {
+    let new = (NEW_PASSWORD, NEW_PASSWORD);
+    let checked = change_checked_into_a_pause(PASSWORD, new, 6).await;
+    assert_the_pause_alone(
+        &checked,
+        "120",
+        "Wait 2 minutes.",
+        &[PASSWORD, NEW_PASSWORD],
+        "a right current password checked into the second pause",
+    )
+    .await;
 }
 
 /// A right current password forgets the username's failures, as a sign-in that succeeds
@@ -1258,6 +1495,8 @@ async fn a_change_form_sent_twice_changes_the_password_once_and_says_so_once() {
     let mut first = app.signed_in(ADMIN, PASSWORD).await;
     let mut second = app.client();
     second.cookie = first.cookie.clone();
+    // The second form needs a permit while the first holds one.
+    let alone = alone_at_a_gate().await;
     gate.arm();
     let (first_reply, second_reply, ()) = tokio::join!(
         change(&mut first, PASSWORD, NEW_PASSWORD, NEW_PASSWORD),
@@ -1267,6 +1506,7 @@ async fn a_change_form_sent_twice_changes_the_password_once_and_says_so_once() {
             gate.open();
         }
     );
+    drop(alone);
     let (saved, overtaken, mut person) = if first_reply.location() == Some("/account") {
         (first_reply, second_reply, second)
     } else {

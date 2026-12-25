@@ -724,7 +724,9 @@ fn top_line(not_done: NotDone, refusals: &FormRefusals) -> String {
 /// The lines under the boxes of a refused account form (decision 248 as milestone 3 slice 0
 /// builds it): each refused box's line alone (`AccountError::line` of `refusals.name`,
 /// `refusals.inside` and `refusals.owner`), never what was not done, which stands at the top
-/// ([`top_line`]); a box that is not refused has none, so only the refused boxes are marked.
+/// ([`top_line`]); a box that is not refused has none, so only the refused boxes are marked. Which
+/// box a name in use is refused under is the core's to say: Name, or Owner when the owner is the
+/// one box a save changes (decision 288).
 fn box_lines(refusals: &FormRefusals) -> AccountProblems {
     AccountProblems {
         name: refusals.name.as_ref().and_then(AccountError::line),

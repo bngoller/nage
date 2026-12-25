@@ -257,6 +257,20 @@ impl Gate {
 /// How long a [`Gate`] waits before it fails the test.
 pub const GATE_DEADLINE: Duration = Duration::from_secs(10);
 
+/// What [`alone_at_a_gate`] hands out, one test at a time.
+static AT_A_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The guard of a test that holds a hash or a verification at a [`Gate`] and needs a further
+/// permit of the hashing before it opens that gate: taken before the first is held, dropped once
+/// the gate has opened. The process has four permits (`MAX_CONCURRENT_HASHES`, decision 107), and
+/// the tests of one binary share them: were four such tests to hold one permit each at the same
+/// moment, none would get another, and every gate would run into its deadline. With the guard at
+/// most one of them holds any. A test that needs no permit while its gate is closed opens it
+/// whatever the others do, and needs no guard.
+pub async fn alone_at_a_gate() -> tokio::sync::MutexGuard<'static, ()> {
+    AT_A_GATE.lock().await
+}
+
 /// How a test's application differs from the default.
 #[derive(Default)]
 pub struct Options {

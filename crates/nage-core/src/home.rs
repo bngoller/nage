@@ -27,7 +27,9 @@
 //!   owner's display name and then of the username. An account inside a parent stays under
 //!   that parent whoever owns it; its line names its owner when it has one and that owner is
 //!   not its group's. When no listed account has an owner, no group has a heading.
-//! - **Order** by the fold of the account's name, inside a group and inside every account.
+//! - **Order** by the fold of the account's name, inside a group and inside every account;
+//!   accounts of one name joint first, then by their people in the order of the groups (decision
+//!   288).
 //! - **Net worth**: the Assets total minus the Liabilities total, both in natural sign.
 //! - **The empty state**: when Assets and Liabilities hold no account to list, the model
 //!   holds no figure at all.
@@ -148,7 +150,8 @@ pub async fn home_page(conn: &mut sqlx::SqliteConnection, today: Date) -> Result
         .await?
         .ok_or(HomeError::NotInitialized)?;
     let all = balances::balances_as_of(&mut *conn, today).await?;
-    let tree = Tree::new(&all.accounts);
+    let people = users::users(&mut *conn).await?;
+    let tree = Tree::new(&all.accounts, &OwnerOrder::of(&people));
     let assets = tree.root(Kind::Asset)?;
     let liabilities = tree.root(Kind::Liability)?;
     let empty = |root: &AccountBalance| tree.listed(root).is_empty();
@@ -162,10 +165,11 @@ pub async fn home_page(conn: &mut sqlx::SqliteConnection, today: Date) -> Result
     }
     let mut owners = BTreeMap::new();
     for owner in tree.owners([assets, liabilities]) {
-        let user = users::user(&mut *conn, owner)
-            .await?
+        let user = people
+            .iter()
+            .find(|user| user.id == owner)
             .ok_or(HomeError::Database(sqlx::Error::RowNotFound))?;
-        owners.insert(owner, user);
+        owners.insert(owner, user.clone());
     }
     let assets = section(&tree, &owners, assets)?;
     let liabilities = section(&tree, &owners, liabilities)?;
@@ -267,15 +271,14 @@ impl From<sqlx::Error> for HomeError {
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::accounts::AccountId;
+use crate::accounts::{AccountId, sibling_order};
 use crate::balances::{self, AccountBalance};
 use crate::book;
-use crate::fold::fold;
-use crate::users::{self, User, UserId};
+use crate::users::{self, OwnerOrder, User, UserId};
 
 /// The chart as the page walks it: every account's balances, and under each account the
-/// accounts inside it that are listed (not archived), in the order of the fold of their names
-/// (decision 95), the id settling a tie. An archived account is no one's listed child, so
+/// accounts inside it that are listed (not archived), in the order every list keeps
+/// ([`sibling_order`]). An archived account is no one's listed child, so
 /// whatever is inside it is not reached either.
 struct Tree<'a> {
     accounts: &'a [AccountBalance],
@@ -283,8 +286,9 @@ struct Tree<'a> {
 }
 
 impl<'a> Tree<'a> {
-    /// The tree of `accounts`, one entry per account as `balances_as_of` reads them.
-    fn new(accounts: &'a [AccountBalance]) -> Self {
+    /// The tree of `accounts`, one entry per account as `balances_as_of` reads them, `order` the
+    /// order of the people of the book.
+    fn new(accounts: &'a [AccountBalance], order: &OwnerOrder) -> Self {
         let mut children: BTreeMap<AccountId, Vec<&'a AccountBalance>> = BTreeMap::new();
         for balance in accounts {
             if let Some(parent) = balance.account.parent_id
@@ -294,7 +298,7 @@ impl<'a> Tree<'a> {
             }
         }
         for listed in children.values_mut() {
-            listed.sort_by_cached_key(|balance| (fold(&balance.account.name), balance.account.id));
+            listed.sort_by_cached_key(|balance| sibling_order(&balance.account, order));
         }
         Self { accounts, children }
     }
@@ -371,7 +375,7 @@ fn section(
         {
             owned.push(user_of(owners, id)?);
         }
-        owned.sort_by_cached_key(|user| (fold(&user.display_name), fold(&user.username), user.id));
+        owned.sort_by_cached_key(|user| users::name_order(user));
         for user in owned {
             let accounts: Vec<&AccountBalance> = top
                 .iter()

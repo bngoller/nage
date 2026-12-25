@@ -510,6 +510,45 @@ async fn the_page_behind_the_name_writes_names_as_text() {
     }
 }
 
+/// Two people signed in on the home page and on the page behind the name: Alex, whose display name
+/// begins with the red A button, an emoji Unicode counts as a letter, and Elodie, who types the
+/// accent of the first letter after it. A phone's top shows the letter A of Alex and not the emoji,
+/// and Elodie's first letter with its accent.
+///
+/// Proves: SPEC decisions 277 and 291: a rendered page shows the initial A for a display name that begins with an emoji Unicode counts as a letter before Alex, and a letter with the combining accent typed after it whole
+#[tokio::test]
+async fn the_shells_initial_is_the_one_the_core_reads() {
+    let app = App::with_book().await;
+    for (username, display_name, initial) in [
+        (OTHER, "\u{1F170} Alex", "A"),
+        ("elodie", "E\u{301}lodie", "E\u{301}"),
+    ] {
+        app.add_named_user(username, display_name).await;
+        let mut client = app.signed_in(username, OTHER_PASSWORD).await;
+        for uri in ["/", "/account"] {
+            let page = client.get(uri).await;
+            let what = format!("{uri} for {display_name:?}");
+            assert_eq!(page.status, StatusCode::OK, "status of {what}");
+            assert_shell(&page, display_name, Some(uri), &what);
+            let top = block(
+                &page.body,
+                r#"<header class="bar on-phone">"#,
+                "</header>",
+                &what,
+            );
+            let shown = links_to(top, "/account")
+                .first()
+                .and_then(|link| top.split(link).nth(1))
+                .and_then(|rest| rest.split("</a>").next());
+            assert_eq!(
+                shown,
+                Some(initial),
+                "the initial at the top of {what}:\n{top}"
+            );
+        }
+    }
+}
+
 /// The page behind the name holds one Sign out of its own, an outlined button under the panel in
 /// the page's one block marked for a phone, in a form without a field. That form, sent from another
 /// site or with no word of where it came from, is refused with 403 and the session goes on; sent as

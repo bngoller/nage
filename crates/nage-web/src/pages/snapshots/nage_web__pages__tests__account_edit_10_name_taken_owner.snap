@@ -1,0 +1,28 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+Trail: Accounts > Chequing > Change
+
+>> Not saved. One box needs a change. <<
+
+# Change account
+
+Assets › Chequing
+
+Name
+[ Chequing________________ ]
+
+Inside
+[ Assets v ]
+  choices: Assets | Chequing · Alex | Chequing · Sam | Savings
+  It stays under Assets. To have it under Liabilities, make a new one there and archive this one.
+
+Owner
+[ Sam v ]
+  choices: Joint | Alex | Sam
+  ! Assets already has Chequing · Sam. Pick another owner or name.
+
+( Save )
+
+( Cancel )

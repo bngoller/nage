@@ -14,7 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use nage_core::accounts;
+use nage_core::accounts::{self, AccountId};
 use nage_core::book::{self, Book};
 use nage_core::change_log::How;
 use nage_core::money::Money;
@@ -460,6 +460,17 @@ pub fn record_planted(path: &Path, entries: &[i64]) {
     });
 }
 
+/// The account whose full name is `full_name`, through the core's lookup
+/// (`accounts::resolve`), which must find one: panics with the refusal's sentence where two accounts
+/// share the name (decision 289).
+pub async fn account_named(conn: &mut SqliteConnection, full_name: &str) -> AccountId {
+    accounts::resolve(conn, full_name)
+        .await
+        .unwrap_or_else(|error| panic!("cannot find {full_name}: {error}"))
+        .unwrap_or_else(|| panic!("no account {full_name}"))
+        .id
+}
+
 /// Leaves the working directory `dir` with a book that breaks two rules, as `nage check`'s
 /// transcripts plant it: set up through the core, a posting on Groceries written through the core,
 /// then a second opening balance planted on Assets:Checking (each planted entry with its history
@@ -468,21 +479,6 @@ pub fn broken_book_in(dir: &Path) {
     let initialized = set_up_in(dir);
     block_on(async {
         let storage = open(dir).await;
-        let mut read = storage
-            .begin_read()
-            .await
-            .unwrap_or_else(|error| panic!("cannot begin a read: {error}"));
-        let chart = accounts::accounts(&mut read)
-            .await
-            .unwrap_or_else(|error| panic!("cannot list the accounts: {error}"));
-        drop(read);
-        let id = |name: &str| {
-            chart
-                .iter()
-                .find(|account| account.name == name)
-                .map(|account| account.id)
-                .unwrap_or_else(|| panic!("no account {name} in the starter accounts"))
-        };
         let date = "2026-11-09"
             .parse()
             .unwrap_or_else(|error| panic!("the test date: {error:?}"));
@@ -490,6 +486,8 @@ pub fn broken_book_in(dir: &Path) {
             .begin_write()
             .await
             .unwrap_or_else(|error| panic!("cannot begin a write: {error}"));
+        let checking = account_named(&mut tx, "Assets:Checking").await;
+        let groceries = account_named(&mut tx, "Expenses:Groceries").await;
         transactions::create_transaction(
             &mut tx,
             initialized.admin.id,
@@ -498,11 +496,11 @@ pub fn broken_book_in(dir: &Path) {
                 date,
                 postings: vec![
                     NewPosting {
-                        account: id("Checking"),
+                        account: checking,
                         amount: Money::from_minor(-4500),
                     },
                     NewPosting {
-                        account: id("Groceries"),
+                        account: groceries,
                         amount: Money::from_minor(4500),
                     },
                 ],

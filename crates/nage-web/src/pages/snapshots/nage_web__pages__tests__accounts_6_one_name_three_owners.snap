@@ -1,0 +1,39 @@
+---
+source: crates/nage-web/src/pages/tests.rs
+expression: text
+---
+# Accounts
+
+( New account or category )
+
+Balances at the end of 16 Nov.
+
+## Accounts
+
+### Assets                           13,470.15
+-> + New account
+  -> Chequing                         2,480.15
+  -> Chequing [Alex]                    640.00
+  -> Chequing [Sam]                   1,350.00
+  -> Savings                          9,000.00
+
+### Liabilities                       1,204.80
+-> + New account
+  -> Credit Card [Sam]                1,204.80
+
+## Categories
+
+### Income
+-> + New category
+  -> Salary
+
+### Expenses
+-> + New category
+  -> Groceries
+  -> Uncategorized [built in]
+
+## Built in
+
+### Equity
+  -> Opening Balances [built in]
+  -> Valuation Changes [built in]

@@ -6,6 +6,7 @@
 //! (`crate::password`), outside the transaction; the core stores the hash as opaque text and
 //! hands it back only through [`user_by_username`], for the caller to verify against.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::fold::NameError;
@@ -76,6 +77,42 @@ pub fn initial(display_name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// What people are ordered by wherever pages list them (decisions 119 and 132): the fold of the
+/// display name, then of the username, then the number.
+pub(crate) fn name_order(user: &User) -> (String, String, UserId) {
+    (
+        fold::fold(&user.display_name),
+        fold::fold(&user.username),
+        user.id,
+    )
+}
+
+/// The place of each owner among accounts of one name (SPEC decision 288): joint first, then the
+/// people in the order of [`name_order`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OwnerOrder(BTreeMap<UserId, usize>);
+
+impl OwnerOrder {
+    /// The order of `users`, every user of the book.
+    pub(crate) fn of(users: &[User]) -> Self {
+        let mut ordered: Vec<&User> = users.iter().collect();
+        ordered.sort_by_cached_key(|user| name_order(user));
+        Self(
+            ordered
+                .into_iter()
+                .enumerate()
+                .map(|(place, user)| (user.id, place.saturating_add(1)))
+                .collect(),
+        )
+    }
+
+    /// The place of `owner`: 0 for no owner, then 1, 2, 3 for the people; an owner whose row is
+    /// missing, which only a damaged book holds, stands last.
+    pub(crate) fn place(&self, owner: Option<UserId>) -> usize {
+        owner.map_or(0, |id| self.0.get(&id).copied().unwrap_or(usize::MAX))
+    }
 }
 
 /// What a new user is made of (W1, W14): the username and display name as typed, which
